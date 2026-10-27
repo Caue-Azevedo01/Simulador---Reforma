@@ -1,0 +1,9 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {"name": "Interface (Streamlit)", "type": "debugpy", "request": "launch", "module": "streamlit", "args": ["run", "app/app.py"], "cwd": "${workspaceFolder}", "justMyCode": true},
+    {"name": "CLI – status", "type": "debugpy", "request": "launch", "module": "simulador", "args": ["status"], "cwd": "${workspaceFolder}", "env": {"PYTHONPATH": "${workspaceFolder}/src"}},
+    {"name": "Testes (pytest)", "type": "debugpy", "request": "launch", "module": "pytest", "args": ["-q"], "cwd": "${workspaceFolder}"},
+    {"name": "Gerar dados de exemplo", "type": "debugpy", "request": "launch", "program": "${workspaceFolder}/tests/gerar_exemplo.py", "cwd": "${workspaceFolder}"}
+  ]
+}

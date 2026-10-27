@@ -1,0 +1,83 @@
+"""Leitura das tabelas de configuração (pasta config/). Todas são CSV com ';' e vírgula decimal, editáveis no Excel."""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+import pandas as pd
+
+RAIZ = Path(__file__).resolve().parents[2]
+PASTA_CONFIG = RAIZ / "config"
+PASTA_DADOS = RAIZ / "data"
+BANCO_PADRAO = PASTA_DADOS / "simulador.db"
+
+
+def _csv(nome: str, pasta: Path = PASTA_CONFIG) -> pd.DataFrame:
+    return pd.read_csv(pasta / nome, sep=";", decimal=",", dtype=str, keep_default_na=False, encoding="utf-8")
+
+
+def _num(s: pd.Series) -> pd.Series:
+    return pd.to_numeric(s.astype(str).str.replace(",", ".", regex=False), errors="coerce").fillna(0.0)
+
+
+@dataclass
+class Configuracao:
+    pasta: Path = PASTA_CONFIG
+
+    def parametros_anos(self) -> pd.DataFrame:
+        df = _csv("parametros_anos.csv", self.pasta)
+        for c in ["cbs", "ibs", "fator_icms", "pis_cofins_vigente", "ipi_vigente", "teste_compensavel", "is_vigente"]:
+            df[c] = _num(df[c])
+        df["ano"] = df["ano"].astype(int)
+        return df.sort_values("ano").reset_index(drop=True)
+
+    def grupos(self) -> pd.DataFrame:
+        df = _csv("grupos_cclasstrib.csv", self.pasta)
+        df["reducao"] = _num(df["reducao"])
+        df["cclasstrib"] = df["cclasstrib"].str.zfill(6)
+        return df
+
+    def regras_anexos(self) -> pd.DataFrame:
+        df = _csv("regras_anexos_ncm.csv", self.pasta)
+        df["ncm"] = df["ncm"].str.replace(r"\D", "", regex=True)
+        df["cclasstrib"] = df["cclasstrib"].str.zfill(6)
+        return df
+
+    def imposto_seletivo(self) -> pd.DataFrame:
+        df = _csv("imposto_seletivo.csv", self.pasta)
+        df["aliquota"] = _num(df["aliquota"])
+        return df
+
+    def cfop_compras(self) -> pd.DataFrame:
+        return _csv("cfop_compras.csv", self.pasta)
+
+    def cst_pis_cofins(self) -> pd.DataFrame:
+        df = _csv("cst_pis_cofins.csv", self.pasta)
+        df["gera_credito"] = _num(df["gera_credito"]).astype(int)
+        return df
+
+    def tipi(self) -> dict[str, str]:
+        df = _csv("tipi_capitulos.csv", self.pasta)
+        return dict(zip(df["capitulo"].str.zfill(2), df["descricao"]))
+
+    def gerais(self) -> dict[str, str]:
+        df = _csv("parametros_gerais.csv", self.pasta)
+        return dict(zip(df["parametro"], df["valor"]))
+
+    def gerais_num(self, chave: str, padrao: float) -> float:
+        v = self.gerais().get(chave, "")
+        try:
+            return float(str(v).replace(",", "."))
+        except ValueError:
+            return padrao
+
+    def separador_csv(self) -> str:
+        return {"PONTO_E_VIRGULA": ";", "VIRGULA": ",", "TAB": "\t"}.get(self.gerais().get("sep_csv", "PONTO_E_VIRGULA"), ";")
+
+    def layouts(self) -> dict:
+        return json.loads((self.pasta / "layouts.json").read_text(encoding="utf-8"))
+
+    def salvar_csv(self, nome: str, df: pd.DataFrame) -> None:
+        """Grava uma tabela de configuração editada na interface (mantém o padrão ; e vírgula decimal)."""
+        df.to_csv(self.pasta / nome, sep=";", decimal=",", index=False, encoding="utf-8")

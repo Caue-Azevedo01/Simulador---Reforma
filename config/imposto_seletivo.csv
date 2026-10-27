@@ -1,0 +1,6 @@
+categoria;regra;valores;aliquota;excluir_descricao_regex;observacao
+Cigarros/Fumo;prefixo;2402,2403;2,5;;Hipótese de simulação
+Bebidas Alcoólicas;prefixo;2203,2204,2205,2206,2208;0,5;;Hipótese de simulação
+Bebidas Açucaradas;ncm;22021000,22029900;0,32;;Inclui versões zero/diet (NCM 2202.10.00). Para excluir, preencha o regex (ex.: \b(ZERO|DIET)\b)
+Veículos a Combustão;prefixo;87;0,1;;Hipótese de simulação
+Extração Mineral/Petróleo;prefixo;25,26,27;0,0025;;Hipótese de simulação

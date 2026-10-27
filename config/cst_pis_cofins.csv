@@ -1,0 +1,6 @@
+cst;gera_credito;observacao
+50;1;Operação com direito a crédito – crédito de PIS/COFINS mantido
+70;0;Monofásica – sem crédito (valor permanece no custo)
+72;0;Suspensão – sem crédito (valor permanece no custo)
+73;0;Alíquota zero – sem crédito (valor permanece no custo)
+75;0;Substituição tributária – sem crédito (valor permanece no custo)

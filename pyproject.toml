@@ -1,0 +1,9 @@
+[project]
+name = "simulador-reforma-tributaria"
+version = "1.0.0"
+description = "Simulador da Reforma Tributária do Consumo (IBS/CBS por cClassTrib + Imposto Seletivo) – BMS Consultoria Tributária"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

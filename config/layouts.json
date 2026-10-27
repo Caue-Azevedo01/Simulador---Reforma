@@ -1,0 +1,58 @@
+{
+  "_comentario": "Campos que o sistema procura em cada tipo de planilha. A busca ignora acentos, caixa, espaços e pontuação. 'alternativas' são caminhos de cálculo quando o campo não existe diretamente (ver docs/02_layouts_entrada.md).",
+  "entradas": {
+    "descricao": "Notas de compra (uma linha por nota x item). Também usado para as bases CONSINCO e RMS.",
+    "campos": {
+      "loja":        {"obrigatorio": true,  "aliases": ["NROEMPRESA", "LOJA", "EMPRESA", "FILIAL"]},
+      "item":        {"obrigatorio": true,  "aliases": ["CODPRODUTO", "COD PRODUTO", "SEQPRODUTO", "COD_ITEM", "CODIGO"]},
+      "descricao":   {"obrigatorio": false, "aliases": ["DESC PRODUTO", "DESCRICAO", "DESCCOMPLETA", "PRODUTO"]},
+      "cfop":        {"obrigatorio": true,  "aliases": ["CFOP"]},
+      "cst_cofins":  {"obrigatorio": false, "aliases": ["CST COFINS", "CSTCOFINS", "CST_COFINS", "SITUACAONFCOFINS"]},
+      "quantidade":  {"obrigatorio": false, "aliases": ["QUANTIDADE", "QTD", "QTDE"]},
+      "vl_liquido":  {"obrigatorio": false, "aliases": ["V.Liq de ICMS, IPI, PIS E COFINS", "Preço liquido", "PRECO LIQUIDO", "VALOR LIQUIDO", "CUSTO LIQUIDO"]},
+      "vl_contabil": {"obrigatorio": false, "aliases": ["Soma de VLRCONTABIL", "VLRCONTABIL", "VALOR CONTABIL"]},
+      "icms":        {"obrigatorio": false, "aliases": ["Soma de VLRICMS", "VLRICMS", "VALOR ICMS"]},
+      "ipi":         {"obrigatorio": false, "aliases": ["Soma de VLRIPI", "VLRIPI", "VALOR IPI"]},
+      "pis":         {"obrigatorio": false, "aliases": ["Soma de VLRPISCALC", "VLRPISCALC", "VLRPIS", "VALOR PIS"]},
+      "cofins":      {"obrigatorio": false, "aliases": ["Soma de VLRCOFINSCALC", "VLRCOFINSCALC", "VLRCOFINS", "VALOR COFINS"]},
+      "custo_unit":  {"obrigatorio": false, "aliases": ["Custo Unitário", "CUSTO UNITARIO"]},
+      "icms_unit":   {"obrigatorio": false, "aliases": ["Custo ICMS Unit.", "CUSTO ICMS UNIT"]},
+      "ipi_unit":    {"obrigatorio": false, "aliases": ["Custo IPI Unit.", "CUSTO IPI UNIT"]},
+      "pc_unit":     {"obrigatorio": false, "aliases": ["Custo Pis e COFINS Unit.", "CUSTO PIS E COFINS UNIT"]},
+      "origem":      {"obrigatorio": false, "aliases": ["Origem valores", "ORIGEM"]}
+    }
+  },
+  "saidas": {
+    "descricao": "Vendas do período (registro de itens do SPED consolidado por loja x item x CFOP).",
+    "campos": {
+      "loja":           {"obrigatorio": true,  "aliases": ["NFCC_LOJ", "LOJA", "NROEMPRESA", "FILIAL"]},
+      "uf":             {"obrigatorio": false, "aliases": ["Estado", "UF"]},
+      "item":           {"obrigatorio": true,  "aliases": ["cod_item", "CODPRODUTO", "SEQPRODUTO", "CODIGO"]},
+      "descricao":      {"obrigatorio": false, "aliases": ["descr_item", "DESCRICAO", "PRODUTO"]},
+      "ncm":            {"obrigatorio": false, "aliases": ["cod_ncm", "NCM"]},
+      "cfop":           {"obrigatorio": false, "aliases": ["cfop"]},
+      "quantidade":     {"obrigatorio": true,  "aliases": ["qtd_c", "QUANTIDADE", "QTD"]},
+      "vl_item":        {"obrigatorio": false, "aliases": ["vl_item", "VALOR ITEM", "RECEITA BRUTA"]},
+      "valor_liquido":  {"obrigatorio": false, "aliases": ["Valor Líquido", "VALOR LIQUIDO", "Liquido de PIS /COFINS"]},
+      "icms":           {"obrigatorio": false, "aliases": ["Total ICMS", "vl_icms"]},
+      "ipi":            {"obrigatorio": false, "aliases": ["Total IPI", "vl_ipi"]},
+      "pis_cofins":     {"obrigatorio": false, "aliases": ["Total PIS e COFINS"]},
+      "pis":            {"obrigatorio": false, "aliases": ["vl_pis"]},
+      "cofins":         {"obrigatorio": false, "aliases": ["vl_cofins"]}
+    }
+  },
+  "cadastro": {
+    "descricao": "Revisão de SKUs com NCM, CST e cClassTrib do IBS/CBS.",
+    "campos": {
+      "item":          {"obrigatorio": true,  "aliases": ["SEQPRODUTO", "COD_ITEM", "CODPRODUTO", "CODIGO"]},
+      "descricao":     {"obrigatorio": false, "aliases": ["DESCCOMPLETA", "DESCRICAO", "PRODUTO"]},
+      "ncm":           {"obrigatorio": true,  "aliases": ["NCM BMS", "NCM REVISADA", "NCM"]},
+      "ncm_original":  {"obrigatorio": false, "aliases": ["NCM Original"]},
+      "cst":           {"obrigatorio": false, "aliases": ["CST", "CST IBS CBS"]},
+      "cclasstrib":    {"obrigatorio": true,  "aliases": ["cClassTrib", "CCLASSTRIB"]},
+      "reducao":       {"obrigatorio": false, "aliases": ["Redução de Alíquota", "REDUCAO", "PERCENTUAL REDUCAO"]},
+      "base_legal":    {"obrigatorio": false, "aliases": ["Base Legal", "FUNDAMENTO"]},
+      "ean":           {"obrigatorio": false, "aliases": ["CODACESSO", "EAN", "cod_barra"]}
+    }
+  }
+}

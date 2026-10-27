@@ -1,0 +1,10 @@
+cfop;descricao;origem_aceita
+1101;Compra para industrialização (estadual);CONSINCO,RMS
+2101;Compra para industrialização (interestadual);CONSINCO,RMS
+1102;Compra para comercialização (estadual);ERP,CONSINCO,RMS
+2102;Compra para comercialização (interestadual);ERP,CONSINCO,RMS
+3102;Compra para comercialização (importação);ERP,CONSINCO,RMS
+1403;Compra para comercialização com ST (estadual);ERP,CONSINCO,RMS
+2403;Compra para comercialização com ST (interestadual);ERP,CONSINCO,RMS
+1121;Compra de mercadoria em operação triangular (estadual);ERP,CONSINCO,RMS
+2121;Compra de mercadoria em operação triangular (interestadual);ERP,CONSINCO,RMS
