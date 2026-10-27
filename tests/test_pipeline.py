@@ -222,3 +222,37 @@ def test_premissas_custo_entradas_estudo():
     r = premissas_entradas(e, {"30": "SE"}, Configuracao().aliquota_icms_uf())
     assert np.allclose(r["vl_liquido"], [460.278, 1121.98355, 3255.759775, 810.0], atol=0.01)   # SE: 19% sem alíquota no item
     assert np.allclose(r["icms"], [134.316, 297.66, 491.91, 190.0], atol=0.01)
+
+
+def test_colunas_por_sugestao_e_conferencia(tmp_path):
+    """Planilha com nomes de outro ERP (FISI_ITE, FISI_DCR…): sugestão pelas palavras do nome e pelo conteúdo, loja
+    indicada na conferência e importação com as colunas confirmadas."""
+    from simulador.importacao import importar
+    from simulador.reconhecimento import detalhar, reconhecer
+    descr = ["ARROZ TIPO 1 5KG", "FEIJAO CARIOCA 1KG", "OLEO SOJA PET 900ML", "LEITE UHT INTEGRAL 1L", "CAFE TORRADO 500G"] * 4
+    df = pd.DataFrame({"FISC_ORG": [10] * 20, "FISC_EST": ["BA"] * 20, "FISC_DATA": ["2025-12-05"] * 20,
+                       "FISI_ITE": [1001, 1002, 1003, 1004, 1005] * 4, "FISI_CFO": [1102] * 20, "FISI_DCR": descr,
+                       "FISI_QTD_FAT": [1] * 20, "FISI_QTD_UNI": [12] * 20, "FISI_CTB_VAL": [120.0] * 20, "FISI_ICM_CST": [0] * 20,
+                       "FISI_ICM_ALQ": [20.5] * 20, "FISI_ICM_VAL": [24.6] * 20, "FISI_IPI_VAL": [0.0] * 20, "FISI_PIS_CST": [50] * 20,
+                       "FISI_PIS_VAL": [1.98] * 20, "FISI_COF_CST": [50] * 20, "FISI_COF_VAL": [9.12] * 20})
+    arq = tmp_path / "relatorio erp.xlsx"
+    df.to_excel(arq, index=False)
+    r = reconhecer(arq)
+    assert r["provavel"] == "entradas" and r["faltando"] == ["loja"] and not r["tipos"]   # CFOP 1xxx: entrada, nunca Cadastro
+    d = detalhar(arq, "entradas")
+    assert d["mapa"]["item"] == "FISI_ITE" and d["mapa"]["descricao"] == "FISI_DCR" and d["mapa"]["quantidade"] == "FISI_QTD_UNI"
+    assert d["mapa"]["cst_cofins"] == "FISI_COF_CST" and d["mapa"]["vl_contabil"] == "FISI_CTB_VAL" and d["origem"]["item"] == "sugestão"
+    con = banco.conectar(tmp_path / "t.db")
+    res = importar([arq], "entradas", con, mapas={str(arq): {"loja": "FISC_ORG"}})
+    assert res[0]["situacao"] == "OK" and res[0]["linhas"] == 20
+    e = banco.ler(con, "SELECT loja, item, vl_contabil, icms FROM entradas")
+    assert set(e["loja"]) == {"10"} and e["vl_contabil"].sum() == 2400.0
+
+
+def test_descricao_pelo_conteudo_e_cclasstrib_opcional():
+    from simulador.leitura import mapear_detalhado
+    campos = Configuracao().layouts()["cadastro"]["campos"]
+    am = {"A": ["1001", "1002", "1003"], "B": ["ARROZ TIPO 1 5KG", "FEIJAO CARIOCA 1KG", "OLEO SOJA PET 900ML"], "C": ["10063021", "07133399", "15079011"]}
+    mapa, faltando, origem = mapear_detalhado(["CODIGO", "B", "C"], campos, am)
+    assert mapa["descricao"] == "B" and origem["descricao"] == "conteúdo" and mapa["ncm"] == "C"
+    assert "cclasstrib" not in faltando     # a ferramenta enquadra: cClassTrib não é obrigatório

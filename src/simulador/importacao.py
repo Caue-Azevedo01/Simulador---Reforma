@@ -143,14 +143,16 @@ def padronizar_cadastro(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
 PADRONIZAR = {"entradas": padronizar_entradas, "saidas": padronizar_saidas, "cadastro": padronizar_cadastro}
 
 
-def importar(caminhos: list[str | Path], tipo: str, con=None, substituir: bool = True) -> list[dict]:
-    """Importa arquivos de um tipo. Devolve um resumo por arquivo/aba (linhas, mapeamento, campos faltando, avisos)."""
+def importar(caminhos: list[str | Path], tipo: str, con=None, substituir: bool = True, mapas: dict | None = None) -> list[dict]:
+    """Importa arquivos de um tipo. Devolve um resumo por arquivo/aba (linhas, mapeamento, campos faltando, avisos).
+
+    `mapas` = {caminho: {campo: coluna}} confirmados na conferência dos documentos (painel)."""
     fechar = con is None
     con = con or banco.conectar()
     if substituir:
         banco.limpar(con, tipo)
     resumo = []
-    leituras: list[ResultadoLeitura] = ler_varios(caminhos, tipo)
+    leituras: list[ResultadoLeitura] = ler_varios(caminhos, tipo, mapas=mapas)
     base_id = con.execute("SELECT COALESCE(MAX(id), 0) FROM saidas").fetchone()[0] if tipo == "saidas" else 0
     validas = {r.arquivo for r in leituras if not r.faltando}
     for r in leituras:

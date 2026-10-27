@@ -86,6 +86,10 @@ MANUAL_PASSOS = [
     "Na aba 1 · Documentos, clique em 'Adicionar pasta…' (ou 'Adicionar arquivos…'). O painel reconhece o tipo de cada planilha pelas "
     "colunas; a planilha modelo com as três abas vale pelos três tipos.",
     "Confira o checklist: Entradas e Saídas precisam estar com ✔ (o Cadastro é opcional). Duplo clique numa linha troca entre usar e ignorar.",
+    "Colunas com outros nomes (ex.: FISI_ITE, FISI_DCR): o sistema sugere a coluna pelas palavras do nome e pelo conteúdo das 100 "
+    "primeiras linhas. Arquivo 'não reconhecido': duplo clique para indicar o tipo e as colunas que faltam.",
+    "Ao clicar em 'Processar', abre a conferência: o tipo de cada documento e a coluna usada em cada campo, com os primeiros valores. "
+    "Confirme ou troque as colunas; a escolha fica gravada no projeto.",
     "Escolha a política do cClassTrib e clique em 'Processar'. O painel importa, valida os benefícios e projeta 2025 a 2033.",
     "Aba 2 · Benefícios: oportunidades (benefício previsto para a NCM e não usado), riscos (benefício sem lastro ou diferente do "
     "previsto), inconsistências e itens sem cadastro, com o faturamento envolvido.",
@@ -318,7 +322,7 @@ def copia_para_projeto(proj, origem):
 def classifica(path):
     from simulador.reconhecimento import reconhecer
     r = reconhecer(path)
-    return dict(path=path, tipos=r["tipos"], obs=r["obs"], usar=bool(r["tipos"]))
+    return dict(path=path, tipos=r["tipos"], obs=r["obs"], usar=bool(r["tipos"]), provavel=r.get("provavel", ""))
 
 
 def nome_relatorio(nome):
@@ -373,6 +377,292 @@ def define_identidade_janela(janela):
 # ---------------------------------------------------------------------------------------------------------
 # janela
 # ---------------------------------------------------------------------------------------------------------
+class Conferencia(tk.Toplevel):
+    """Conferência dos documentos antes de importar: tipo de cada arquivo e coluna usada para cada campo do layout.
+
+    As colunas vêm do reconhecimento automático (nome, sugestão pelas palavras do nome ou conteúdo das 100 primeiras linhas);
+    o usuário confirma ou troca. A escolha fica no projeto (item["mapeamento"][tipo]) e vale na importação.
+    """
+
+    NAO_USAR = "(não usar)"
+    ROTULO_ORIGEM = {"nome": "✔ nome", "sugestão": "≈ sugestão", "conteúdo": "≈ conteúdo", "usuário": "✎ escolhida"}
+
+    def __init__(self, painel, itens, foco=None, ao_confirmar=None):
+        super().__init__(painel)
+        self.painel, self.itens, self.ao_confirmar = painel, itens, ao_confirmar
+        self.title("Conferência dos documentos antes de importar")
+        self.configure(bg=FUNDO)
+        self.geometry("1320x680")
+        self.transient(painel)
+        from simulador.config import Configuracao
+        self.layouts = Configuracao().layouts()
+        self.det = {}        # (índice, tipo) -> detalhar()
+        self.trab = {}       # índice -> {"tipo", "usar", "mapa"}
+        for i, it in enumerate(itens):
+            tipo = (it.get("tipos") or [it.get("provavel") or ""])[0]
+            self.trab[i] = dict(tipo=tipo, usar=bool(it.get("usar")) or (it is foco), modelo=len(it.get("tipos") or []) > 1,
+                                mapa=dict((it.get("mapeamento") or {}).get(tipo, {})))
+        self._monta()
+        self.atual = None
+        alvo = next((i for i, it in enumerate(itens) if it is foco), 0) if itens else None
+        self._carrega_todos()
+        if alvo is not None:
+            self.lista.selection_set(str(alvo))
+            self.lista.see(str(alvo))
+        self.grab_set()
+
+    # ---------------- montagem
+    def _monta(self):
+        topo = ttk.Frame(self, padding=(12, 10, 12, 4))
+        topo.pack(fill="x")
+        ttk.Label(topo, text="Confira o tipo de cada documento e as colunas que serão importadas", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Label(topo, text="✔ nome = coluna com o nome do modelo   ·   ≈ sugestão / conteúdo = identificada pelo sistema, confira   ·   "
+                             "✎ escolhida por você   ·   * obrigatória", foreground=TEXTO2).pack(anchor="w", pady=(2, 0))
+        corpo = ttk.Frame(self, padding=(12, 6))
+        corpo.pack(fill="both", expand=True)
+        esq = ttk.Frame(corpo)
+        esq.pack(side="left", fill="y")
+        self.lista = ttk.Treeview(esq, columns=("arquivo", "tipo", "situacao"), show="headings", selectmode="browse", height=18)
+        for c, t, w in (("arquivo", "Arquivo", 210), ("tipo", "Tipo", 70), ("situacao", "Situação", 180)):
+            self.lista.heading(c, text=t)
+            self.lista.column(c, width=w, anchor="w")
+        self.lista.tag_configure("falta", foreground=VERMELHO)
+        self.lista.tag_configure("off", foreground=TEXTO_FRACO)
+        self.lista.pack(fill="y", expand=True)
+        self.lista.bind("<<TreeviewSelect>>", lambda e: self._seleciona())
+        for i, it in enumerate(self.itens):
+            self.lista.insert("", "end", iid=str(i), values=(os.path.basename(it["path"]), "", "lendo…"))
+
+        dir_ = ttk.Frame(corpo, padding=(14, 0, 0, 0))
+        dir_.pack(side="left", fill="both", expand=True)
+        cab = ttk.Frame(dir_)
+        cab.pack(fill="x")
+        ttk.Label(cab, text="Tipo do documento:", font=("Segoe UI", 10, "bold")).pack(side="left")
+        self.var_tipo = tk.StringVar()
+        self.cb_tipo = ttk.Combobox(cab, textvariable=self.var_tipo, state="readonly", width=18,
+                                    values=[TIPOS_DOC[t] for t in TIPOS_DOC] + ["Não usar"])
+        self.cb_tipo.pack(side="left", padx=8)
+        self.cb_tipo.bind("<<ComboboxSelected>>", lambda e: self._troca_tipo())
+        self.lbl_aba = ttk.Label(cab, text="", foreground=TEXTO2)
+        self.lbl_aba.pack(side="left", padx=10)
+        moldura = ttk.Frame(dir_)
+        moldura.pack(fill="both", expand=True, pady=(8, 0))
+        self.cv = tk.Canvas(moldura, highlightthickness=0, background=FUNDO)
+        sb = ttk.Scrollbar(moldura, orient="vertical", command=self.cv.yview)
+        self.grade = ttk.Frame(self.cv)
+        self.grade.bind("<Configure>", lambda e: self.cv.configure(scrollregion=self.cv.bbox("all")))
+        self.cv.create_window((0, 0), window=self.grade, anchor="nw")
+        self.cv.configure(yscrollcommand=sb.set)
+        self.cv.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.bind("<MouseWheel>", lambda e: self.cv.yview_scroll(int(-e.delta / 120), "units"))   # só nesta janela
+
+        rod = ttk.Frame(self, padding=(12, 6, 12, 12))
+        rod.pack(fill="x")
+        self.lbl_resumo = ttk.Label(rod, text="", foreground=TEXTO2)
+        self.lbl_resumo.pack(side="left")
+        ttk.Button(rod, text="Cancelar", command=self._fecha).pack(side="right")
+        texto = "✔  Confirmar e processar" if self.ao_confirmar else "✔  Confirmar"
+        self.btn_ok = tk.Button(rod, text=texto, command=self._confirma, bg=AZUL, fg="white", activebackground=AZUL_2,
+                                activeforeground="white", disabledforeground="#8A9BB8", bd=0, relief="flat",
+                                font=("Segoe UI", 10, "bold"), padx=16, pady=4, cursor="hand2")
+        self.btn_ok.pack(side="right", padx=8)
+        self.protocol("WM_DELETE_WINDOW", self._fecha)
+
+    # ---------------- dados
+    def _detalhe(self, i):
+        t = self.trab[i]
+        if not t["tipo"] or t["modelo"]:
+            return None
+        k = (i, t["tipo"])
+        if k not in self.det:
+            from simulador.reconhecimento import detalhar
+            try:
+                self.det[k] = detalhar(self.itens[i]["path"], t["tipo"], mapa_fixo=t["mapa"] or None)
+            except Exception as e:  # noqa: BLE001
+                self.det[k] = dict(aba="", abas=0, cabecalho=[], amostra={}, mapa={}, origem={}, faltando=[], erro=str(e))
+            d = self.det[k]
+            if not t["mapa"]:                                   # ponto de partida: o reconhecimento automático
+                t["mapa"] = dict(d["mapa"])
+                t["origem"] = dict(d["origem"])
+            else:
+                t["origem"] = {c: ("usuário" if c in t["mapa"] else o) for c, o in d["origem"].items()}
+                t["origem"].update({c: "usuário" for c, v in t["mapa"].items() if v})
+        return self.det[k]
+
+    def _faltando(self, i):
+        t = self.trab[i]
+        if not t["usar"] or t["modelo"]:
+            return []
+        campos = self.layouts[t["tipo"]]["campos"] if t["tipo"] in self.layouts else {}
+        m = {c: v for c, v in t["mapa"].items() if v}
+        return [c for c, s in campos.items() if s.get("obrigatorio") and c not in m and s.get("alternativa") not in m]
+
+    def _situacao(self, i):
+        t = self.trab[i]
+        if not t["usar"] or not t["tipo"]:
+            return "— não usar", "off"
+        if t["modelo"]:
+            return "✔ planilha modelo", ""
+        d = self.det.get((i, t["tipo"])) or {}
+        if d.get("erro"):
+            return "✖ não abriu: " + d["erro"][:40], "falta"
+        falta = self._faltando(i)
+        if falta:
+            nomes = ", ".join(self.layouts[t["tipo"]]["campos"][c]["modelo"] for c in falta)
+            return "✖ falta: " + nomes, "falta"
+        sug = sum(1 for c, o in t.get("origem", {}).items() if o in ("sugestão", "conteúdo") and t["mapa"].get(c))
+        return (f"≈ {sug} sugestão(ões) – confira" if sug else "✔ ok"), ""
+
+    def _carrega_todos(self):
+        for i in self.trab:
+            self.lista.set(str(i), "situacao", "lendo…")
+            self.update_idletasks()
+            self._detalhe(i)
+            self._atualiza_linha(i)
+        self._atualiza_resumo()
+
+    def _atualiza_linha(self, i):
+        t = self.trab[i]
+        tipo = "Modelo" if t["modelo"] else (TIPOS_DOC.get(t["tipo"], "?") if t["usar"] and t["tipo"] else "—")
+        sit, tag = self._situacao(i)
+        self.lista.item(str(i), values=(os.path.basename(self.itens[i]["path"]), tipo, sit), tags=(tag,) if tag else ())
+
+    def _atualiza_resumo(self):
+        usados = [i for i, t in self.trab.items() if t["usar"] and t["tipo"]]
+        pend = [i for i in usados if self._faltando(i) or (self.det.get((i, self.trab[i]["tipo"])) or {}).get("erro")]
+        tipos = {self.trab[i]["tipo"] for i in usados} | {x for i in usados if self.trab[i]["modelo"] for x in self.itens[i]["tipos"]}
+        faltam = [TIPOS_DOC[t] for t in OBRIGATORIOS if t not in tipos]
+        txt = f"{len(usados)} documento(s) em uso"
+        if pend:
+            txt += f"   ·   {len(pend)} com coluna obrigatória faltando"
+        if faltam:
+            txt += "   ·   falta documento de " + ", ".join(faltam)
+        self.lbl_resumo.config(text=txt, foreground=VERMELHO if (pend or faltam) else TEXTO2)
+        ok = not pend and (not faltam or not self.ao_confirmar)
+        self.btn_ok.config(state="normal" if ok else "disabled", bg=AZUL if ok else CINZA, cursor="hand2" if ok else "arrow")
+
+    # ---------------- painel de colunas
+    def _seleciona(self):
+        sel = self.lista.selection()
+        if not sel:
+            return
+        self.atual = int(sel[0])
+        t = self.trab[self.atual]
+        self.var_tipo.set("Não usar" if not t["usar"] or not t["tipo"] else TIPOS_DOC.get(t["tipo"], ""))
+        self.cb_tipo.config(state="disabled" if t["modelo"] else "readonly")
+        self._desenha_campos()
+
+    def _troca_tipo(self):
+        i = self.atual
+        if i is None:
+            return
+        t = self.trab[i]
+        v = self.var_tipo.get()
+        novo = next((k for k, n in TIPOS_DOC.items() if n == v), "")
+        if not novo:
+            t["usar"] = False
+        else:
+            if novo != t["tipo"]:
+                t["tipo"], t["mapa"], t["origem"] = novo, dict((self.itens[i].get("mapeamento") or {}).get(novo, {})), {}
+            t["usar"] = True
+            self.config(cursor="watch"); self.update_idletasks()
+            self._detalhe(i)
+            self.config(cursor="")
+        self._atualiza_linha(i)
+        self._atualiza_resumo()
+        self._desenha_campos()
+
+    def _desenha_campos(self):
+        for w in self.grade.winfo_children():
+            w.destroy()
+        i = self.atual
+        t = self.trab[i]
+        if t["modelo"]:
+            self.lbl_aba.config(text="")
+            ttk.Label(self.grade, text="Planilha no padrão do modelo: as colunas são lidas pelos nomes do modelo, sem conferência.",
+                      foreground=TEXTO2).grid(row=0, column=0, sticky="w")
+            return
+        if not t["usar"] or not t["tipo"]:
+            self.lbl_aba.config(text="")
+            ttk.Label(self.grade, text="Documento fora da importação. Escolha o tipo acima para usar.", foreground=TEXTO2).grid(row=0, column=0, sticky="w")
+            return
+        d = self._detalhe(i)
+        if d.get("erro"):
+            ttk.Label(self.grade, text=f"Não consegui abrir o arquivo: {d['erro']}", foreground=VERMELHO).grid(row=0, column=0, sticky="w")
+            return
+        self.lbl_aba.config(text=f"aba: {d['aba']}" + (f"  (de {d['abas']} abas; as demais com o mesmo cabeçalho também entram)" if d["abas"] > 1 else ""))
+        for j, (txt, w) in enumerate((("Campo", 28), ("Coluna da planilha", 26), ("Identificada por", 13), ("Primeiros valores", 40))):
+            ttk.Label(self.grade, text=txt, font=("Segoe UI", 9, "bold"), width=w).grid(row=0, column=j, sticky="w", padx=4, pady=(0, 4))
+        opcoes = [self.NAO_USAR] + d["cabecalho"]
+        campos = self.layouts[t["tipo"]]["campos"]
+        falta = set(self._faltando(i))
+        for r, (campo, spec) in enumerate(campos.items(), start=1):
+            nome = spec["modelo"] + (" *" if spec.get("obrigatorio") else "")
+            if spec.get("alternativa"):
+                nome += f"  (ou {campos[spec['alternativa']]['modelo']})"
+            ttk.Label(self.grade, text=nome, foreground=VERMELHO if campo in falta else TEXTO).grid(row=r, column=0, sticky="w", padx=4)
+            var = tk.StringVar(value=t["mapa"].get(campo) or self.NAO_USAR)
+            cb = ttk.Combobox(self.grade, textvariable=var, values=opcoes, state="readonly", width=24)
+            cb.grid(row=r, column=1, sticky="w", padx=4, pady=1)
+            orig = t.get("origem", {}).get(campo, "") if t["mapa"].get(campo) else ""
+            lb_o = ttk.Label(self.grade, text=self.ROTULO_ORIGEM.get(orig, ""), foreground=AMBAR if orig in ("sugestão", "conteúdo") else TEXTO2)
+            lb_o.grid(row=r, column=2, sticky="w", padx=4)
+            lb_a = ttk.Label(self.grade, text=self._amostra(d, t["mapa"].get(campo)), foreground=TEXTO2)
+            lb_a.grid(row=r, column=3, sticky="w", padx=4)
+            cb.bind("<<ComboboxSelected>>", lambda e, c=campo, v=var: self._escolhe(c, v.get()))
+
+    @staticmethod
+    def _amostra(d, col):
+        if not col:
+            return ""
+        def fmt(v):
+            if hasattr(v, "strftime"):
+                return v.strftime("%d/%m/%Y")
+            return str(v).strip()
+        vals = [fmt(v) for v in d["amostra"].get(col, []) if v not in (None, "") and str(v) != "nan"][:3]
+        txt = "  |  ".join(vals)
+        return txt[:60] + ("…" if len(txt) > 60 else "")
+
+    def _escolhe(self, campo, valor):
+        t = self.trab[self.atual]
+        col = "" if valor == self.NAO_USAR else valor
+        if col:
+            for k in [k for k, v in t["mapa"].items() if v == col and k != campo]:   # uma coluna serve a um campo só
+                t["mapa"][k] = ""
+                t.setdefault("origem", {}).pop(k, None)
+        t["mapa"][campo] = col
+        t.setdefault("origem", {})[campo] = "usuário"
+        self._atualiza_linha(self.atual)
+        self._atualiza_resumo()
+        self._desenha_campos()
+
+    # ---------------- saída
+    def _confirma(self):
+        for i, t in self.trab.items():
+            it = self.itens[i]
+            if t["modelo"]:
+                continue
+            if t["usar"] and t["tipo"]:
+                it["tipos"] = [t["tipo"]]
+                it["usar"] = True
+                campos = self.layouts[t["tipo"]]["campos"]
+                it.setdefault("mapeamento", {})[t["tipo"]] = {c: t["mapa"].get(c, "") or "" for c in campos}
+                it["obs"] = f"colunas conferidas ({sum(1 for v in it['mapeamento'][t['tipo']].values() if v)} campos)"
+                it.pop("provavel", None)
+            else:
+                it["usar"] = False
+        self.painel._salva()
+        self.painel._atualiza()
+        self._fecha()
+        if self.ao_confirmar:
+            self.ao_confirmar()
+
+    def _fecha(self):
+        self.grab_release()
+        self.destroy()
+
+
 class Painel(tk.Tk):
     def __init__(self):
         aplica_paleta(self._le_cfg().get("tema", "claro"))      # claro/escuro: antes de criar qualquer widget
@@ -479,7 +769,9 @@ class Painel(tk.Tk):
         ttk.Label(bar, text="Arquivos importados", font=("Segoe UI", 10, "bold")).pack(side="left")
         ttk.Button(bar, text="Limpar todos os documentos", command=self.limpar).pack(side="right")
         ttk.Button(bar, text="Remover selecionados", command=self.remover).pack(side="right", padx=6)
-        ttk.Label(bar, text="duplo clique: usar / ignorar   ·   Delete: remover", foreground=TEXTO2).pack(side="right", padx=10)
+        ttk.Button(bar, text="Conferir colunas…", command=self.conferir).pack(side="right", padx=(0, 6))
+        ttk.Label(bar, text="duplo clique: usar / ignorar (não reconhecido: indicar colunas)   ·   Delete: remover",
+                  foreground=TEXTO2).pack(side="right", padx=10)
 
         quadro = ttk.Frame(aba, padding=(12, 4))
         quadro.pack(fill="both", expand=True)
@@ -821,12 +1113,19 @@ class Painel(tk.Tk):
         if not iid or self._ocupado():
             return
         it = self.itens[int(iid)]
-        if not it["tipos"]:
-            messagebox.showinfo("Arquivo não reconhecido", it["obs"] or "O simulador não usa esse arquivo.")
+        if not it["tipos"]:   # não reconhecido: abre a conferência para indicar o tipo e as colunas
+            Conferencia(self, self.itens, foco=it)
             return
         it["usar"] = not it["usar"]
         self._atualiza()
         self._salva()
+
+    def conferir(self):
+        """Abre a conferência (tipo e colunas) para os documentos selecionados ou, sem seleção, todos."""
+        if not self.itens or self._ocupado():
+            return
+        sel = [self.itens[int(i)] for i in self.tree.selection()]
+        Conferencia(self, self.itens, foco=sel[0] if sel else None)
 
     def gerar_modelos(self):
         p = filedialog.askdirectory(title="Onde salvar as planilhas modelo (vazias) para o cliente",
@@ -892,7 +1191,8 @@ class Painel(tk.Tk):
                 return [st.st_size, int(st.st_mtime)]
             except OSError:
                 return [0, 0]
-        docs = sorted([os.path.basename(it["path"]), bool(it["usar"]), list(it["tipos"])] + marca(it["path"]) for it in self.itens)
+        docs = sorted([os.path.basename(it["path"]), bool(it["usar"]), list(it["tipos"])] + marca(it["path"])
+                      + [json.dumps(it.get("mapeamento") or {}, sort_keys=True)] for it in self.itens)
         return dict(docs=docs, politica=self._politica(), parametros=assinatura_parametros())
 
     def _processado_atual(self):
@@ -933,9 +1233,17 @@ class Painel(tk.Tk):
     def processar(self):
         if not self.proj or self._ocupado():
             return
+        if not self.itens:
+            messagebox.showinfo("Processar", "Adicione as planilhas do cliente (Entradas e Saídas).")
+            return
+        Conferencia(self, [it for it in self.itens if it["usar"]] + [it for it in self.itens if not it["usar"]],
+                    ao_confirmar=self._processar_confirmado)
+
+    def _processar_confirmado(self):
+        """Depois da conferência dos documentos: importa e processa."""
         faltam = [TIPOS_DOC[t] for t in OBRIGATORIOS if not any(t in it["tipos"] and it["usar"] for it in self.itens)]
         if faltam:
-            messagebox.showwarning("Faltam documentos", "Para simular são necessárias as planilhas de Entradas e Saídas.\n\nFaltam: " + ", ".join(faltam))
+            messagebox.showwarning("Faltam documentos", "Faltam: " + ", ".join(faltam))
             return
         self._salva()
         self._assin_proc = self._assinatura()

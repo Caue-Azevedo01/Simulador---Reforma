@@ -1,66 +1,102 @@
-"""Reconhecimento rápido do tipo de cada planilha (usado pelo painel ao adicionar arquivos).
+"""Reconhecimento rápido do tipo de cada planilha e das colunas (usado pelo painel ao adicionar arquivos e na conferência).
 
-Lê só as primeiras linhas de cada aba (openpyxl em modo leitura para .xlsx/.xlsm; calamine para .xls; pandas para .csv/.txt)
-e confere, para cada tipo do layout padrão (config/layouts.json), se todas as colunas obrigatórias estão no cabeçalho.
-Planilha no padrão do modelo (abas "Entradas", "Saídas", "Cadastro") traz um tipo por aba preenchida.
+Lê só as primeiras linhas de cada aba (openpyxl em modo leitura para .xlsx/.xlsm; calamine para .xls; pandas para .csv/.txt).
+Para cada tipo do layout (config/layouts.json) identifica as colunas pelo nome, por sugestão (palavras do nome) e pelo conteúdo das
+100 primeiras linhas (ver leitura.mapear_detalhado).
+
+Regras de tipo:
+- planilha no padrão do modelo (abas "Entradas", "Saídas", "Cadastro"): um tipo por aba preenchida;
+- planilha de movimento (tem quantidade e valor) nunca é Cadastro; entre Entradas e Saídas, decide o CFOP (1/2/3xxx = entrada,
+  5/6/7xxx = saída) e, sem CFOP, quantas colunas de cada layout foram achadas;
+- tipo com coluna obrigatória faltando fica como "provável" e pede a conferência das colunas.
 """
 from __future__ import annotations
 
+import re
 from itertools import islice
 from pathlib import Path
 
 import pandas as pd
 
 from .config import Configuracao
-from .leitura import encoding_csv, mapear_colunas, normalizar_texto
+from .leitura import LINHAS_AMOSTRA, _aliases_cabecalho, _pontua_linha, amostra_colunas, encoding_csv, mapear_detalhado, normalizar_texto
 
 EXTENSOES = (".xlsx", ".xlsm", ".xls", ".csv", ".txt")
 LINHAS_CABECALHO = 40
+VALORES = ("vl_item", "vl_liquido", "vl_contabil", "valor_liquido")
 
 
-def _amostras(caminho: Path) -> dict[str, list[list]]:
+def _amostras(caminho: Path, linhas: int = LINHAS_CABECALHO + LINHAS_AMOSTRA) -> dict[str, list[list]]:
     """{aba: primeiras linhas} sem carregar o arquivo inteiro."""
     ext = caminho.suffix.lower()
     if ext in (".xlsx", ".xlsm"):
         import openpyxl
         wb = openpyxl.load_workbook(caminho, read_only=True, data_only=True)
         try:
-            return {ws.title: [list(r) for r in islice(ws.iter_rows(values_only=True), LINHAS_CABECALHO + 1)] for ws in wb.worksheets}
+            return {ws.title: [list(r) for r in islice(ws.iter_rows(values_only=True), linhas)] for ws in wb.worksheets}
         finally:
             wb.close()
     if ext == ".xls":
-        abas = pd.read_excel(caminho, sheet_name=None, header=None, nrows=LINHAS_CABECALHO + 1, engine="calamine")
+        abas = pd.read_excel(caminho, sheet_name=None, header=None, nrows=linhas, engine="calamine")
         return {a: df.values.tolist() for a, df in abas.items()}
     enc = encoding_csv(caminho)
     for sep in (";", ",", "\t", "|"):
-        df = pd.read_csv(caminho, sep=sep, header=None, dtype=str, encoding=enc, nrows=LINHAS_CABECALHO + 1, on_bad_lines="skip")
+        df = pd.read_csv(caminho, sep=sep, header=None, dtype=str, encoding=enc, nrows=linhas, on_bad_lines="skip")
         if df.shape[1] > 3:
             break
     return {"csv": df.values.tolist()}
 
 
-def _avalia(linhas: list[list], campos: dict) -> tuple[int, list, int]:
-    """Melhor linha de cabeçalho para o tipo: (colunas reconhecidas, obrigatórias faltando, linhas de dados na amostra)."""
-    melhor = (0, [c for c, s in campos.items() if s.get("obrigatorio")], 0)
-    for i, ln in enumerate(linhas[:LINHAS_CABECALHO]):
-        mapa, faltando = mapear_colunas([v for v in ln if v is not None], campos)
-        if (len(mapa), -len(faltando)) > (melhor[0], -len(melhor[1])):
-            dados = sum(1 for x in linhas[i + 1:] if any(v not in (None, "") and str(v) != "nan" for v in x))
-            melhor = (len(mapa), faltando, dados)
-    return melhor
+def _cabecalho(linhas: list[list], campos: dict) -> int:
+    nomes, grupos = _aliases_cabecalho(campos)
+    notas = [_pontua_linha(ln, nomes, grupos) for ln in linhas[:LINHAS_CABECALHO]]
+    return max(range(len(notas)), key=lambda i: (notas[i], -i)) if notas else 0
+
+
+def analisar_aba(linhas: list[list], campos: dict, mapa_fixo: dict | None = None) -> dict:
+    """Colunas da aba para um tipo: cabeçalho, amostra, mapa, origem de cada coluna e obrigatórias faltando."""
+    i = _cabecalho(linhas, campos)
+    cab = [str(c).strip() if c is not None and str(c) != "nan" else "" for c in (linhas[i] if linhas else [])]
+    corpo = pd.DataFrame([list(ln) + [None] * (len(cab) - len(ln)) for ln in linhas[i + 1:]]) if len(linhas) > i + 1 else pd.DataFrame()
+    amostra = amostra_colunas(cab, corpo) if not corpo.empty else {}
+    mapa, _, origem = mapear_detalhado(cab, campos, amostra)
+    for campo, col in (mapa_fixo or {}).items():            # escolha do usuário prevalece
+        if col and col in cab and campo in campos:
+            for k in [k for k, v in mapa.items() if v == col]:
+                mapa.pop(k); origem.pop(k, None)
+            mapa[campo], origem[campo] = col, "usuário"
+        elif col == "" and campo in mapa:                   # usuário marcou "não usar"
+            mapa.pop(campo); origem.pop(campo, None)
+    faltando = [c for c, spec in campos.items() if spec.get("obrigatorio") and c not in mapa and spec.get("alternativa") not in mapa]
+    dados = sum(1 for x in linhas[i + 1:] if any(v not in (None, "") and str(v) != "nan" for v in x))
+    return dict(linha_cabecalho=i, cabecalho=[c for c in cab if c], amostra={c: v[:5] for c, v in amostra.items()},
+                mapa=mapa, origem=origem, faltando=faltando, dados=dados)
+
+
+def _sentido_cfop(analise: dict, linhas: list[list]) -> str:
+    """'entradas' / 'saidas' pela maioria dos CFOP da amostra; '' se não der para dizer."""
+    col = analise["mapa"].get("cfop")
+    if not col:
+        return ""
+    cab = [str(c).strip() if c is not None else "" for c in linhas[analise["linha_cabecalho"]]]
+    j = cab.index(col)
+    dig = [re.sub(r"\D", "", str(ln[j]))[:1] for ln in linhas[analise["linha_cabecalho"] + 1:] if j < len(ln) and ln[j] not in (None, "")]
+    ent, sai = sum(d in "123" for d in dig if d), sum(d in "567" for d in dig if d)
+    return "" if ent == sai else ("entradas" if ent > sai else "saidas")
 
 
 def reconhecer(caminho: str | Path, cfg: Configuracao | None = None) -> dict:
-    """{'tipos': [...], 'abas': {tipo: aba}, 'obs': texto}. Lista vazia = arquivo não reconhecido."""
+    """{'tipos': [...], 'abas': {tipo: aba}, 'obs': texto, 'provavel': tipo, 'faltando': [...]}. tipos vazio = não reconhecido."""
     caminho = Path(caminho)
+    vazio = dict(tipos=[], abas={}, provavel="", faltando=[])
     if caminho.suffix.lower() not in EXTENSOES:
-        return dict(tipos=[], abas={}, obs="Extensão não usada pelo simulador")
+        return dict(vazio, obs="Extensão não usada pelo simulador")
     lay = (cfg or Configuracao()).layouts()
     tipos = [t for t, v in lay.items() if isinstance(v, dict) and "campos" in v]
     try:
         amostras = _amostras(caminho)
     except Exception as e:  # noqa: BLE001
-        return dict(tipos=[], abas={}, obs=f"Não consegui abrir: {e}")
+        return dict(vazio, obs=f"Não consegui abrir: {e}")
     modelo = {normalizar_texto(lay[t]["aba_modelo"]): t for t in tipos}
     if any(normalizar_texto(a) in modelo for a in amostras):
         # mesmo critério da importação: no padrão do modelo, cada tipo vem só da aba de mesmo nome
@@ -69,23 +105,51 @@ def reconhecer(caminho: str | Path, cfg: Configuracao | None = None) -> dict:
             t = modelo.get(normalizar_texto(aba))
             if not t:
                 continue
-            n, faltando, dados = _avalia(linhas, lay[t]["campos"])
-            if faltando:
-                avisos.append(f"aba {aba}: faltam {', '.join(faltando)}")
-            elif dados:
+            an = analisar_aba(linhas, lay[t]["campos"])
+            if an["faltando"]:
+                avisos.append(f"aba {aba}: faltam {', '.join(an['faltando'])}")
+            elif an["dados"]:
                 achados[t] = aba
         obs = "Planilha modelo: " + (", ".join(achados.values()) if achados else "nenhuma aba preenchida")
-        return dict(tipos=list(achados), abas=achados, obs=obs + ("  ·  " + "; ".join(avisos) if avisos else ""))
-    melhor = None   # (tipo, aba, reconhecidas, faltando)
+        return dict(vazio, tipos=list(achados), abas=achados, obs=obs + ("  ·  " + "; ".join(avisos) if avisos else ""))
+    melhor = None   # (chave, tipo, aba, análise)
     for aba, linhas in amostras.items():
+        analises = {t: analisar_aba(linhas, lay[t]["campos"]) for t in tipos}
+        movimento = any(analises[t]["mapa"].get("quantidade") and any(v in analises[t]["mapa"] for v in VALORES)
+                        for t in ("entradas", "saidas") if t in analises)
+        base = analises.get("entradas") or analises.get("saidas")
+        sentido = _sentido_cfop(base, linhas) if movimento and base else ""
         for t in tipos:
-            n, faltando, _ = _avalia(linhas, lay[t]["campos"])
-            chave = (not faltando, n / len(lay[t]["campos"]))
+            an = analises[t]
+            if movimento and t == "cadastro":
+                continue
+            n = len(an["mapa"]) / len(lay[t]["campos"])
+            chave = (not an["faltando"] and an["dados"] > 0, t == sentido, n)
             if melhor is None or chave > melhor[0]:
-                melhor = (chave, t, aba, faltando)
-    if melhor is None or melhor[0][1] == 0:
-        return dict(tipos=[], abas={}, obs="Nenhuma coluna do layout encontrada (gere a planilha modelo)")
-    _, t, aba, faltando = melhor
-    if faltando:
-        return dict(tipos=[], abas={}, obs=f"Parece {lay[t]['aba_modelo']}, mas faltam colunas obrigatórias: {', '.join(faltando)}")
-    return dict(tipos=[t], abas={t: aba}, obs=f"aba {aba}" if aba != "csv" else "")
+                melhor = (chave, t, aba, an)
+    if melhor is None or not melhor[3]["mapa"]:
+        return dict(vazio, obs="Nenhuma coluna do layout encontrada (gere a planilha modelo)")
+    _, t, aba, an = melhor
+    sug = sum(1 for o in an["origem"].values() if o != "nome")
+    nota = f"  ·  {sug} coluna(s) por sugestão – confira" if sug else ""
+    if an["faltando"]:
+        nomes = ", ".join(lay[t]["campos"][c]["modelo"] for c in an["faltando"])
+        return dict(tipos=[], abas={t: aba}, provavel=t, faltando=an["faltando"],
+                    obs=f"Parece {lay[t]['aba_modelo']}: indique a coluna de {nomes} (duplo clique){nota}")
+    return dict(tipos=[t], abas={t: aba}, provavel=t, faltando=[], obs=(f"aba {aba}" if aba != "csv" else "") + nota)
+
+
+def detalhar(caminho: str | Path, tipo: str, mapa_fixo: dict | None = None, cfg: Configuracao | None = None) -> dict:
+    """Para a conferência: a aba de dados do tipo (a que tem mais colunas reconhecidas) e a análise das colunas."""
+    lay = (cfg or Configuracao()).layouts()
+    campos = lay[tipo]["campos"]
+    amostras = _amostras(Path(caminho))
+    modelo = normalizar_texto(lay[tipo]["aba_modelo"])
+    opcoes = {a: l for a, l in amostras.items() if normalizar_texto(a) == modelo} or amostras
+    res = None
+    for aba, linhas in opcoes.items():
+        an = analisar_aba(linhas, campos, mapa_fixo)
+        chave = (not an["faltando"], len(an["mapa"]), an["dados"])
+        if res is None or chave > res[0]:
+            res = (chave, dict(an, aba=aba, abas=len(amostras)))
+    return res[1] if res else dict(aba="", abas=0, cabecalho=[], amostra={}, mapa={}, origem={}, faltando=list(campos), dados=0)

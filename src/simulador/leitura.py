@@ -82,41 +82,168 @@ def _ler_bruto(caminho: Path, aba=None) -> dict[str, pd.DataFrame]:
         return pd.read_excel(caminho, sheet_name=aba, header=None)
 
 
-def _achar_cabecalho(df: pd.DataFrame, aliases_norm: set[str], max_linhas: int = 40) -> tuple[int, int]:
-    melhor, pont = 0, -1
-    for i in range(min(max_linhas, len(df))):
-        vals = {normalizar_texto(v) for v in df.iloc[i].tolist() if v is not None and str(v) != "nan"}
-        p = len(vals & aliases_norm)
-        if p > pont:
-            melhor, pont = i, p
-    return melhor, pont
-
-
 def nomes_aceitos(spec: dict) -> list[str]:
     """Nome da planilha modelo primeiro, depois os nomes alternativos."""
     return [spec["modelo"]] + [a for a in spec.get("aliases", []) if a != spec["modelo"]]
 
 
-def mapear_colunas(colunas: list, campos: dict) -> tuple[dict, list]:
-    norm = {normalizar_texto(c): c for c in colunas if c is not None and str(c) != "nan"}
-    mapa, faltando = {}, []
-    for campo, spec in campos.items():
+UFS = {"AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA", "PB", "PE", "PI", "PR", "RJ", "RN", "RO",
+       "RR", "RS", "SC", "SE", "SP", "TO"}
+LINHAS_AMOSTRA = 100   # linhas de dados usadas para conferir o conteúdo de uma coluna
+
+
+def tokens(nome) -> list[str]:
+    """Partes do nome da coluna: 'FISI_ICM_VAL' -> ['FISI', 'ICM', 'VAL']; 'Valor ICMS' -> ['VALOR', 'ICMS']."""
+    s = unicodedata.normalize("NFKD", str(nome or "")).encode("ascii", "ignore").decode().upper()
+    return [t for t in re.split(r"[^A-Z0-9]+", s) if t]
+
+
+def _bate_palavras(toks: list[str], grupo: list[str]) -> bool:
+    """Todas as palavras do grupo aparecem entre as partes do nome (a parte pode começar pela palavra: DESC ~ DESCRICAO)."""
+    return all(any(t == p or (len(p) >= 3 and t.startswith(p)) for t in toks) for p in grupo)
+
+
+def _texto(v) -> str:
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return ""
+    s = str(v).strip()
+    return "" if s.lower() in ("nan", "none", "-") else s
+
+
+def confere_conteudo(valores: list, tipo: str) -> float:
+    """Fração das linhas preenchidas (até 100) compatível com o tipo esperado. 1.0 sem tipo ou sem dados."""
+    vals = [_texto(v) for v in valores[:LINHAS_AMOSTRA]]
+    vals = [v for v in vals if v]
+    if not tipo or not vals:
+        return 1.0
+    dig = [re.sub(r"\.0+$", "", v.replace(" ", "")) for v in vals]
+    if tipo == "texto":      # descrição: letras, mais de uma palavra ou >= 6 letras, valores variados
+        ok = [bool(re.search(r"[A-Za-zÀ-ÿ]{2}", v)) and len(v) >= 6 for v in vals]
+        variados = len(set(vals)) / len(vals)
+        return (sum(ok) / len(vals)) * (1.0 if variados >= 0.2 else 0.5)
+    if tipo == "ncm":
+        return sum(bool(re.fullmatch(r"\d{7,8}", re.sub(r"\D", "", d))) and len(re.sub(r"[\d.]", "", d)) == 0 for d in dig) / len(vals)
+    if tipo == "cfop":
+        return sum(bool(re.fullmatch(r"[1-7]\d{3}", re.sub(r"\D", "", d))) for d in dig) / len(vals)
+    if tipo == "uf":
+        return sum(v.upper() in UFS for v in vals) / len(vals)
+    if tipo == "cnpj":
+        return sum(len(re.sub(r"\D", "", v)) in (13, 14) for v in vals) / len(vals)
+    if tipo == "data":
+        return sum(bool(re.match(r"^(\d{4}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4}|\d{1,2}[-/.]\d{4}$|\d{6,8}$|[A-Za-zç]{3,}[\s/.-]*\d{4}$)", v))
+                   or hasattr(valores[0], "year") for v in vals) / len(vals)
+    if tipo in ("numero", "codigo"):
+        num = 0
+        for v in vals:
+            try:
+                float(v.replace(".", "").replace(",", ".") if "," in v else v)
+                num += 1
+            except ValueError:
+                pass
+        return num / len(vals)
+    return 1.0
+
+
+def mapear_detalhado(colunas: list, campos: dict, amostra: dict | None = None) -> tuple[dict, list, dict]:
+    """Identifica as colunas do layout. Devolve (mapa campo->coluna, obrigatórios faltando, origem campo->'nome'|'sugestão'|'conteúdo').
+
+    1. nome igual ao do modelo ou a um nome alternativo (aliases);
+    2. sugestão pelas palavras do nome (`palavras` no layout: FISI_DCR -> DCR -> descrição), conferida pelo conteúdo;
+    3. pelo conteúdo das 100 primeiras linhas (`descobrir` no layout): a coluna de texto variado é a descrição, a de 8 dígitos é a NCM.
+    `amostra` = {coluna: [valores]} (sem ela, só os passos 1 e 2, sem conferir o conteúdo).
+    """
+    cols = [c for c in colunas if c is not None and str(c) != "nan" and str(c).strip()]
+    norm = {}
+    for c in cols:
+        norm.setdefault(normalizar_texto(c), c)
+    mapa, origem = {}, {}
+    usadas = set()
+    for campo, spec in campos.items():                       # 1. nome exato
         alvo = next((norm[normalizar_texto(a)] for a in nomes_aceitos(spec) if normalizar_texto(a) in norm), None)
-        if alvo is not None:
-            mapa[campo] = alvo
-    for campo, spec in campos.items():
-        # obrigatória, salvo se o campo alternativo veio (ex.: "CNPJ da Loja" no lugar de "Loja")
-        if spec.get("obrigatorio") and campo not in mapa and spec.get("alternativa") not in mapa:
-            faltando.append(campo)
+        if alvo is not None and alvo not in usadas:
+            mapa[campo], origem[campo] = alvo, "nome"; usadas.add(alvo)
+
+    def conteudo_ok(campo, col, minimo=0.8):
+        tipo = campos[campo].get("conteudo", "")
+        return amostra is None or col not in amostra or confere_conteudo(amostra[col], tipo) >= minimo
+
+    for campo, spec in campos.items():                       # 2. sugestão pelas palavras do nome
+        if campo in mapa or not spec.get("palavras"):
+            continue
+        excl = set(spec.get("excluir", []))
+        achou = None
+        for g in spec["palavras"]:                         # a ordem dos grupos é a prioridade (QTD_UNI antes de QTD)
+            achou = next((c for c in cols if c not in usadas and not (excl & set(tokens(c)))
+                          and _bate_palavras(tokens(c), g) and conteudo_ok(campo, c)), None)
+            if achou:
+                break
+        if achou:
+            mapa[campo], origem[campo] = achou, "sugestão"; usadas.add(achou)
+    if amostra:                                              # 3. pelo conteúdo
+        for campo, spec in campos.items():
+            if campo in mapa or not spec.get("descobrir"):
+                continue
+            notas = [(confere_conteudo(amostra.get(c, []), spec["conteudo"]), c) for c in cols if c not in usadas and amostra.get(c)]
+            notas = [(n, c) for n, c in notas if n >= 0.8]
+            if spec["conteudo"] == "texto":                  # descrição: o texto mais longo em média
+                notas = [(n * min(1.0, np.mean([len(_texto(v)) for v in amostra[c][:LINHAS_AMOSTRA] if _texto(v)] or [0]) / 15), c)
+                         for n, c in notas]
+            if notas:
+                n, c = max(notas, key=lambda x: x[0])
+                mapa[campo], origem[campo] = c, "conteúdo"; usadas.add(c)
+    faltando = [campo for campo, spec in campos.items()
+                if spec.get("obrigatorio") and campo not in mapa and spec.get("alternativa") not in mapa]
+    return mapa, faltando, origem
+
+
+def mapear_colunas(colunas: list, campos: dict, amostra: dict | None = None) -> tuple[dict, list]:
+    mapa, faltando, _ = mapear_detalhado(colunas, campos, amostra)
     return mapa, faltando
 
 
-def ler_planilha(caminho: str | Path, tipo: str, pasta_config: str | Path | None = None) -> list[ResultadoLeitura]:
-    """Lê um arquivo (todas as abas) e devolve, por aba reconhecida, os dados já com as colunas padronizadas."""
+def _aliases_cabecalho(campos: dict) -> tuple[set, list]:
+    """Nomes exatos e grupos de palavras do layout, para achar a linha de cabeçalho."""
+    nomes = {normalizar_texto(a) for spec in campos.values() for a in nomes_aceitos(spec)}
+    grupos = [g for spec in campos.values() for g in spec.get("palavras", [])]
+    return nomes, grupos
+
+
+def _pontua_linha(valores: list, nomes: set, grupos: list) -> int:
+    vals = [v for v in valores if v is not None and str(v) != "nan" and str(v).strip()]
+    exatos = sum(1 for v in vals if normalizar_texto(v) in nomes)
+    sugeridos = sum(1 for v in vals if normalizar_texto(v) not in nomes and any(_bate_palavras(tokens(v), g) for g in grupos))
+    return exatos + sugeridos
+
+
+def achar_cabecalho(df: pd.DataFrame, campos: dict, max_linhas: int = 40) -> tuple[int, int]:
+    nomes, grupos = _aliases_cabecalho(campos)
+    melhor, pont = 0, -1
+    for i in range(min(max_linhas, len(df))):
+        p = _pontua_linha(df.iloc[i].tolist(), nomes, grupos)
+        if p > pont:
+            melhor, pont = i, p
+    return melhor, pont
+
+
+def amostra_colunas(cab: list, corpo: pd.DataFrame, n: int = LINHAS_AMOSTRA) -> dict:
+    """{coluna: primeiros valores} – base da conferência pelo conteúdo."""
+    sub = corpo.iloc[:n]
+    out = {}
+    for j, c in enumerate(cab):
+        if c and c not in out and j < sub.shape[1]:
+            out[c] = sub.iloc[:, j].tolist()
+    return out
+
+
+def ler_planilha(caminho: str | Path, tipo: str, pasta_config: str | Path | None = None, mapa_fixo: dict | None = None) -> list[ResultadoLeitura]:
+    """Lê um arquivo (todas as abas) e devolve, por aba reconhecida, os dados já com as colunas padronizadas.
+
+    `mapa_fixo` = {campo: coluna} confirmado pelo usuário na conferência (vale para todas as abas que tiverem essas colunas);
+    os campos não informados seguem o reconhecimento automático.
+    """
     cfg = Configuracao(Path(pasta_config)) if pasta_config else Configuracao()
     layouts = cfg.layouts()
     campos = layouts[tipo]["campos"]
-    aliases = {normalizar_texto(a) for spec in campos.values() for a in nomes_aceitos(spec)}
     caminho = Path(caminho)
     res = []
     abas = _ler_bruto(caminho)
@@ -124,15 +251,23 @@ def ler_planilha(caminho: str | Path, tipo: str, pasta_config: str | Path | None
     nomes_modelo = {normalizar_texto(v["aba_modelo"]): k for k, v in layouts.items() if isinstance(v, dict) and "aba_modelo" in v}
     if any(normalizar_texto(a) in nomes_modelo for a in abas):
         abas = {a: d for a, d in abas.items() if nomes_modelo.get(normalizar_texto(a)) == tipo}
+    fixo = {k: v for k, v in (mapa_fixo or {}).items() if v}
     for aba, bruto in abas.items():
         if bruto.empty:
             continue
-        i, pont = _achar_cabecalho(bruto, aliases)
+        i, pont = achar_cabecalho(bruto, campos)
+        cab = [str(c) if c is not None and str(c) != "nan" else "" for c in bruto.iloc[i].tolist()]
+        if fixo and sum(c in cab for c in fixo.values()) >= max(2, len(fixo) // 2):
+            pont = max(pont, 2)
         if pont < 2:
             continue  # aba sem as colunas esperadas (ex.: tabela auxiliar)
-        cab = [str(c) if c is not None else "" for c in bruto.iloc[i].tolist()]
         corpo = bruto.iloc[i + 1:]
-        mapa, faltando = mapear_colunas(cab, campos)
+        mapa, faltando, origem = mapear_detalhado(cab, campos, amostra_colunas(cab, corpo))
+        for campo, col in fixo.items():                    # escolha do usuário prevalece
+            if campo in campos and col in cab:
+                mapa = {k: v for k, v in mapa.items() if v != col}
+                mapa[campo] = col
+        faltando = [c for c, spec in campos.items() if spec.get("obrigatorio") and c not in mapa and spec.get("alternativa") not in mapa]
         # por posição: cabeçalho repetido (duas colunas "CFOP", por exemplo) usa a primeira ocorrência
         dados = pd.DataFrame({campo: corpo.iloc[:, cab.index(col)].values for campo, col in mapa.items()})
         dados = dados.dropna(how="all")
@@ -140,11 +275,13 @@ def ler_planilha(caminho: str | Path, tipo: str, pasta_config: str | Path | None
     return res
 
 
-def ler_varios(caminhos: list[str | Path], tipo: str, paralelo: bool = True) -> list[ResultadoLeitura]:
+def ler_varios(caminhos: list[str | Path], tipo: str, paralelo: bool = True, mapas: dict | None = None) -> list[ResultadoLeitura]:
+    """`mapas` = {caminho: {campo: coluna}} confirmados na conferência dos documentos."""
     caminhos = [Path(c) for c in caminhos]
+    fixos = [(mapas or {}).get(str(c)) or (mapas or {}).get(c.name) for c in caminhos]
     if paralelo and len(caminhos) > 1:
         with ProcessPoolExecutor(max_workers=min(len(caminhos), max(1, (os.cpu_count() or 2) - 1))) as ex:
-            partes = list(ex.map(ler_planilha, caminhos, [tipo] * len(caminhos)))
+            partes = list(ex.map(ler_planilha, caminhos, [tipo] * len(caminhos), [None] * len(caminhos), fixos))
     else:
-        partes = [ler_planilha(c, tipo) for c in caminhos]
+        partes = [ler_planilha(c, tipo, None, f) for c, f in zip(caminhos, fixos)]
     return [r for p in partes for r in p]

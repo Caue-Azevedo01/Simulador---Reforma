@@ -52,6 +52,12 @@ def _arquivos(pasta: Path, proj: dict) -> dict[str, list[str]]:
     return arqs
 
 
+def _mapas(pasta: Path, proj: dict, tipo: str) -> dict[str, dict]:
+    """Colunas confirmadas na conferência do painel: {caminho: {campo: coluna}}."""
+    return {str(pasta / "arquivos" / it["arquivo"]): it["mapeamento"][tipo]
+            for it in proj.get("itens", []) if it.get("usar") and (it.get("mapeamento") or {}).get(tipo)}
+
+
 def montar_resumo(con, ben: pd.DataFrame, importacao: dict, politica: str, segundos: float) -> dict:
     tot = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao='total' ORDER BY ano")
     a0, a1 = int(tot["ano"].min()), int(tot["ano"].max())
@@ -101,7 +107,7 @@ def processar(pasta: Path) -> int:
     importacao = {}
     for i, (tipo, lista) in enumerate((t, l) for t, l in arqs.items() if l):
         passo(3 + 12 * i, f"Importando {TIPOS[tipo]} ({len(lista)} arquivo(s))…")
-        res = importar(lista, tipo, con)
+        res = importar(lista, tipo, con, mapas=_mapas(pasta, proj, tipo))
         for r in res:
             print(f"   {'OK ' if r['situacao'] == 'OK' else '!! '} {r['arquivo']} [{r['aba']}]: {r['linhas']:,} linhas".replace(",", ".")
                   + ("" if r["situacao"] == "OK" else f" – {r['situacao']}"))

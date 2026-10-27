@@ -1,5 +1,5 @@
 {
-  "_comentario": "Layout PADRÃO das planilhas de análise. 'modelo' é o nome da coluna na planilha modelo (gerada pelo sistema) e é sempre aceito na importação; 'aliases' são nomes alternativos também aceitos (a busca ignora acentos, caixa, espaços e pontuação). Detalhes em docs/02_layouts_entrada.md. 'alternativa' indica outro campo que supre a coluna obrigatória (ex.: CNPJ da Loja no lugar de Loja).",
+  "_comentario": "Layout PADRÃO das planilhas de análise. 'modelo' é o nome da coluna na planilha modelo (gerada pelo sistema) e é sempre aceito na importação; 'aliases' são nomes alternativos também aceitos (a busca ignora acentos, caixa, espaços e pontuação). Detalhes em docs/02_layouts_entrada.md. 'alternativa' indica outro campo que supre a coluna obrigatória (ex.: CNPJ da Loja no lugar de Loja). Identificação das colunas: 1) nome igual ao modelo ou a um alias; 2) sugestão pelas 'palavras' do nome (grupos de partes do nome, na ordem de prioridade; 'excluir' descarta colunas), conferida pelo 'conteudo' das 100 primeiras linhas; 3) 'descobrir': procura pelo conteúdo entre as colunas restantes.",
   "entradas": {
     "aba_modelo": "Entradas",
     "descricao": "Notas fiscais de COMPRA para revenda do período analisado (uma linha por nota x item). Base do custo médio de compra.",
@@ -16,7 +16,36 @@
           "EMPRESA",
           "FILIAL"
         ],
-        "alternativa": "cnpj"
+        "alternativa": "cnpj",
+        "palavras": [
+          [
+            "LOJA"
+          ],
+          [
+            "LOJ"
+          ],
+          [
+            "FILIAL"
+          ],
+          [
+            "NROEMPRESA"
+          ],
+          [
+            "EMPRESA"
+          ],
+          [
+            "ESTAB"
+          ],
+          [
+            "ESTABELECIMENTO"
+          ]
+        ],
+        "excluir": [
+          "CNPJ",
+          "NOME",
+          "DESC",
+          "DCR"
+        ]
       },
       "cnpj": {
         "modelo": "CNPJ da Loja",
@@ -29,7 +58,21 @@
           "CNPJ LOJA",
           "CNPJ ESTABELECIMENTO",
           "CNPJ FILIAL"
-        ]
+        ],
+        "palavras": [
+          [
+            "CNPJ"
+          ]
+        ],
+        "excluir": [
+          "PART",
+          "FORN",
+          "FORNECEDOR",
+          "CLIENTE",
+          "EMIT",
+          "DEST"
+        ],
+        "conteudo": "cnpj"
       },
       "uf": {
         "modelo": "UF da Loja",
@@ -42,7 +85,26 @@
           "UF DA LOJA",
           "ESTADO",
           "UF"
-        ]
+        ],
+        "palavras": [
+          [
+            "UF"
+          ],
+          [
+            "ESTADO"
+          ],
+          [
+            "EST"
+          ]
+        ],
+        "excluir": [
+          "FORN",
+          "PART",
+          "PESSOASPED",
+          "ORIG",
+          "DEST"
+        ],
+        "conteudo": "uf"
       },
       "periodo": {
         "modelo": "Data de Entrada",
@@ -60,7 +122,45 @@
           "PERIODO",
           "MES",
           "Mês"
-        ]
+        ],
+        "palavras": [
+          [
+            "DATA"
+          ],
+          [
+            "DT"
+          ],
+          [
+            "DTA"
+          ],
+          [
+            "DTALANCAMENTO"
+          ],
+          [
+            "DTAENTRADA"
+          ],
+          [
+            "PERIODO"
+          ],
+          [
+            "COMPETENCIA"
+          ],
+          [
+            "MES"
+          ],
+          [
+            "LANCAMENTO"
+          ],
+          [
+            "EMISSAO"
+          ]
+        ],
+        "excluir": [
+          "VENC",
+          "VENCIMENTO",
+          "NASC"
+        ],
+        "conteudo": "data"
       },
       "item": {
         "modelo": "Código do Item",
@@ -74,6 +174,55 @@
           "SEQPRODUTO",
           "COD_ITEM",
           "CODIGO"
+        ],
+        "palavras": [
+          [
+            "ITE"
+          ],
+          [
+            "ITEM"
+          ],
+          [
+            "CODPRODUTO"
+          ],
+          [
+            "CODPROD"
+          ],
+          [
+            "PRODUTO"
+          ],
+          [
+            "PROD"
+          ],
+          [
+            "SKU"
+          ],
+          [
+            "MERCADORIA"
+          ],
+          [
+            "MERC"
+          ]
+        ],
+        "excluir": [
+          "DCR",
+          "DESC",
+          "DESCR",
+          "DESCRICAO",
+          "NOME",
+          "QTD",
+          "VAL",
+          "VLR",
+          "VL",
+          "SEQ",
+          "NCM",
+          "EAN",
+          "TPO",
+          "EMB",
+          "CUS",
+          "PRC",
+          "UN",
+          "UNID"
         ]
       },
       "descricao": {
@@ -87,7 +236,38 @@
           "DESCRICAO",
           "DESCCOMPLETA",
           "PRODUTO"
-        ]
+        ],
+        "palavras": [
+          [
+            "DCR"
+          ],
+          [
+            "DESCR"
+          ],
+          [
+            "DESCRICAO"
+          ],
+          [
+            "DESC"
+          ],
+          [
+            "DSC"
+          ],
+          [
+            "NOME"
+          ]
+        ],
+        "excluir": [
+          "CFOP",
+          "CFO",
+          "NCM",
+          "VL",
+          "VLR",
+          "VAL",
+          "DESCONTO"
+        ],
+        "conteudo": "texto",
+        "descobrir": true
       },
       "cfop": {
         "modelo": "CFOP",
@@ -97,7 +277,21 @@
         "descricao": "CFOP da entrada. Só os CFOPs de compra para revenda (config/cfop_compras.csv) entram no custo",
         "aliases": [
           "CFOP"
-        ]
+        ],
+        "palavras": [
+          [
+            "CFOP"
+          ],
+          [
+            "CFO"
+          ]
+        ],
+        "excluir": [
+          "DESC",
+          "DESCRICAO",
+          "DCR"
+        ],
+        "conteudo": "cfop"
       },
       "cst_cofins": {
         "modelo": "CST PIS/COFINS",
@@ -110,7 +304,29 @@
           "CSTCOFINS",
           "CST_COFINS",
           "CST PIS COFINS"
-        ]
+        ],
+        "palavras": [
+          [
+            "COF",
+            "CST"
+          ],
+          [
+            "CST",
+            "COFINS"
+          ],
+          [
+            "CSTCOFINS"
+          ],
+          [
+            "PIS",
+            "CST"
+          ],
+          [
+            "CST",
+            "PIS"
+          ]
+        ],
+        "conteudo": "codigo"
       },
       "quantidade": {
         "modelo": "Quantidade",
@@ -122,7 +338,31 @@
           "QUANTIDADE",
           "QTD",
           "QTDE"
-        ]
+        ],
+        "palavras": [
+          [
+            "QTD",
+            "UNI"
+          ],
+          [
+            "QTDE"
+          ],
+          [
+            "QTD"
+          ],
+          [
+            "QUANTIDADE"
+          ],
+          [
+            "QUANT"
+          ]
+        ],
+        "excluir": [
+          "EMB",
+          "VAL",
+          "VLR"
+        ],
+        "conteudo": "numero"
       },
       "vl_contabil": {
         "modelo": "Valor Contábil",
@@ -135,7 +375,36 @@
           "VLRCONTABIL",
           "VALOR CONTABIL",
           "VL CONTABIL"
-        ]
+        ],
+        "palavras": [
+          [
+            "CTB",
+            "VAL"
+          ],
+          [
+            "VLRCONTABIL"
+          ],
+          [
+            "CONTABIL"
+          ],
+          [
+            "VALOR",
+            "TOTAL"
+          ],
+          [
+            "VL",
+            "TOTAL"
+          ]
+        ],
+        "excluir": [
+          "PIS",
+          "COF",
+          "COFINS",
+          "ICMS",
+          "ICM",
+          "IPI"
+        ],
+        "conteudo": "numero"
       },
       "vl_liquido": {
         "modelo": "Valor Líquido",
@@ -149,7 +418,32 @@
           "PRECO LIQUIDO",
           "VALOR LIQUIDO"
         ],
-        "alternativa": "vl_contabil"
+        "alternativa": "vl_contabil",
+        "palavras": [
+          [
+            "VALOR",
+            "LIQUIDO"
+          ],
+          [
+            "VLR",
+            "LIQUIDO"
+          ],
+          [
+            "VL",
+            "LIQ"
+          ],
+          [
+            "PRECO",
+            "LIQUIDO"
+          ]
+        ],
+        "excluir": [
+          "UNIT",
+          "UNI",
+          "ICMS",
+          "IPI"
+        ],
+        "conteudo": "numero"
       },
       "icms": {
         "modelo": "Valor ICMS",
@@ -161,7 +455,54 @@
           "Soma de VLRICMS",
           "VLRICMS",
           "ICMS"
-        ]
+        ],
+        "palavras": [
+          [
+            "ICM",
+            "VAL"
+          ],
+          [
+            "VLR",
+            "ICMS"
+          ],
+          [
+            "VL",
+            "ICMS"
+          ],
+          [
+            "VALOR",
+            "ICMS"
+          ],
+          [
+            "TOTAL",
+            "ICMS"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "ST",
+          "STR",
+          "RET",
+          "ANT",
+          "ANTECIPADO",
+          "DIF",
+          "DIFAL",
+          "FCP",
+          "NTR",
+          "OUT",
+          "LIQ",
+          "LIQUIDO"
+        ],
+        "conteudo": "numero"
       },
       "cst_icms": {
         "modelo": "CST ICMS",
@@ -174,6 +515,27 @@
           "CST ICMS",
           "CSTICMS",
           "CST_ICMS"
+        ],
+        "palavras": [
+          [
+            "ICM",
+            "CST"
+          ],
+          [
+            "CST",
+            "ICMS"
+          ],
+          [
+            "CSTICMS"
+          ]
+        ],
+        "excluir": [
+          "PIS",
+          "COF",
+          "COFINS",
+          "IPI",
+          "IBS",
+          "CBS"
         ]
       },
       "aliq_icms": {
@@ -186,7 +548,31 @@
           "ALIQICMS",
           "ALIQ ICMS",
           "ALIQUOTA ICMS"
-        ]
+        ],
+        "palavras": [
+          [
+            "ICM",
+            "ALQ"
+          ],
+          [
+            "ALIQ",
+            "ICMS"
+          ],
+          [
+            "ALQ",
+            "ICMS"
+          ],
+          [
+            "ALIQICMS"
+          ]
+        ],
+        "excluir": [
+          "ORI",
+          "ST",
+          "STR",
+          "FCP"
+        ],
+        "conteudo": "numero"
       },
       "icms_st": {
         "modelo": "ICMS-ST Retido",
@@ -199,7 +585,34 @@
           "VLRICMSRET",
           "ICMS ST RETIDO",
           "ICMS RETIDO"
-        ]
+        ],
+        "palavras": [
+          [
+            "ICMS",
+            "RET"
+          ],
+          [
+            "ICM",
+            "RET"
+          ],
+          [
+            "VLRICMSRET"
+          ],
+          [
+            "ICMS",
+            "ST"
+          ],
+          [
+            "ICMSST"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ"
+        ],
+        "conteudo": "numero"
       },
       "ipi": {
         "modelo": "Valor IPI",
@@ -211,7 +624,44 @@
           "Soma de VLRIPI",
           "VLRIPI",
           "IPI"
-        ]
+        ],
+        "palavras": [
+          [
+            "IPI",
+            "VAL"
+          ],
+          [
+            "VLR",
+            "IPI"
+          ],
+          [
+            "VL",
+            "IPI"
+          ],
+          [
+            "VALOR",
+            "IPI"
+          ],
+          [
+            "TOTAL",
+            "IPI"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "LIQ",
+          "LIQUIDO"
+        ],
+        "conteudo": "numero"
       },
       "pis": {
         "modelo": "Valor PIS",
@@ -224,7 +674,42 @@
           "VLRPISCALC",
           "VLRPIS",
           "PIS"
-        ]
+        ],
+        "palavras": [
+          [
+            "PIS",
+            "VAL"
+          ],
+          [
+            "VLR",
+            "PIS"
+          ],
+          [
+            "VL",
+            "PIS"
+          ],
+          [
+            "VALOR",
+            "PIS"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "CTB",
+          "COF",
+          "COFINS",
+          "TOTAL"
+        ],
+        "conteudo": "numero"
       },
       "cofins": {
         "modelo": "Valor COFINS",
@@ -237,7 +722,41 @@
           "VLRCOFINSCALC",
           "VLRCOFINS",
           "COFINS"
-        ]
+        ],
+        "palavras": [
+          [
+            "COF",
+            "VAL"
+          ],
+          [
+            "VLR",
+            "COFINS"
+          ],
+          [
+            "VL",
+            "COFINS"
+          ],
+          [
+            "VALOR",
+            "COFINS"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "CTB",
+          "PIS",
+          "TOTAL"
+        ],
+        "conteudo": "numero"
       }
     }
   },
@@ -257,7 +776,36 @@
           "NROEMPRESA",
           "FILIAL"
         ],
-        "alternativa": "cnpj"
+        "alternativa": "cnpj",
+        "palavras": [
+          [
+            "LOJA"
+          ],
+          [
+            "LOJ"
+          ],
+          [
+            "FILIAL"
+          ],
+          [
+            "NROEMPRESA"
+          ],
+          [
+            "EMPRESA"
+          ],
+          [
+            "ESTAB"
+          ],
+          [
+            "ESTABELECIMENTO"
+          ]
+        ],
+        "excluir": [
+          "CNPJ",
+          "NOME",
+          "DESC",
+          "DCR"
+        ]
       },
       "cnpj": {
         "modelo": "CNPJ da Loja",
@@ -270,7 +818,21 @@
           "CNPJ LOJA",
           "CNPJ ESTABELECIMENTO",
           "CNPJ FILIAL"
-        ]
+        ],
+        "palavras": [
+          [
+            "CNPJ"
+          ]
+        ],
+        "excluir": [
+          "PART",
+          "FORN",
+          "FORNECEDOR",
+          "CLIENTE",
+          "EMIT",
+          "DEST"
+        ],
+        "conteudo": "cnpj"
       },
       "periodo": {
         "modelo": "Período",
@@ -285,7 +847,45 @@
           "MES",
           "MES REFERENCIA",
           "DATA"
-        ]
+        ],
+        "palavras": [
+          [
+            "DATA"
+          ],
+          [
+            "DT"
+          ],
+          [
+            "DTA"
+          ],
+          [
+            "DTALANCAMENTO"
+          ],
+          [
+            "DTAENTRADA"
+          ],
+          [
+            "PERIODO"
+          ],
+          [
+            "COMPETENCIA"
+          ],
+          [
+            "MES"
+          ],
+          [
+            "LANCAMENTO"
+          ],
+          [
+            "EMISSAO"
+          ]
+        ],
+        "excluir": [
+          "VENC",
+          "VENCIMENTO",
+          "NASC"
+        ],
+        "conteudo": "data"
       },
       "uf": {
         "modelo": "UF",
@@ -296,7 +896,26 @@
         "aliases": [
           "Estado",
           "UF"
-        ]
+        ],
+        "palavras": [
+          [
+            "UF"
+          ],
+          [
+            "ESTADO"
+          ],
+          [
+            "EST"
+          ]
+        ],
+        "excluir": [
+          "FORN",
+          "PART",
+          "PESSOASPED",
+          "ORIG",
+          "DEST"
+        ],
+        "conteudo": "uf"
       },
       "item": {
         "modelo": "Código do Item",
@@ -309,6 +928,55 @@
           "CODPRODUTO",
           "SEQPRODUTO",
           "CODIGO"
+        ],
+        "palavras": [
+          [
+            "ITE"
+          ],
+          [
+            "ITEM"
+          ],
+          [
+            "CODPRODUTO"
+          ],
+          [
+            "CODPROD"
+          ],
+          [
+            "PRODUTO"
+          ],
+          [
+            "PROD"
+          ],
+          [
+            "SKU"
+          ],
+          [
+            "MERCADORIA"
+          ],
+          [
+            "MERC"
+          ]
+        ],
+        "excluir": [
+          "DCR",
+          "DESC",
+          "DESCR",
+          "DESCRICAO",
+          "NOME",
+          "QTD",
+          "VAL",
+          "VLR",
+          "VL",
+          "SEQ",
+          "NCM",
+          "EAN",
+          "TPO",
+          "EMB",
+          "CUS",
+          "PRC",
+          "UN",
+          "UNID"
         ]
       },
       "descricao": {
@@ -321,7 +989,38 @@
           "descr_item",
           "DESCRICAO",
           "PRODUTO"
-        ]
+        ],
+        "palavras": [
+          [
+            "DCR"
+          ],
+          [
+            "DESCR"
+          ],
+          [
+            "DESCRICAO"
+          ],
+          [
+            "DESC"
+          ],
+          [
+            "DSC"
+          ],
+          [
+            "NOME"
+          ]
+        ],
+        "excluir": [
+          "CFOP",
+          "CFO",
+          "NCM",
+          "VL",
+          "VLR",
+          "VAL",
+          "DESCONTO"
+        ],
+        "conteudo": "texto",
+        "descobrir": true
       },
       "ncm": {
         "modelo": "NCM",
@@ -331,7 +1030,17 @@
         "descricao": "NCM do produto (8 dígitos) – base do enquadramento automático do IBS/CBS (cClassTrib) e do Imposto Seletivo",
         "aliases": [
           "cod_ncm"
-        ]
+        ],
+        "palavras": [
+          [
+            "NCM"
+          ],
+          [
+            "CODNCM"
+          ]
+        ],
+        "conteudo": "ncm",
+        "descobrir": true
       },
       "cfop": {
         "modelo": "CFOP",
@@ -341,7 +1050,21 @@
         "descricao": "CFOP da venda (informativo)",
         "aliases": [
           "cfop"
-        ]
+        ],
+        "palavras": [
+          [
+            "CFOP"
+          ],
+          [
+            "CFO"
+          ]
+        ],
+        "excluir": [
+          "DESC",
+          "DESCRICAO",
+          "DCR"
+        ],
+        "conteudo": "cfop"
       },
       "quantidade": {
         "modelo": "Quantidade",
@@ -353,7 +1076,31 @@
           "qtd_c",
           "QUANTIDADE",
           "QTD"
-        ]
+        ],
+        "palavras": [
+          [
+            "QTD",
+            "UNI"
+          ],
+          [
+            "QTDE"
+          ],
+          [
+            "QTD"
+          ],
+          [
+            "QUANTIDADE"
+          ],
+          [
+            "QUANT"
+          ]
+        ],
+        "excluir": [
+          "EMB",
+          "VAL",
+          "VLR"
+        ],
+        "conteudo": "numero"
       },
       "vl_item": {
         "modelo": "Valor do Item",
@@ -365,7 +1112,51 @@
           "vl_item",
           "VALOR ITEM",
           "RECEITA BRUTA"
-        ]
+        ],
+        "palavras": [
+          [
+            "VL",
+            "ITEM"
+          ],
+          [
+            "VALOR",
+            "ITEM"
+          ],
+          [
+            "VLR",
+            "ITEM"
+          ],
+          [
+            "VALOR",
+            "VENDA"
+          ],
+          [
+            "VLR",
+            "VENDA"
+          ],
+          [
+            "RECEITA"
+          ],
+          [
+            "FATURAMENTO"
+          ],
+          [
+            "CTB",
+            "VAL"
+          ],
+          [
+            "VALOR",
+            "TOTAL"
+          ]
+        ],
+        "excluir": [
+          "UNIT",
+          "UNI",
+          "DESC",
+          "LIQ",
+          "LIQUIDO"
+        ],
+        "conteudo": "numero"
       },
       "valor_liquido": {
         "modelo": "Valor Líquido",
@@ -375,7 +1166,26 @@
         "descricao": "Receita SEM ICMS, IPI, PIS e COFINS. Se vazio, o sistema calcula: Valor do Item − tributos",
         "aliases": [
           "VALOR LIQUIDO"
-        ]
+        ],
+        "palavras": [
+          [
+            "VALOR",
+            "LIQUIDO"
+          ],
+          [
+            "VLR",
+            "LIQUIDO"
+          ],
+          [
+            "VL",
+            "LIQ"
+          ]
+        ],
+        "excluir": [
+          "UNIT",
+          "UNI"
+        ],
+        "conteudo": "numero"
       },
       "icms": {
         "modelo": "Valor ICMS",
@@ -387,7 +1197,54 @@
           "Total ICMS",
           "vl_icms",
           "ICMS"
-        ]
+        ],
+        "palavras": [
+          [
+            "ICM",
+            "VAL"
+          ],
+          [
+            "VLR",
+            "ICMS"
+          ],
+          [
+            "VL",
+            "ICMS"
+          ],
+          [
+            "VALOR",
+            "ICMS"
+          ],
+          [
+            "TOTAL",
+            "ICMS"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "ST",
+          "STR",
+          "RET",
+          "ANT",
+          "ANTECIPADO",
+          "DIF",
+          "DIFAL",
+          "FCP",
+          "NTR",
+          "OUT",
+          "LIQ",
+          "LIQUIDO"
+        ],
+        "conteudo": "numero"
       },
       "ipi": {
         "modelo": "Valor IPI",
@@ -399,7 +1256,44 @@
           "Total IPI",
           "vl_ipi",
           "IPI"
-        ]
+        ],
+        "palavras": [
+          [
+            "IPI",
+            "VAL"
+          ],
+          [
+            "VLR",
+            "IPI"
+          ],
+          [
+            "VL",
+            "IPI"
+          ],
+          [
+            "VALOR",
+            "IPI"
+          ],
+          [
+            "TOTAL",
+            "IPI"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "LIQ",
+          "LIQUIDO"
+        ],
+        "conteudo": "numero"
       },
       "pis": {
         "modelo": "Valor PIS",
@@ -411,7 +1305,42 @@
           "vl_pis",
           "PIS"
         ],
-        "alternativa": "pis_cofins"
+        "alternativa": "pis_cofins",
+        "palavras": [
+          [
+            "PIS",
+            "VAL"
+          ],
+          [
+            "VLR",
+            "PIS"
+          ],
+          [
+            "VL",
+            "PIS"
+          ],
+          [
+            "VALOR",
+            "PIS"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "CTB",
+          "COF",
+          "COFINS",
+          "TOTAL"
+        ],
+        "conteudo": "numero"
       },
       "cofins": {
         "modelo": "Valor COFINS",
@@ -423,7 +1352,41 @@
           "vl_cofins",
           "COFINS"
         ],
-        "alternativa": "pis_cofins"
+        "alternativa": "pis_cofins",
+        "palavras": [
+          [
+            "COF",
+            "VAL"
+          ],
+          [
+            "VLR",
+            "COFINS"
+          ],
+          [
+            "VL",
+            "COFINS"
+          ],
+          [
+            "VALOR",
+            "COFINS"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "CTB",
+          "PIS",
+          "TOTAL"
+        ],
+        "conteudo": "numero"
       },
       "pis_cofins": {
         "modelo": "PIS + COFINS (total)",
@@ -436,7 +1399,32 @@
           "TOTAL PIS COFINS",
           "PIS E COFINS",
           "PIS/COFINS"
-        ]
+        ],
+        "palavras": [
+          [
+            "TOTAL",
+            "PIS",
+            "COFINS"
+          ],
+          [
+            "PIS",
+            "COFINS"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "CST"
+        ],
+        "conteudo": "numero"
       }
     }
   },
@@ -455,6 +1443,55 @@
           "COD_ITEM",
           "CODPRODUTO",
           "CODIGO"
+        ],
+        "palavras": [
+          [
+            "ITE"
+          ],
+          [
+            "ITEM"
+          ],
+          [
+            "CODPRODUTO"
+          ],
+          [
+            "CODPROD"
+          ],
+          [
+            "PRODUTO"
+          ],
+          [
+            "PROD"
+          ],
+          [
+            "SKU"
+          ],
+          [
+            "MERCADORIA"
+          ],
+          [
+            "MERC"
+          ]
+        ],
+        "excluir": [
+          "DCR",
+          "DESC",
+          "DESCR",
+          "DESCRICAO",
+          "NOME",
+          "QTD",
+          "VAL",
+          "VLR",
+          "VL",
+          "SEQ",
+          "NCM",
+          "EAN",
+          "TPO",
+          "EMB",
+          "CUS",
+          "PRC",
+          "UN",
+          "UNID"
         ]
       },
       "descricao": {
@@ -467,7 +1504,38 @@
           "DESCCOMPLETA",
           "DESCRICAO",
           "PRODUTO"
-        ]
+        ],
+        "palavras": [
+          [
+            "DCR"
+          ],
+          [
+            "DESCR"
+          ],
+          [
+            "DESCRICAO"
+          ],
+          [
+            "DESC"
+          ],
+          [
+            "DSC"
+          ],
+          [
+            "NOME"
+          ]
+        ],
+        "excluir": [
+          "CFOP",
+          "CFO",
+          "NCM",
+          "VL",
+          "VLR",
+          "VAL",
+          "DESCONTO"
+        ],
+        "conteudo": "texto",
+        "descobrir": true
       },
       "ean": {
         "modelo": "EAN",
@@ -478,6 +1546,20 @@
         "aliases": [
           "CODACESSO",
           "cod_barra"
+        ],
+        "palavras": [
+          [
+            "EAN"
+          ],
+          [
+            "GTIN"
+          ],
+          [
+            "BARRA"
+          ],
+          [
+            "BARRAS"
+          ]
         ]
       },
       "ncm": {
@@ -489,7 +1571,17 @@
         "aliases": [
           "NCM BMS",
           "NCM REVISADA"
-        ]
+        ],
+        "palavras": [
+          [
+            "NCM"
+          ],
+          [
+            "CODNCM"
+          ]
+        ],
+        "conteudo": "ncm",
+        "descobrir": true
       },
       "cst": {
         "modelo": "CST IBS/CBS",
@@ -500,16 +1592,41 @@
         "aliases": [
           "CST",
           "CST IBS CBS"
+        ],
+        "palavras": [
+          [
+            "CST",
+            "IBS"
+          ],
+          [
+            "CST",
+            "CBS"
+          ],
+          [
+            "CSTIBS"
+          ]
         ]
       },
       "cclasstrib": {
         "modelo": "cClassTrib",
-        "obrigatorio": true,
+        "obrigatorio": false,
         "tipo": "texto (6 dígitos)",
         "exemplo": "200003",
-        "descricao": "Classificação tributária do IBS/CBS (ver config/grupos_cclasstrib.csv)",
+        "descricao": "OPCIONAL – cClassTrib que o cliente pratica ou pretende praticar. Sem ele, o sistema enquadra pela NCM (Anexos da LC 214/2025); com ele, compara o informado com o enquadramento do sistema",
         "aliases": [
           "CCLASSTRIB"
+        ],
+        "palavras": [
+          [
+            "CCLASSTRIB"
+          ],
+          [
+            "CLASSTRIB"
+          ],
+          [
+            "CLASS",
+            "TRIB"
+          ]
         ]
       },
       "reducao": {
@@ -522,6 +1639,15 @@
           "Redução de Alíquota",
           "REDUCAO",
           "PERCENTUAL REDUCAO"
+        ],
+        "palavras": [
+          [
+            "REDUCAO"
+          ],
+          [
+            "PERC",
+            "RED"
+          ]
         ]
       },
       "base_legal": {
@@ -532,6 +1658,18 @@
         "descricao": "Fundamento do enquadramento",
         "aliases": [
           "FUNDAMENTO"
+        ],
+        "palavras": [
+          [
+            "BASE",
+            "LEGAL"
+          ],
+          [
+            "FUNDAMENTO"
+          ],
+          [
+            "DISPOSITIVO"
+          ]
         ]
       }
     }

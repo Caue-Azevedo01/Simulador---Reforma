@@ -22,6 +22,16 @@ As planilhas modelo prontas estão na pasta `modelos/`:
 - O nome do modelo é sempre aceito. Também são aceitos **nomes alternativos** (`aliases` no `layouts.json`), como os de relatórios de ERP ou do SPED. A comparação ignora acentos, maiúsculas e minúsculas, espaços e pontuação.
 - O cabeçalho pode estar em qualquer uma das 40 primeiras linhas; títulos antes dele são ignorados.
 - Se o arquivo tiver as abas do modelo (Entradas, Saídas, Cadastro), **só a aba do tipo importado é lida**. Assim, o cliente pode devolver tudo num arquivo só.
+- **Sugestão pelo nome** (`palavras` no `layouts.json`): sem nome exato, o sistema procura as partes do nome da coluna. Exemplos: `FISI_ITE` → item,
+  `FISI_DCR` → descrição, `FISI_ICM_VAL` → ICMS, `FISI_CTB_VAL` → valor contábil, `FISI_QTD_UNI` → quantidade. A ordem dos grupos de palavras define a
+  prioridade, e `excluir` descarta colunas parecidas (ex.: a base e a alíquota do ICMS não viram "Valor ICMS").
+- **Conferência pelo conteúdo** das 100 primeiras linhas: a sugestão só vale se o conteúdo bater (`conteudo`: texto, ncm, cfop, uf, cnpj, data, numero).
+  Sem nome nenhum, a **descrição** é a coluna de texto variado mais longo, e a **NCM** é a coluna de 8 dígitos (`descobrir`).
+- **Tipo do documento:** planilha com quantidade e valor é de movimento, nunca Cadastro. Entre Entradas e Saídas, decide o CFOP (1/2/3xxx = entrada,
+  5/6/7xxx = saída).
+- **Conferência antes de importar (painel):** ao clicar em Processar, abre a janela com o tipo de cada documento e a coluna usada em cada campo
+  (✔ nome, ≈ sugestão/conteúdo, ✎ escolhida), com os primeiros valores. A escolha fica gravada no projeto e vale na importação.
+  Arquivo "não reconhecido": duplo clique para indicar o tipo e as colunas que faltam.
 - Falta de coluna obrigatória: a aba é rejeitada e a tela mostra qual coluna faltou.
 - **Números** aceitam o formato brasileiro (`1.234,56`) e o americano (`1234.56`).
 - **Códigos** (loja, item, CFOP, CST) são normalizados: `00123` e `123,0` viram `123`.
@@ -84,7 +94,7 @@ Um item por linha.
 | EAN | | texto | Código de barras |
 | NCM | ✔ | 8 dígitos | NCM revisada (usada no enquadramento, no capítulo e no IS) |
 | CST IBS/CBS | | 3 dígitos | 000 = integral; 200 = reduzida ou zero |
-| cClassTrib | ✔ | 6 dígitos | Classificação do IBS/CBS (ver `config/grupos_cclasstrib.csv`) |
+| cClassTrib |  | 6 dígitos | Classificação do IBS/CBS (ver `config/grupos_cclasstrib.csv`) |
 | Percentual de Redução | | 0 a 1 | 0 = sem redução; 0,6 = 60%; 1 = alíquota zero (conferido no Passo 2) |
 | Base Legal | | texto | Fundamento do enquadramento |
 
