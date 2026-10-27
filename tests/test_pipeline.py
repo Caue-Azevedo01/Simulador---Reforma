@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -41,7 +42,7 @@ def test_beneficios(ambiente):
     assert b.loc["1008", "situacao"] == "BENEFICIO_NAO_APROVEITADO"  # banana (Anexo XV) cadastrada no padrão
     assert b.loc["1009", "situacao"] in ("BENEFICIO_SEM_LASTRO", "REDUCAO_INCOERENTE")
     assert b.loc["1005", "situacao"] == "OK_PADRAO"
-    assert b.loc["1006", "categoria_is"] == "Bebidas Açucaradas" and b.loc["1010", "categoria_is"] == "Cigarros/Fumo"
+    assert b.loc["1006", "categoria_is"] == "Bebidas Açucaradas" and b.loc["1010", "categoria_is"] == "Produtos fumígenos"
     assert b.loc["1001", "grupo"] == "Alíquota Zero"
 
 
@@ -85,3 +86,139 @@ def test_planilha_modelo(tmp_path):
         cab = [c.value for c in next(wb[lay[tipo]["aba_modelo"]].iter_rows(max_row=1))]
         mapa, faltando = mapear_colunas(cab, lay[tipo]["campos"])
         assert not faltando and len(mapa) == len(lay[tipo]["campos"])
+
+
+def test_reconhecimento(tmp_path):
+    """O painel identifica o tipo de cada planilha pelas colunas; o modelo vazio não conta como documento."""
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador.modelo import gerar_modelos_na_pasta
+    from simulador.reconhecimento import reconhecer
+    arqs = gerar_ex(tmp_path / "ex")
+    for tipo, lista in arqs.items():
+        for a in lista:
+            assert reconhecer(a)["tipos"] == [tipo], a
+    vazio = gerar_modelos_na_pasta(tmp_path / "modelos")[0]
+    assert reconhecer(vazio)["tipos"] == []
+    assert reconhecer(RAIZ / "README.md")["tipos"] == []
+
+
+def test_tarefas_painel(tmp_path):
+    """Fluxo do painel: projeto.json -> processar (banco + resumo.json) -> exportar Excel."""
+    import json
+    import openpyxl
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador import tarefas
+    pasta = tmp_path / "proj"
+    arqs = gerar_ex(pasta / "arquivos")
+    itens = [dict(arquivo=Path(a).name, tipos=[t], usar=True) for t, l in arqs.items() for a in l]
+    (pasta / "projeto.json").write_text(json.dumps(dict(nome="Teste", itens=itens, politica="cadastro")), encoding="utf-8")
+    assert tarefas.processar(pasta) == 0
+    r = json.loads((pasta / "resumo.json").read_text(encoding="utf-8"))
+    assert [a["ano"] for a in r["anos"]] == list(range(2025, 2034))
+    assert r["beneficios"]["kpis"]["oportunidades"]["itens"] == 1
+    destino = tmp_path / "Relatório.xlsx"
+    assert tarefas.exportar(pasta, destino, pptx=True) == 0
+    wb = openpyxl.load_workbook(destino, read_only=True)
+    assert {"Resumo", "DRE", "Por grupo", "Por tipo mercadológico", "Por item", "Benefícios", "Premissas"} <= set(wb.sheetnames)
+    from pptx import Presentation
+    deck = Presentation(str(destino.with_suffix(".pptx")))
+    assert len(deck.slides) >= 12   # capa, premissas, resultados, próximos passos e encerramento
+    # Cadastro é opcional: sem ele o sistema enquadra pela NCM das vendas
+    sem_cadastro = dict(nome="Teste", itens=[i for i in itens if i["tipos"] != ["cadastro"]])
+    (pasta / "projeto.json").write_text(json.dumps(sem_cadastro), encoding="utf-8")
+    assert tarefas.processar(pasta) == 0
+    # sem Saídas não há simulação
+    sem_saidas = dict(nome="Teste", itens=[i for i in itens if i["tipos"] != ["saidas"]])
+    (pasta / "projeto.json").write_text(json.dumps(sem_saidas), encoding="utf-8")
+    assert tarefas.processar(pasta) == 2
+
+
+def test_cnpj_periodo_csv_utf8(tmp_path):
+    """CNPJ no lugar de Loja, CSV UTF-8 com acentos no cabeçalho, períodos em formatos variados e conferência da base."""
+    import pandas as pd
+    from simulador.importacao import conferir_base, periodo
+    assert periodo(pd.Series(["2025-12", "12/2025", "01/12/2025", "20251201", "Dezembro/2025", pd.Timestamp("2025-12-05"), "", "xx"])).tolist() ==         ["2025-12"] * 6 + ["", "INVALIDO"]
+    cfg = Configuracao(); lay = cfg.layouts()
+    nome = lambda t, k: lay[t]["campos"][k]["modelo"]
+    ent = pd.DataFrame({nome("entradas", "cnpj"): ["12.345.678/0001-90"], nome("entradas", "periodo"): ["2025-11-10"], nome("entradas", "item"): ["1"],
+                        nome("entradas", "cfop"): ["1102"], nome("entradas", "cst_cofins"): ["50"], nome("entradas", "quantidade"): ["10"],
+                        nome("entradas", "vl_liquido"): ["100,00"], nome("entradas", "icms"): ["18,00"], nome("entradas", "pis"): ["1,65"], nome("entradas", "cofins"): ["7,60"]})
+    sai = pd.DataFrame({nome("saidas", "cnpj"): ["12345678000190"], nome("saidas", "periodo"): ["12/2025"], nome("saidas", "uf"): ["BA"], nome("saidas", "item"): ["1"], nome("saidas", "ncm"): ["10063021"],
+                        nome("saidas", "quantidade"): ["5"], nome("saidas", "vl_item"): ["100,00"], nome("saidas", "icms"): ["18,00"],
+                        nome("saidas", "pis"): ["1,65"], nome("saidas", "cofins"): ["7,60"]})
+    (tmp_path / "e.csv").write_text(ent.to_csv(sep=";", index=False), encoding="utf-8-sig")   # "CSV UTF-8" do Excel
+    (tmp_path / "s.csv").write_text(sai.to_csv(sep=";", index=False), encoding="utf-8")
+    con = banco.conectar(tmp_path / "t.db")
+    assert importar([tmp_path / "e.csv"], "entradas", con)[0]["situacao"] == "OK"
+    r = importar([tmp_path / "s.csv"], "saidas", con)[0]
+    assert r["situacao"] == "OK" and any("CNPJ" in a for a in r["avisos"])
+    assert con.execute("SELECT loja, periodo FROM saidas").fetchone() == ("12345678000190", "2025-12")
+    assert con.execute("SELECT loja, periodo FROM entradas").fetchone() == ("12345678000190", "2025-11")
+    av = conferir_base(con)
+    assert not any("NENHUMA loja" in a for a in av)          # mesmo CNPJ com e sem máscara casa
+    con.execute("UPDATE entradas SET loja = '99'"); assert any("NENHUMA loja" in a for a in conferir_base(con))
+
+
+def test_processar_falha_preserva_resultado_anterior(tmp_path, monkeypatch):
+    """Se o processamento falhar no meio, o banco e o resumo anteriores continuam (troca só no fim, com sucesso)."""
+    import json
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador import tarefas
+    pasta = tmp_path / "proj"
+    arqs = gerar_ex(pasta / "arquivos")
+    itens = [dict(arquivo=Path(a).name, tipos=[t], usar=True) for t, l in arqs.items() for a in l]
+    (pasta / "projeto.json").write_text(json.dumps(dict(nome="T", itens=itens, politica="cadastro")), encoding="utf-8")
+    assert tarefas.processar(pasta) == 0
+    antes = (pasta / "resumo.json").read_text(encoding="utf-8"); tam = (pasta / "simulador.db").stat().st_size
+    assert json.loads(antes)["base"]["meses"] == 1
+    monkeypatch.setattr(tarefas, "processar_resultado", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("falha simulada")))
+    assert tarefas.processar(pasta) == 4
+    assert (pasta / "resumo.json").read_text(encoding="utf-8") == antes and (pasta / "simulador.db").stat().st_size == tam
+
+
+def test_enquadramento_pelo_sistema_sem_cadastro(tmp_path):
+    """Sem planilha de Cadastro: itens tirados das Saídas e cClassTrib definido pelo sistema pela NCM (prefixo mais longo)."""
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador.beneficios import regra_por_ncm
+    import pandas as pd
+    arqs = gerar_ex(tmp_path / "ex")
+    con = banco.conectar(tmp_path / "s.db")
+    for t in ("entradas", "saidas"):
+        importar(arqs[t], t, con)
+    b = processar_beneficios(con, Configuracao()).set_index("item")      # política padrão = sistema
+    assert b.loc["1008", "situacao"] == "SISTEMA_BENEFICIO" and b.loc["1008", "grupo"] == "Alíquota Zero"   # banana, Anexo XV
+    assert b.loc["1001", "cclasstrib_final"] == "200003"                                                    # arroz, Anexo I
+    assert b.loc["1005", "situacao"] == "SISTEMA_PADRAO" and b.loc["1005", "cclasstrib_final"] == "000001"  # cerveja
+    assert b.loc["1009", "cclasstrib_final"] == "000001"     # biscoito: cadastro dizia 200034, mas a NCM não tem regra
+    assert b.loc["1001", "descricao"] == "ARROZ TIPO 1 5KG"  # descrição vinda das vendas
+    processar_resultado(con, Configuracao())
+    # regra por prefixo: uma regra de 4 dígitos vale para todas as NCMs da posição; a de 8 dígitos tem prioridade
+    regras = pd.DataFrame({"ncm": ["0201", "02013000"], "cclasstrib": ["200003", "200034"], "conflito": ["", ""]})
+    ct, _ = regra_por_ncm(pd.Series(["02012010", "02013000", "03011100"]), regras)
+    assert ct.tolist() == ["200003", "200034", ""]
+
+
+def test_regras_anexos_lc214():
+    """Tabela oficial (Anexos I, VII, VIII e XV): exceções e condições pela descrição."""
+    from simulador.beneficios import regra_por_ncm
+    from simulador.config import Configuracao
+    casos = [("10063021", "ARROZ TIPO 1", "200003"), ("02074300", "FOIE GRAS", "000001"), ("03044100", "FILE SALMAO", "000001"),
+             ("03048900", "FILE ATUM CONG", "000001"), ("03048900", "FILE MERLUZA", "200003"), ("08039000", "BANANA PRATA", "200014"),
+             ("07108000", "SHIMEJI CONG", "200034"), ("07108000", "MIX LEGUMES", "200014"), ("19059090", "PAO FRANCES KG", "200003"),
+             ("19059090", "BOLO CENOURA", ""), ("22029900", "BEBIDA LACTEA", "200034"), ("22029900", "BEB LAC OLA 1L", "200034"), ("04090000", "MEL", "200034"), ("22029900", "ENERGETICO", ""),
+             ("08022200", "AVELA", "000001"), ("03061100", "LAGOSTA", "000001"), ("34011190", "SABONETE", "200035"), ("15079011", "OLEO SOJA", "200034")]
+    d = pd.DataFrame(casos, columns=["ncm", "desc", "esperado"])
+    ct, _ = regra_por_ncm(d["ncm"], Configuracao().regras_anexos(), d["desc"])
+    assert list(ct) == list(d["esperado"])
+
+
+def test_premissas_custo_entradas_estudo():
+    """Casos reais do estudo Cliente (Aquisições abr/2025): ST com ICMS pela alíquota interna, ST retido no custo."""
+    from simulador.custo import premissas_entradas
+    e = pd.DataFrame({"loja": ["1", "1", "1", "30"], "cfop": ["1403", "1403", "1102", "1403"], "uf": ["", "", "", ""],
+                      "vl_contabil": [655.2, 1526.42, 4079.52, 1000.0], "cst_icms": ["060", "060", "020", "060"],
+                      "aliq_icms": [0.205, 20.5, 20.5, 0.0], "icms_st": [0.0, 74.42, 0.0, 0.0], "icms": [0.0, 0.0, 491.91, 0.0],
+                      "ipi": [0.0, 0.0, 0.0, 0.0], "pis_cofins": [60.606, 106.77645, 331.850225, 0.0], "vl_liquido": [np.nan] * 4})
+    r = premissas_entradas(e, {"30": "SE"}, Configuracao().aliquota_icms_uf())
+    assert np.allclose(r["vl_liquido"], [460.278, 1121.98355, 3255.759775, 810.0], atol=0.01)   # SE: 19% sem alíquota no item
+    assert np.allclose(r["icms"], [134.316, 297.66, 491.91, 190.0], atol=0.01)

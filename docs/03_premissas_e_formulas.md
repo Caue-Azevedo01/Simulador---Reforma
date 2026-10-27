@@ -10,7 +10,9 @@ Todos os parâmetros ficam em `config/`. Estas fórmulas são as implementadas e
 4. **Crédito de entrada aproximado** pelo custo das mercadorias vendidas no período. Não há créditos sobre despesas.
 5. **Lucro Real, não cumulativo.** No modelo atual, o PIS/COFINS gera crédito só nos CSTs marcados em `cst_pis_cofins.csv` (padrão: CST 50). Nos CSTs 70, 72, 73 e 75 o valor **já está no preço de compra e permanece no custo em todos os anos**.
 6. **IPI da compra é custo** e deixa de existir a partir de 2027 (parâmetro `ipi_vigente`).
-7. O **ICMS antecipado ou ST** não é deduzido do custo (premissa do estudo).
+7. **ICMS antecipado** não é deduzido do custo nem creditado. **ICMS-ST retido** fica no custo (parâmetro `icms_st_retido_credita` = 0).
+8. **Compra com ST** (CST ICMS final 60, estadual ou sem ICMS destacado): o ICMS próprio é calculado e vira crédito, para casar com o débito
+   de ICMS que a saída registra (ver item 5.1).
 
 ## 2. Cronograma (`config/parametros_anos.csv`)
 
@@ -43,13 +45,16 @@ Para incluir novos cClassTrib, acrescente uma linha. O código não precisa muda
 
 ## 4. Imposto Seletivo (`config/imposto_seletivo.csv`)
 
-| Categoria | Regra NCM | Alíquota (hipótese) |
+As NCM seguem o **Anexo XVII da LC 214/2025**; as alíquotas são hipóteses de simulação (dependem de lei ordinária).
+
+| Categoria | NCM (Anexo XVII) | Alíquota (hipótese) |
 |---|---|---|
-| Cigarros/fumo | prefixo 2402, 2403 | 250% |
-| Bebidas alcoólicas | prefixo 2203, 2204, 2205, 2206, 2208 | 50% |
-| Bebidas açucaradas | NCM 22021000, 22029900 (**inclui zero/diet**) | 32% |
-| Veículos a combustão | capítulo 87 | 10% |
-| Extração mineral/petróleo | capítulos 25, 26, 27 | 0,25% |
+| Produtos fumígenos | 2401, 2402, 2403, 2404 | 250% |
+| Bebidas alcoólicas | 2203, 2204, 2205, 2206, 2208 | 50% |
+| Bebidas açucaradas | **só 2202.10.00** (inclui versões zero/diet); a 2202.99.00 não está no anexo | 32% |
+| Veículos | 87.03 e 8704.21, 8704.31, 8704.41.00, 8704.51.00, 8704.60.00, 8704.90.00 (exceto caminhões) | 10% |
+| Aeronaves e embarcações | 88.02 (exceto 8802.60.00) e 89.03 | 10% |
+| Bens minerais | 2601, 2709.00.10, 2711.11.00, 2711.21.00 | 0,25% |
 
 **Como o IS é calculado:**
 ```
@@ -62,7 +67,29 @@ IS (a) = custo de compra líquido × alíquota IS × is_vigente(a)
 ## 5. Filtro de compras
 
 - Só entram os CFOPs de compra para revenda listados em `config/cfop_compras.csv`.
+- **Janela de meses** (`custo_janela_meses` em `parametros_gerais.csv`; 0 = todas as compras): quando a janela é usada, só entram as compras com Data de Entrada entre N meses antes do primeiro mês de vendas e o último mês de vendas. Notas sem data continuam valendo.
 - Exige-se valor líquido maior que 0 e quantidade maior que 0.
+
+## 5.1 Custo líquido e crédito de ICMS de cada compra (arquivo bruto do ERP)
+
+Quando as Entradas trazem o **Valor Contábil**, o sistema calcula o custo pelas premissas do estudo Cliente (planilhas
+`Aquisições\<mês>.xlsx`, validadas linha a linha: abr–nov/2025 batem centavo a centavo):
+
+```
+ICMS próprio  = ICMS destacado                                   (compra normal)
+              = alíquota do item × (Valor Contábil − ST retido − IPI)   (ST com alíquota no item)
+              = alíquota interna da UF × (Valor Contábil − ST retido)   (ST sem alíquota no item)
+Crédito ICMS  = ICMS próprio  (+ ST retido, só se icms_st_retido_credita = 1)
+Custo líquido = Valor Contábil − Crédito ICMS − IPI − PIS − COFINS
+```
+
+- ST = CST do ICMS terminado em 60, em compra estadual (CFOP 1xxx) ou sem ICMS destacado.
+- UF da loja: coluna "UF da Loja" das Entradas; se não vier, a UF da loja nas Saídas. Alíquota interna em `config/aliquota_icms_uf.csv`.
+- Sem Valor Contábil, vale o "Valor Líquido" informado na planilha (o cliente já entregou o custo tratado).
+- Nas Saídas, o PIS/COFINS da venda sai da coluna de total ("Total PIS e COFINS"), se houver; senão, soma PIS + COFINS.
+
+Divergências do próprio estudo, que o sistema **não** reproduz (aplica a regra uniforme): em um mês o ICMS da ST não foi calculado
+e em outro o ST retido foi creditado.
 
 ## 6. Custo médio ponderado
 
@@ -148,7 +175,13 @@ Variação    = Σ RB_req ÷ Σ rb − 1                              (por grupo
    ```
    A conferência deve dar 0.
 
-O fator de anualização (`parametros_gerais.csv`) multiplica os valores em R$ da DRE. Use 1 para o mês-base ou 12 para uma estimativa anual.
+O fator de anualização (`fator_anualizacao` em `parametros_gerais.csv`) multiplica os valores em R$ da DRE:
+- `1` mostra o total do período importado;
+- `ANUAL` multiplica por 12 ÷ meses da base (meses distintos do Período das vendas);
+- `MENSAL` mostra a média por mês;
+- um número aplica o fator diretamente.
+
+Os meses da base ficam na tabela `base_info`. O resultado também é aberto **por mês** (dimensão `periodo`), o que mostra a sazonalidade.
 
 ## 11. Limitações conhecidas (a evoluir)
 

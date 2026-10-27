@@ -1,5 +1,10 @@
 # 01 – Passo a passo do sistema
 
+> **Painel local** (`painel_reforma.py`, atalho na Área de Trabalho): faz os mesmos passos abaixo em uma janela, no
+> modelo do painel de IRPJ e CSLL. O tipo de cada planilha é reconhecido sozinho, os passos 1 a 3 rodam com um clique em
+> **Processar** e o passo 4 gera um relatório em Excel. Cada cliente é um projeto, com banco próprio. Este documento
+> descreve as regras de cada passo, que valem para o painel, para a interface web e para a linha de comando.
+
 ```
  [Passo 1] Importar documentos ──► [Passo 2] Processar benefícios ──► [Passo 3] Processar resultado ──► [Passo 4] Exportar CSV
    modelo vazio → entradas,           validação dos Anexos LC 214         custo → margem → 2025–2033          CSVs + tabelão
@@ -19,16 +24,16 @@ A barra lateral mostra a situação de cada passo, que fica gravada na tabela `e
 | `saidas` | Vendas do período |
 | `cadastro` | Itens com NCM, CST e cClassTrib do IBS/CBS |
 
-Os três tipos são obrigatórios para simular. Para cada arquivo e aba, a tela mostra as linhas importadas, as colunas reconhecidas, as obrigatórias que faltaram e os avisos.
+**Entradas** e **Saídas** são obrigatórias. O **Cadastro** é opcional: sem ele, o sistema monta o cadastro a partir das Saídas (descrição e NCM de cada item) e enquadra cada item pela NCM. Para cada arquivo e aba, a tela mostra as linhas importadas, as colunas reconhecidas, as obrigatórias que faltaram e os avisos.
 
 **Substituir** (marcado por padrão) apaga a importação anterior do mesmo tipo. Desmarcado, os arquivos são acrescentados (útil para importar mês a mês).
 
 ## Passo 2 – Processar benefícios
 
-1. Junta os itens vendidos (com faturamento) com o cadastro.
-2. Compara o cClassTrib do cadastro com o previsto para a NCM (`config/regras_anexos_ncm.csv`) e com a tabela de grupos (`config/grupos_cclasstrib.csv`).
+1. Monta a lista de itens a partir das Saídas (descrição e NCM de maior faturamento de cada item) e junta o Cadastro, se houver.
+2. **Enquadra cada item pela NCM** com a tabela de regras (`config/regras_anexos_ncm.csv`, prefixo mais longo) e, havendo cClassTrib informado pelo cliente, compara os dois.
 3. Classifica cada item em uma **situação**, com o faturamento envolvido em R$ (ver `05_modulo_beneficios.md`).
-4. Define o **cClassTrib final** conforme a política escolhida: cadastro, regra ou cadastro validado.
+4. Define o **cClassTrib final** conforme a política: sistema (padrão), informado ou informado validado.
 5. Classifica o **Imposto Seletivo** pela NCM (`config/imposto_seletivo.csv`).
 
 **Saída:** resumo por situação, lista filtrável de itens e o CSV `beneficios.csv`.
@@ -45,5 +50,5 @@ Os três tipos são obrigatórios para simular. Para cada arquivo e aba, a tela 
 
 ## Passo 4 – Exportar
 
-- **CSVs:** `beneficios`, `resumo_custo`, `resultado_total`, `resultado_grupo`, `resultado_capitulo`, `resultado_uf`, `resultado_imposto_seletivo`, `resultado_item` e `dre`.
+- **CSVs:** `beneficios`, `resumo_custo`, `resultado_total`, `resultado_grupo`, `resultado_tipo_mercadologico` (capítulo da NCM), `resultado_uf`, `resultado_imposto_seletivo`, `resultado_item` e `dre`.
 - **Tabelão linha a linha** (`resultado_linhas_AAAA.csv`) para os anos escolhidos. Fica gravado em `data/saida/` e também pode ser baixado.

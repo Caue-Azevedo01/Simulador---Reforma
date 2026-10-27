@@ -32,7 +32,9 @@ Notas fiscais de compra para revenda, uma linha por nota × item. Devem cobrir a
 
 | Coluna (modelo) | Obrig. | Tipo | O que informar | Uso no cálculo |
 |---|---|---|---|---|
-| Loja | ✔ | texto | Código da loja/filial (o mesmo das Saídas) | Chave do custo (loja + item) |
+| Loja | ✔ (ou CNPJ) | texto | Código da loja/filial (o mesmo das Saídas) | Chave do custo (loja + item) |
+| CNPJ da Loja | alternativa | 14 dígitos | CNPJ do estabelecimento, no lugar da Loja | Vira a chave da loja quando não há coluna Loja |
+| Data de Entrada | recomendada | data ou AAAA-MM | Data de entrada da nota | Cobertura das compras × vendas e janela de meses do custo |
 | Código do Item | ✔ | texto | Código interno do produto | Chave |
 | Descrição do Item | | texto | Descrição | Relatórios |
 | CFOP | ✔ | número | CFOP da entrada | Só os CFOPs de `config/cfop_compras.csv` entram no custo |
@@ -50,11 +52,13 @@ Vendas do período analisado, por exemplo o registro de itens do SPED consolidad
 
 | Coluna (modelo) | Obrig. | Tipo | O que informar | Uso no cálculo |
 |---|---|---|---|---|
-| Loja | ✔ | texto | Código da loja (o mesmo das Entradas) | Chave do custo |
+| Loja | ✔ (ou CNPJ) | texto | Código da loja (o mesmo das Entradas) | Chave do custo |
+| CNPJ da Loja | alternativa | 14 dígitos | CNPJ do estabelecimento, no lugar da Loja | Vira a chave da loja quando não há coluna Loja |
+| Período | ✔ | AAAA-MM ou data | Mês da venda (competência) | Meses da base, anualização da DRE, visão por mês, conferência de cobertura e de duplicidade |
 | UF | ✔ | texto | Estado da loja | Visão por estado |
 | Código do Item | ✔ | texto | Código interno | Chave com o Cadastro e as Entradas |
 | Descrição do Item | | texto | Descrição | Relatórios |
-| NCM | | 8 dígitos | NCM do produto | Usada se o item não estiver no Cadastro |
+| NCM | ✔ | 8 dígitos | NCM do produto | **Base do enquadramento automático** (cClassTrib) e do Imposto Seletivo |
 | CFOP | | número | CFOP da venda | Informativo |
 | Quantidade | ✔ | número | Quantidade vendida | Custo = custo unitário × quantidade |
 | Valor do Item | ✔ | R$ | Valor da venda, com tributos | Receita bruta (preço ao consumidor) |
@@ -66,7 +70,10 @@ Vendas do período analisado, por exemplo o registro de itens do SPED consolidad
 
 **Validação:** o sistema avisa quando o Valor do Item difere do Valor Líquido mais os tributos em mais de R$ 0,05.
 
-## Aba "Cadastro" – classificação do IBS/CBS
+## Aba "Cadastro" – cClassTrib informado pelo cliente (OPCIONAL)
+
+Sem esta aba, o sistema monta o cadastro a partir das Saídas e enquadra cada item pela NCM. Use-a quando o cliente já tiver o cClassTrib que pretende
+praticar: o sistema compara o informado com o seu enquadramento.
 
 Um item por linha.
 
@@ -80,6 +87,22 @@ Um item por linha.
 | cClassTrib | ✔ | 6 dígitos | Classificação do IBS/CBS (ver `config/grupos_cclasstrib.csv`) |
 | Percentual de Redução | | 0 a 1 | 0 = sem redução; 0,6 = 60%; 1 = alíquota zero (conferido no Passo 2) |
 | Base Legal | | texto | Fundamento do enquadramento |
+
+## Loja ou CNPJ
+
+A loja pode ser identificada pelo **código** (coluna Loja) ou pelo **CNPJ do estabelecimento** (coluna CNPJ da Loja). Se as duas colunas vierem, a Loja é a chave e o CNPJ fica como informação. O CNPJ é comparado só pelos dígitos, então `12.345.678/0001-90` e `12345678000190` casam.
+
+**Use o mesmo identificador em Entradas e Saídas.** Se nenhuma loja das Saídas aparecer nas Entradas, a conferência da base avisa, e o custo cai para a média do item na empresa.
+
+## Período e conferência da base
+
+O Período (Saídas) e a Data de Entrada (Entradas) aceitam data do Excel, `2025-12`, `12/2025`, `01/12/2025`, `20251201` ou `Dezembro/2025`. Tudo é convertido para `AAAA-MM`.
+
+Depois de importar os três tipos, o sistema confere a base (`importacao.conferir_base`):
+- se as lojas das Saídas aparecem nas Entradas;
+- se há meses sem vendas no meio do período;
+- se as compras cobrem o período das vendas, isto é, se começam antes dele;
+- se há linhas de venda repetidas em arquivos diferentes (importação em dobro).
 
 ## Como alterar o layout
 

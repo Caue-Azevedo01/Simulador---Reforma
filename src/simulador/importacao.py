@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +12,7 @@ from . import banco
 from .leitura import ResultadoLeitura, chave, ler_varios, numero
 
 TIPOS = {"entradas": "Entradas – notas de compra", "saidas": "Saídas – vendas", "cadastro": "Cadastro – NCM e cClassTrib dos itens"}
+MESES = {"JAN": 1, "FEV": 2, "MAR": 3, "ABR": 4, "MAI": 5, "JUN": 6, "JUL": 7, "AGO": 8, "SET": 9, "OUT": 10, "NOV": 11, "DEZ": 12}
 
 
 def _col(df: pd.DataFrame, nome: str) -> pd.Series:
@@ -21,14 +23,71 @@ def _ncm(s: pd.Series) -> pd.Series:
     return s.astype(str).str.replace(r"\.0$", "", regex=True).str.replace(r"\D", "", regex=True).str.zfill(8).str[:8]
 
 
+def _um_periodo(v) -> str:
+    if v is None or (isinstance(v, float) and np.isnan(v)) or str(v).strip() in ("", "nan", "NaT", "None"):
+        return ""
+    if hasattr(v, "year") and hasattr(v, "month"):
+        return f"{v.year:04d}-{v.month:02d}"
+    t = str(v).strip().upper()
+    m = re.match(r"^(\d{4})[-/.](\d{1,2})", t)                    # 2025-12 | 2025-12-01 | 2025-12-01 00:00:00
+    if m:
+        return f"{int(m[1]):04d}-{int(m[2]):02d}"
+    m = re.match(r"^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})", t)      # 01/12/2025
+    if m:
+        return f"{int(m[3]):04d}-{int(m[2]):02d}"
+    m = re.match(r"^(\d{1,2})[-/.](\d{4})$", t)                    # 12/2025
+    if m:
+        return f"{int(m[2]):04d}-{int(m[1]):02d}"
+    m = re.match(r"^(\d{4})(\d{2})(\d{2})?$", t)                  # 202512 | 20251201
+    if m:
+        return f"{m[1]}-{m[2]}"
+    m = re.match(r"^([A-ZÇ]{3})[A-ZÇ]*[\s/.\-]*(\d{4})$", t)       # DEZEMBRO/2025 | DEZ/2025 | Dezembro 2025
+    if m and m[1] in MESES:
+        return f"{m[2]}-{MESES[m[1]]:02d}"
+    try:                                                            # número de série de data do Excel
+        f = float(t.replace(",", "."))
+        if 20000 < f < 80000:
+            d = pd.Timestamp("1899-12-30") + pd.Timedelta(days=int(f))
+            return f"{d.year:04d}-{d.month:02d}"
+    except ValueError:
+        pass
+    return "INVALIDO"
+
+
+def periodo(s: pd.Series) -> pd.Series:
+    """Normaliza datas e competências para 'AAAA-MM' (vazio se não informado; 'INVALIDO' se não reconhecido)."""
+    return s.map(_um_periodo)
+
+
+def _loja(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """Chave da loja: coluna Loja; se a planilha não tiver Loja, o CNPJ (só dígitos, 14 posições)."""
+    cnpj = _col(df, "cnpj").astype(str).str.replace(r"\.0$", "", regex=True).str.replace(r"\D", "", regex=True)
+    cnpj = cnpj.where(cnpj == "", cnpj.str.zfill(14))
+    loja = _col(df, "loja").map(chave) if "loja" in df.columns else cnpj
+    return loja, cnpj
+
+
 def padronizar_entradas(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     avisos = []
-    out = pd.DataFrame({"loja": _col(df, "loja").map(chave), "item": _col(df, "item").map(chave),
+    loja, cnpj = _loja(df)
+    out = pd.DataFrame({"loja": loja, "cnpj": cnpj, "periodo": periodo(_col(df, "periodo")), "item": _col(df, "item").map(chave),
                         "descricao": _col(df, "descricao").astype(str).str.strip().str.upper(),
                         "cfop": _col(df, "cfop").map(chave), "cst_cofins": _col(df, "cst_cofins").map(chave),
                         "quantidade": numero(_col(df, "quantidade")), "vl_liquido": numero(_col(df, "vl_liquido")),
                         "icms": numero(_col(df, "icms")), "ipi": numero(_col(df, "ipi")),
-                        "pis_cofins": numero(_col(df, "pis")) + numero(_col(df, "cofins"))})
+                        "pis_cofins": numero(_col(df, "pis")) + numero(_col(df, "cofins")),
+                        "uf": _col(df, "uf").astype(str).str.strip().str.upper().replace({"NAN": "", "NONE": ""}).str[:2],
+                        "vl_contabil": numero(_col(df, "vl_contabil")) if "vl_contabil" in df.columns else np.nan,
+                        "cst_icms": _col(df, "cst_icms").map(chave).map(lambda c: c.zfill(3) if c else ""),
+                        "aliq_icms": numero(_col(df, "aliq_icms")), "icms_st": numero(_col(df, "icms_st"))})
+    if "vl_contabil" in df.columns:
+        avisos.append("Custo calculado pelo sistema a partir do Valor Contábil (premissas do estudo: na compra com ST, ICMS próprio "
+                      "pela alíquota interna da UF como crédito; ST retido no custo)")
+    if "loja" not in df.columns:
+        avisos.append("Loja identificada pelo CNPJ (sem coluna Loja)")
+    inv = int((out["periodo"] == "INVALIDO").sum())
+    if inv:
+        avisos.append(f"{inv} linhas com Data de Entrada não reconhecida (use data ou AAAA-MM)")
     sem_q = int((out["quantidade"] <= 0).sum())
     if sem_q:
         avisos.append(f"{sem_q} linhas com quantidade zero ou negativa (ficam fora do custo médio)")
@@ -39,7 +98,11 @@ def padronizar_entradas(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
 def padronizar_saidas(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     avisos = []
     icms, ipi = numero(_col(df, "icms")), numero(_col(df, "ipi"))
-    pc = numero(_col(df, "pis")) + numero(_col(df, "cofins"))
+    if "pis_cofins" in df.columns:   # total apurado (ex.: "Total PIS e COFINS") prevalece sobre os destaques do SPED
+        pc = numero(df["pis_cofins"])
+        avisos.append("PIS/COFINS da venda pela coluna de total (PIS + COFINS)")
+    else:
+        pc = numero(_col(df, "pis")) + numero(_col(df, "cofins"))
     rb = numero(_col(df, "vl_item"))
     if "valor_liquido" in df.columns and numero(df["valor_liquido"]).abs().sum() > 0:
         vliq = numero(df["valor_liquido"])
@@ -49,11 +112,21 @@ def padronizar_saidas(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     else:
         vliq = rb - icms - ipi - pc
         avisos.append("Valor Líquido calculado: Valor do Item − ICMS − IPI − PIS − COFINS")
-    out = pd.DataFrame({"loja": _col(df, "loja").map(chave), "uf": _col(df, "uf").astype(str).str.strip().str.upper().replace("NAN", ""),
+    loja, cnpj = _loja(df)
+    if "loja" not in df.columns:
+        avisos.append("Loja identificada pelo CNPJ (sem coluna Loja)")
+    out = pd.DataFrame({"loja": loja, "cnpj": cnpj, "periodo": periodo(_col(df, "periodo")),
+                        "uf": _col(df, "uf").astype(str).str.strip().str.upper().replace("NAN", ""),
                         "item": _col(df, "item").map(chave), "descricao": _col(df, "descricao").astype(str).str.strip().str.upper(),
                         "ncm": _ncm(_col(df, "ncm")), "cfop": _col(df, "cfop").map(chave), "quantidade": numero(_col(df, "quantidade")),
                         "receita_bruta": rb, "icms": icms, "ipi": ipi, "pis_cofins": pc, "valor_liquido": vliq})
     out = out[(out["item"] != "") & (out["receita_bruta"] != 0)]
+    inv = int(out["periodo"].isin(["", "INVALIDO"]).sum())
+    if inv:
+        avisos.append(f"{inv} linhas sem Período válido (AAAA-MM) – ficam como período não informado")
+    meses = sorted(set(out["periodo"]) - {"", "INVALIDO"})
+    if meses:
+        avisos.append(f"Período das vendas: {meses[0]} a {meses[-1]} ({len(meses)} mês(es))")
     return out, avisos
 
 
@@ -79,10 +152,12 @@ def importar(caminhos: list[str | Path], tipo: str, con=None, substituir: bool =
     resumo = []
     leituras: list[ResultadoLeitura] = ler_varios(caminhos, tipo)
     base_id = con.execute("SELECT COALESCE(MAX(id), 0) FROM saidas").fetchone()[0] if tipo == "saidas" else 0
+    validas = {r.arquivo for r in leituras if not r.faltando}
     for r in leituras:
         if r.faltando:
-            resumo.append(dict(arquivo=Path(r.arquivo).name, aba=r.aba, linhas=0, situacao="ERRO – faltam colunas obrigatórias: " + ", ".join(r.faltando),
-                               mapeamento=r.mapeamento, avisos=[]))
+            # outra aba do mesmo arquivo foi importada: esta é de outro tipo (ex.: aba de Saídas num arquivo de Entradas)
+            sit = "IGNORADA – aba de outro tipo" if r.arquivo in validas else "ERRO – faltam colunas obrigatórias: " + ", ".join(r.faltando)
+            resumo.append(dict(arquivo=Path(r.arquivo).name, aba=r.aba, linhas=0, situacao=sit, mapeamento=r.mapeamento, avisos=[]))
             continue
         df, av = PADRONIZAR[tipo](r.dados)
         if tipo == "saidas":
@@ -104,3 +179,46 @@ def importar(caminhos: list[str | Path], tipo: str, con=None, substituir: bool =
     if fechar:
         con.close()
     return resumo
+
+
+def _mes_num(p: str) -> int:
+    return int(p[:4]) * 12 + int(p[5:7]) - 1
+
+
+def _mes_txt(n: int) -> str:
+    return f"{n // 12:04d}-{n % 12 + 1:02d}"
+
+
+def conferir_base(con) -> list[str]:
+    """Conferências entre as planilhas importadas (depois de importar os três tipos). Devolve avisos em texto."""
+    av = []
+    ls = {r[0] for r in con.execute("SELECT DISTINCT loja FROM saidas")}
+    le = {r[0] for r in con.execute("SELECT DISTINCT loja FROM entradas")}
+    if ls and le:
+        sem = ls - le
+        if len(sem) == len(ls):
+            av.append("NENHUMA loja das Saídas aparece nas Entradas – confira se as duas planilhas usam o mesmo identificador (Loja ou CNPJ). "
+                      "O custo será calculado só pela média do item na empresa.")
+        elif sem:
+            av.append(f"{len(sem)} de {len(ls)} lojas das Saídas sem compras próprias nas Entradas (custo pela média da empresa): "
+                      + ", ".join(sorted(sem)[:8]) + ("…" if len(sem) > 8 else ""))
+    ms = sorted(r[0] for r in con.execute("SELECT DISTINCT periodo FROM saidas WHERE periodo NOT IN ('', 'INVALIDO')"))
+    me = sorted(r[0] for r in con.execute("SELECT DISTINCT periodo FROM entradas WHERE periodo NOT IN ('', 'INVALIDO')"))
+    if ms:
+        faltam = [_mes_txt(m) for m in range(_mes_num(ms[0]), _mes_num(ms[-1]) + 1) if _mes_txt(m) not in ms]
+        if faltam:
+            av.append(f"Meses sem vendas dentro do período {ms[0]} a {ms[-1]}: {', '.join(faltam)}")
+    if ms and me:
+        if me[-1] < ms[0]:
+            av.append(f"As compras ({me[0]} a {me[-1]}) terminam antes do início das vendas ({ms[0]}) – custo pode estar defasado.")
+        elif me[0] >= ms[0]:
+            av.append(f"As compras começam em {me[0]}, no mesmo mês ou depois do início das vendas ({ms[0]}) – "
+                      "parte do estoque vendido pode ter sido comprada antes (recomenda-se trazer de 6 a 12 meses de compras anteriores).")
+    elif ms and not me:
+        av.append("Entradas sem Data de Entrada: não é possível conferir se as compras cobrem o período das vendas.")
+    dup = con.execute("""SELECT COUNT(*) FROM (SELECT periodo, loja, item, cfop, quantidade, receita_bruta, COUNT(DISTINCT arquivo) n
+                         FROM saidas GROUP BY 1, 2, 3, 4, 5, 6 HAVING n > 1)""").fetchone()[0]
+    if dup:
+        av.append(f"{dup} linhas de venda repetidas em arquivos diferentes (mesmo período, loja, item, CFOP, quantidade e valor) – "
+                  "possível importação em dobro.")
+    return av

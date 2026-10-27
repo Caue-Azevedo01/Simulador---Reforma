@@ -32,7 +32,7 @@ SOMAS = ["receita_bruta", "icms_debito", "pis_cofins_debito", "ipi_debito", "cbs
 def montar_base(con, cfg: Configuracao) -> pd.DataFrame:
     calcular_custos(con, cfg)
     b = banco.ler(con, """
-        SELECT s.id, s.loja, s.uf, s.item, s.descricao, s.ncm AS ncm_venda, s.quantidade, s.receita_bruta AS rb, s.icms AS di, s.ipi AS dp,
+        SELECT s.id, s.loja, s.periodo, s.uf, s.item, s.descricao, s.ncm AS ncm_venda, s.quantidade, s.receita_bruta AS rb, s.icms AS di, s.ipi AS dp,
                s.pis_cofins AS dpc, s.valor_liquido AS rl, c.status_custo, c.com_custo, c.cliq, c.ci, c.ipi, c.pcnc, c.cpc,
                b.ncm, b.capitulo, b.cclasstrib_final AS cclasstrib, b.grupo, b.reducao_final AS red, b.categoria_is, b.aliquota_is, b.situacao
         FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id LEFT JOIN beneficios b ON b.item = s.item""")
@@ -95,7 +95,8 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
     b = b[b["com_custo"] == 1].reset_index(drop=True)
     tipi = cfg.tipi()
     dims = {"total": pd.Series("TOTAL", index=b.index), "grupo": b["grupo"], "capitulo": b["capitulo"], "uf": b["uf"].replace("", "N/I"),
-            "categoria_is": b["categoria_is"].replace("", "Fora do IS"), "item": b["item"]}
+            "categoria_is": b["categoria_is"].replace("", "Fora do IS"), "item": b["item"],
+            "periodo": b["periodo"].fillna("").replace({"": "Não informado", "INVALIDO": "Não informado"})}
     params = cfg.parametros_anos()
     partes = []
     for i, (_, p) in enumerate(params.iterrows()):
@@ -111,7 +112,13 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
     desc_item = b.drop_duplicates("item").set_index("item")["descricao"]
     agg["descricao"] = np.where(agg["dimensao"] == "capitulo", agg["chave"].map(tipi), np.where(agg["dimensao"] == "item", agg["chave"].map(desc_item), ""))
     banco.gravar(con, "resultado_agregado", agg, substituir=True)
-    dre = montar_dre(agg[agg["dimensao"] == "total"], cfg.gerais_num("fator_anualizacao", 1.0))
+    validos = b["periodo"].fillna("")
+    validos = validos[~validos.isin(["", "INVALIDO"])]
+    meses = int(validos.nunique()) or 1
+    fator = fator_dre(cfg, meses)
+    dre = montar_dre(agg[agg["dimensao"] == "total"], fator)
+    banco.gravar(con, "base_info", pd.DataFrame([dict(meses=meses, periodo_inicial=validos.min() if len(validos) else "",
+                                                       periodo_final=validos.max() if len(validos) else "", fator_dre=fator)]), substituir=True)
     banco.gravar(con, "dre", dre, substituir=True)
     con.execute("CREATE INDEX IF NOT EXISTS ix_res_dim ON resultado_agregado(dimensao, ano)")
     banco.marcar_etapa(con, "3_resultado", "concluída", f"{len(b):,} linhas com custo × {len(params)} anos em {time.time() - t0:,.1f} s".replace(",", "."))
@@ -119,6 +126,16 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
     if fechar:
         con.close()
     return dict(linhas=len(b), anos=len(params), segundos=time.time() - t0)
+
+
+def fator_dre(cfg: Configuracao, meses: int) -> float:
+    """fator_anualizacao: número (1 = valores do período importado), ANUAL (12 ÷ meses da base) ou MENSAL (1 ÷ meses = média mensal)."""
+    v = str(cfg.gerais().get("fator_anualizacao", "1")).strip().upper()
+    if v == "ANUAL":
+        return 12 / max(meses, 1)
+    if v == "MENSAL":
+        return 1 / max(meses, 1)
+    return cfg.gerais_num("fator_anualizacao", 1.0)
 
 
 def montar_dre(tot: pd.DataFrame, fator: float = 1.0) -> pd.DataFrame:

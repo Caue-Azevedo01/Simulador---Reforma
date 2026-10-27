@@ -92,17 +92,29 @@ if passo.startswith("1"):
             st.rerun()
     st.subheader("Importações realizadas")
     st.dataframe(banco.ler(c, "SELECT tipo, arquivo, origem AS aba, linhas, data_hora FROM importacoes ORDER BY id DESC"), use_container_width=True, hide_index=True)
-    st.caption("Para simular são necessários os três tipos: **Entradas**, **Saídas** e **Cadastro**.")
+    st.caption("Para simular são necessários **Entradas** e **Saídas**. O **Cadastro** é opcional: sem ele, o sistema monta o cadastro a partir das Saídas "
+               "(descrição e NCM) e enquadra cada item pela NCM.")
+    from simulador.importacao import conferir_base
+    if all(c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("entradas", "saidas", "cadastro")):
+        st.subheader("Conferência da base")
+        avisos = conferir_base(c)
+        for a in avisos:
+            st.warning(a)
+        if not avisos:
+            st.success("Lojas, períodos e arquivos consistentes entre Entradas e Saídas.")
 
 # ------------------------------------------------------------------ PASSO 2
 elif passo.startswith("2"):
     st.header("Passo 2 – Processar benefícios (enquadramento nos Anexos da LC 214/2025)")
     st.write("Valida o cClassTrib de cada item contra a tabela de regras por NCM (*config/regras_anexos_ncm.csv*) e define o cClassTrib usado na simulação. "
              "Também classifica os itens sujeitos ao Imposto Seletivo.")
-    politica = st.radio("Política para o cClassTrib final", ["cadastro", "regra", "cadastro_validado"], horizontal=True,
-                        format_func={"cadastro": "Cadastro do cliente", "regra": "Tabela de regras (quando houver)",
-                                     "cadastro_validado": "Cadastro, retirando benefícios sem lastro"}.get,
-                        index=["cadastro", "regra", "cadastro_validado"].index(cfg.gerais().get("politica_cclasstrib", "cadastro")))
+    opcoes = ["sistema", "informado", "informado_validado"]
+    padrao = {"regra": "sistema", "cadastro": "informado", "cadastro_validado": "informado_validado"}.get(
+        cfg.gerais().get("politica_cclasstrib", "sistema"), cfg.gerais().get("politica_cclasstrib", "sistema"))
+    politica = st.radio("Política para o cClassTrib final", opcoes, horizontal=True,
+                        format_func={"sistema": "Enquadramento do sistema (regras por NCM)", "informado": "cClassTrib informado pelo cliente",
+                                     "informado_validado": "Informado, retirando benefícios sem lastro"}.get,
+                        index=opcoes.index(padrao) if padrao in opcoes else 0)
     if st.button("⚙️ Processar benefícios", type="primary"):
         with st.spinner("Validando enquadramentos…"):
             processar_beneficios(c, cfg, politica)

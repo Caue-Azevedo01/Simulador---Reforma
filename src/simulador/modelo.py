@@ -29,12 +29,14 @@ def _escrever(wb: xlsxwriter.Workbook, layouts: dict, tipos: list[str]) -> None:
     ws.write("A1", "Planilha modelo – Simulador da Reforma Tributária (IBS/CBS e Imposto Seletivo)", tit)
     regras = ["• Preencha uma aba por tipo de informação. Não altere os nomes das colunas da linha 1 de cada aba (são eles que o sistema reconhece).",
               "• Colunas com cabeçalho AZUL são obrigatórias; CINZA são opcionais. Os códigos de Loja e de Item devem ser os mesmos nas três abas.",
+              "• Loja: informe o código da loja OU o CNPJ do estabelecimento (coluna CNPJ da Loja) – mas use o MESMO identificador em Entradas e Saídas.",
+              "• Período: nas Saídas, o mês da venda (AAAA-MM ou data). Nas Entradas, a Data de Entrada é recomendada para conferir a cobertura das compras.",
               "• Valores em reais (R$), com até 2 casas decimais. Quantidades na mesma unidade em compras e vendas (unidade, kg, litro…).",
               "• Período: as Entradas devem cobrir as compras que formaram o estoque vendido (recomendado: 6 a 12 meses antes e durante o período das Saídas).",
               "• Arquivos grandes podem ser enviados em vários arquivos com o mesmo layout (ex.: um por mês), em .xlsx ou .csv com separador ';'."]
     for i, r in enumerate(regras):
         ws.merge_range(2 + i, 0, 2 + i, 4, r, sub)
-    lin = 9
+    lin = 11
     for t in tipos:
         lay = layouts[t]
         ws.merge_range(lin, 0, lin, 4, f"Aba \"{lay['aba_modelo']}\" – {lay['descricao']}", sec); lin += 1
@@ -42,7 +44,9 @@ def _escrever(wb: xlsxwriter.Workbook, layouts: dict, tipos: list[str]) -> None:
             ws.write(lin, j, h, hd)
         lin += 1
         for spec in lay["campos"].values():
-            ws.write(lin, 0, spec["modelo"], cel); ws.write(lin, 1, "Sim" if spec["obrigatorio"] else "Não", obr if spec["obrigatorio"] else cel)
+            alt = lay["campos"].get(spec.get("alternativa", ""), {}).get("modelo")
+            txt_obr = (f"Sim (ou {alt})" if alt else "Sim") if spec["obrigatorio"] else "Não"
+            ws.write(lin, 0, spec["modelo"], cel); ws.write(lin, 1, txt_obr, obr if spec["obrigatorio"] else cel)
             ws.write(lin, 2, spec.get("tipo", ""), cel); ws.write_string(lin, 3, str(spec.get("exemplo", "")), cel); ws.write(lin, 4, spec.get("descricao", ""), cel)
             lin += 1
         lin += 1

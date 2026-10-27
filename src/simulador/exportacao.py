@@ -13,7 +13,7 @@ CONSULTAS = {
     "resumo_custo": "SELECT * FROM resumo_custo ORDER BY receita_bruta DESC",
     "resultado_total": "SELECT * FROM resultado_agregado WHERE dimensao='total' ORDER BY ano",
     "resultado_grupo": "SELECT * FROM resultado_agregado WHERE dimensao='grupo' ORDER BY chave, ano",
-    "resultado_capitulo": "SELECT * FROM resultado_agregado WHERE dimensao='capitulo' ORDER BY chave, ano",
+    "resultado_tipo_mercadologico": "SELECT * FROM resultado_agregado WHERE dimensao='capitulo' ORDER BY chave, ano",
     "resultado_uf": "SELECT * FROM resultado_agregado WHERE dimensao='uf' ORDER BY chave, ano",
     "resultado_imposto_seletivo": "SELECT * FROM resultado_agregado WHERE dimensao='categoria_is' ORDER BY chave, ano",
     "resultado_item": "SELECT * FROM resultado_agregado WHERE dimensao='item' ORDER BY chave, ano",

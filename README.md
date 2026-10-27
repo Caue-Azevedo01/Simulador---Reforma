@@ -8,37 +8,39 @@ A metodologia foi construída e validada no projeto Cliente (out/2026) e agora e
 
 ---
 
-## Como funciona: 3 passos e uma exportação
+## Painel local (como o painel de IRPJ e CSLL)
 
-| Passo | Botão | O que faz | Onde fica o resultado |
-|---|---|---|---|
-| **1. Importar documentos** | 📄 Planilhas modelo · 📥 Importar | Gera as **planilhas modelo vazias** para o cliente preencher (Entradas, Saídas e Cadastro, com instruções). Depois lê as planilhas preenchidas, identifica as colunas pelo nome e grava no banco | tabelas `entradas`, `saidas`, `cadastro` |
-| **2. Processar benefícios** | ⚙️ Processar benefícios | Valida o enquadramento de cada item nos **Anexos da LC 214/2025** (alíquota zero e reduções), aponta oportunidades, riscos e inconsistências e define o cClassTrib usado na simulação. Classifica o Imposto Seletivo | tabela `beneficios` |
-| **3. Processar resultado** | ▶️ Processar resultado | Custo médio de compra → margem e carga atuais → projeção ano a ano (2025–2033) de cada linha de venda → agregações (grupo, capítulo NCM, UF, categoria do IS, SKU) → DRE com reconciliação do CMV | tabelas `custos_saidas`, `resultado_agregado`, `dre` |
-| **4. Exportar** | ⬇️ (download) | CSV de cada tabela (`;` e vírgula decimal) e o tabelão linha a linha por ano | `data/saida/` ou download |
+O jeito principal de usar o simulador é o **painel**: um programa de janela no Windows, sem navegador e sem servidor. Ele abre pelo atalho **"Simulador Reforma Tributaria"** na Área de Trabalho, ou com um duplo clique em `Abrir painel Reforma.bat`.
 
-A tela **Parâmetros** permite editar o cronograma (CBS, IBS, fator do ICMS, vigência de PIS/COFINS, IPI e IS), os grupos de cClassTrib, as alíquotas hipotéticas do IS, os CFOPs de compra, os CSTs de PIS/COFINS e os parâmetros gerais.
+- **Projetos:** cada cliente é um projeto, listado à esquerda. As planilhas são copiadas para `Projetos do painel/<id>/`, junto com o banco (`simulador.db`) e o resumo. O painel reabre no último projeto usado.
+- **Modo claro e escuro:** a chave fica no pé da lista de projetos.
+- **Processamento em segundo plano:** o cálculo roda em outro processo (`python -m simulador.tarefas`), então a janela não trava e o log aparece na hora.
 
-## Instalação e execução (Windows / VS Code)
+| Aba / passo | O que faz |
+|---|---|
+| **1 · Documentos** | O botão *Planilhas modelo…* gera as planilhas vazias para o cliente. *Adicionar pasta…* e *Adicionar arquivos…* importam as planilhas preenchidas, e o painel **reconhece sozinho** se cada uma é Entradas, Saídas ou Cadastro, pelas colunas. O checklist mostra o que falta. Depois, escolha a política do cClassTrib e clique em **▶ Processar**: o painel importa, valida os benefícios e projeta 2025–2033 |
+| **2 · Benefícios** | Validação do enquadramento nos **Anexos da LC 214/2025**: oportunidades, riscos, inconsistências e itens sem cadastro, com o faturamento envolvido em cada caso |
+| **3 · Resultado** | Indicadores, gráfico do lucro bruto por ano, projeção ano a ano, visões por grupo, UF e Imposto Seletivo, cobertura de custo e DRE. No rodapé fica o botão **⤓ Exportar Excel**, com a opção de gerar também os CSVs |
+| **Parâmetros** | Abre no Excel as tabelas de `config/` (cronograma, grupos de cClassTrib, regras por NCM, IS, CFOPs, CSTs) e mostra o cronograma em uso |
+| **Manual** | Documentos aceitos, passo a passo, políticas e dicas |
 
-1. Instale o **Python 3.10 ou superior**.
-2. Abra a pasta no **VS Code** (`Arquivo → Abrir pasta…`) e aceite as extensões recomendadas.
-3. Instale as dependências com `instalar_dependencias.bat` ou, no terminal:
-   ```bash
-   python -m pip install --user -r requirements.txt
-   ```
-4. Abra a interface com `executar_app.bat`, ou pelo VS Code em `Executar e Depurar → "Interface (Streamlit)"`, ou no terminal:
-   ```bash
-   python -m streamlit run app/app.py
-   ```
-   O navegador abre em http://localhost:8501.
-5. Para testar sem dados de cliente:
-   ```bash
-   python tests/gerar_exemplo.py
-   ```
-   Isso gera planilhas fictícias em `data/exemplo/`. Para os testes automáticos: `python -m pytest -q`.
+Se os documentos, a política ou os parâmetros mudarem depois do processamento, o painel avisa que o resultado ficou desatualizado.
 
-**Linha de comando** (alternativa à interface; rode a partir da pasta do projeto com `PYTHONPATH=src`):
+O **relatório em Excel** tem as abas Resumo (indicadores por ano e gráfico), DRE, Por grupo, Por tipo mercadológico (capítulo da NCM, 2 dígitos), Por UF, Imposto Seletivo, Por item, Benefícios, Cobertura de custo e Premissas. Junto sai a **apresentação em PowerPoint** (padrão BMS, mesmo nome do Excel).
+
+## Instalação (Windows)
+
+1. Instale o **Python 3.10 ou superior** (o mesmo do painel de IRPJ serve).
+2. Dê um duplo clique em `instalar_dependencias.bat`.
+3. Dê um duplo clique em `criar_atalho.bat`, que cria o atalho com o ícone na Área de Trabalho.
+4. Abra o painel pelo atalho.
+
+Para testar sem dados de cliente, rode `python tests/gerar_exemplo.py`: ele grava planilhas fictícias em `data/exemplo/`, que podem ser adicionadas a um projeto de teste. Para os testes automáticos: `python -m pytest -q`.
+
+**Alternativas ao painel** (mesmo motor de cálculo; rode a partir da pasta do projeto com `PYTHONPATH=src`):
+
+- **Interface web (Streamlit):** `executar_app.bat` ou `python -m streamlit run app/app.py`. Usa o banco único `data/simulador.db`, não os projetos do painel.
+- **Linha de comando:**
 
 ```bash
 python -m simulador modelo --pasta modelos          # planilhas modelo vazias
@@ -49,12 +51,11 @@ python -m simulador beneficios --politica cadastro
 python -m simulador resultado
 python -m simulador exportar --linhas 2025 2027 2033
 ```
-
 ## Banco de dados
 
-O sistema usa o banco de dados padrão do Python, **SQLite**: um arquivo único em `data/simulador.db`, sem servidor e sem instalação.
+O sistema usa o banco de dados padrão do Python, **SQLite**, sem servidor e sem instalação. No painel, cada projeto tem o seu (`Projetos do painel/<id>/simulador.db`), recriado a cada processamento. A interface web e a linha de comando usam `data/simulador.db`.
 - Para consultar, use a extensão *SQLite Viewer* do VS Code ou o *DB Browser for SQLite*.
-- Para recomeçar do zero, basta apagar o arquivo.
+- Para recomeçar do zero, basta apagar o arquivo (no painel, basta processar de novo).
 - O modelo de dados está em `docs/04_modelo_dados.md`.
 
 ## Desempenho
@@ -71,8 +72,11 @@ O que o sistema faz para processar grandes volumes (detalhes em `docs/06_desempe
 ```
 config/                 tabelas de parâmetros e regras (CSV editáveis no Excel) + layouts.json (layout padrão das planilhas)
 modelos/                planilhas modelo vazias (Entradas, Saídas, Cadastro) para enviar ao cliente
-src/simulador/          motor: leitura, importacao, modelo, beneficios, custo, simulacao, exportacao, banco, config
-app/app.py              interface passo a passo (Streamlit)
+painel_reforma.py       painel local (Tkinter): projetos, documentos, benefícios, resultado, exportação
+src/simulador/          motor: leitura, importacao, modelo, beneficios, custo, simulacao, exportacao, banco, config,
+                        reconhecimento (tipo de cada planilha), tarefas (processar/exportar do painel), relatorio (Excel)
+app/app.py              interface web alternativa (Streamlit)
+Projetos do painel/     um projeto por cliente: planilhas copiadas, banco e resumo (fora do Git)
 tests/                  dados de exemplo e testes automáticos
 docs/                   especificação: passos, layouts, premissas e fórmulas, modelo de dados, benefícios, desempenho, GitHub
 legado_Cliente/       scripts originais recuperados do estudo Cliente (referência; fora do Git)
@@ -94,6 +98,6 @@ data/                   banco SQLite, arquivos importados e saídas (fora do Git
 
 ## Avisos
 
-- As alíquotas do Imposto Seletivo e a alíquota de referência do IBS/CBS são **hipóteses**, editáveis na tela Parâmetros.
+- As alíquotas do Imposto Seletivo e a alíquota de referência do IBS/CBS são **hipóteses**, editáveis na aba Parâmetros (pasta `config/`).
 - A tabela `config/regras_anexos_ncm.csv` foi montada a partir da revisão de SKUs do projeto Cliente. Ela é uma **base inicial** e deve ser conferida e ampliada com o texto dos Anexos da LC 214/2025 antes de ser usada como regra geral.
 - Dados de clientes (planilhas, banco e saídas) **não** vão para o GitHub: estão no `.gitignore`.

@@ -1,6 +1,7 @@
 categoria;regra;valores;aliquota;excluir_descricao_regex;observacao
-Cigarros/Fumo;prefixo;2402,2403;2,5;;Hipótese de simulação
-Bebidas Alcoólicas;prefixo;2203,2204,2205,2206,2208;0,5;;Hipótese de simulação
-Bebidas Açucaradas;ncm;22021000,22029900;0,32;;Inclui versões zero/diet (NCM 2202.10.00). Para excluir, preencha o regex (ex.: \b(ZERO|DIET)\b)
-Veículos a Combustão;prefixo;87;0,1;;Hipótese de simulação
-Extração Mineral/Petróleo;prefixo;25,26,27;0,0025;;Hipótese de simulação
+Produtos fumígenos;prefixo;2401,2402,2403,2404;2,5;;LC 214/2025 Anexo XVII. Alíquota: hipótese de simulação
+Bebidas Alcoólicas;prefixo;2203,2204,2205,2206,2208;0,5;;LC 214/2025 Anexo XVII. Alíquota: hipótese de simulação
+Bebidas Açucaradas;ncm;22021000;0,32;;LC 214/2025 Anexo XVII: só a NCM 2202.10.00 (inclui versões zero/diet). Para excluir, preencha o regex (ex.: \b(ZERO|DIET)\b)
+Veículos;prefixo;8703,870421,870431,87044100,87045100,87046000,87049000;0,1;;LC 214/2025 Anexo XVII: 87.03 e 87.04 indicadas, exceto caminhões (conferir pela descrição). Alíquota: hipótese de simulação
+Aeronaves e Embarcações;prefixo;8802,8903;0,1;;LC 214/2025 Anexo XVII: 88.02 (exceto 8802.60.00) e 89.03. Alíquota: hipótese de simulação
+Bens minerais;prefixo;2601,27090010,27111100,27112100;0,0025;;LC 214/2025 Anexo XVII. Alíquota: hipótese de simulação

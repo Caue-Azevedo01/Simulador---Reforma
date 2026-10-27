@@ -52,6 +52,11 @@ class Configuracao:
     def cfop_compras(self) -> pd.DataFrame:
         return _csv("cfop_compras.csv", self.pasta)
 
+    def aliquota_icms_uf(self) -> dict[str, float]:
+        """Alíquota interna (modal) de ICMS por UF, em fração (0,205)."""
+        df = _csv("aliquota_icms_uf.csv", self.pasta)
+        return dict(zip(df["uf"].str.strip().str.upper(), _num(df["aliquota_interna"]) / 100))
+
     def cst_pis_cofins(self) -> pd.DataFrame:
         df = _csv("cst_pis_cofins.csv", self.pasta)
         df["gera_credito"] = _num(df["gera_credito"]).astype(int)

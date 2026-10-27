@@ -56,11 +56,23 @@ class ResultadoLeitura:
     avisos: list = field(default_factory=list)
 
 
+def encoding_csv(caminho: Path) -> str:
+    """UTF-8 (inclusive o "CSV UTF-8" do Excel, com BOM) ou, se não for, Latin-1 (ANSI do Windows)."""
+    with open(caminho, "rb") as f:
+        amostra = f.read(1_000_000)
+    try:
+        amostra.decode("utf-8")
+        return "utf-8-sig"
+    except UnicodeDecodeError as e:
+        return "utf-8-sig" if e.start > len(amostra) - 4 else "latin-1"   # corte no meio de um caractere no fim da amostra
+
+
 def _ler_bruto(caminho: Path, aba=None) -> dict[str, pd.DataFrame]:
     ext = caminho.suffix.lower()
     if ext in (".csv", ".txt"):
+        enc = encoding_csv(caminho)
         for sep in (";", ",", "\t", "|"):
-            df = pd.read_csv(caminho, sep=sep, header=None, dtype=str, encoding="latin-1", on_bad_lines="skip", low_memory=False)
+            df = pd.read_csv(caminho, sep=sep, header=None, dtype=str, encoding=enc, on_bad_lines="skip", low_memory=False)
             if df.shape[1] > 3:
                 return {"csv": df}
         return {"csv": df}
@@ -92,7 +104,9 @@ def mapear_colunas(colunas: list, campos: dict) -> tuple[dict, list]:
         alvo = next((norm[normalizar_texto(a)] for a in nomes_aceitos(spec) if normalizar_texto(a) in norm), None)
         if alvo is not None:
             mapa[campo] = alvo
-        elif spec.get("obrigatorio"):
+    for campo, spec in campos.items():
+        # obrigatória, salvo se o campo alternativo veio (ex.: "CNPJ da Loja" no lugar de "Loja")
+        if spec.get("obrigatorio") and campo not in mapa and spec.get("alternativa") not in mapa:
             faltando.append(campo)
     return mapa, faltando
 
@@ -117,10 +131,10 @@ def ler_planilha(caminho: str | Path, tipo: str, pasta_config: str | Path | None
         if pont < 2:
             continue  # aba sem as colunas esperadas (ex.: tabela auxiliar)
         cab = [str(c) if c is not None else "" for c in bruto.iloc[i].tolist()]
-        corpo = bruto.iloc[i + 1:].copy()
-        corpo.columns = cab
+        corpo = bruto.iloc[i + 1:]
         mapa, faltando = mapear_colunas(cab, campos)
-        dados = pd.DataFrame({campo: corpo[col].values for campo, col in mapa.items()})
+        # por posição: cabeçalho repetido (duas colunas "CFOP", por exemplo) usa a primeira ocorrência
+        dados = pd.DataFrame({campo: corpo.iloc[:, cab.index(col)].values for campo, col in mapa.items()})
         dados = dados.dropna(how="all")
         res.append(ResultadoLeitura(str(caminho), str(aba), dados, mapa, faltando))
     return res

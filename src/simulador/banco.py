@@ -21,10 +21,11 @@ CREATE TABLE IF NOT EXISTS importacoes (
 CREATE TABLE IF NOT EXISTS etapas (
     etapa TEXT PRIMARY KEY, situacao TEXT, detalhe TEXT, data_hora TEXT DEFAULT (datetime('now','localtime')));
 CREATE TABLE IF NOT EXISTS entradas (
-    loja TEXT, item TEXT, descricao TEXT, cfop TEXT, cst_cofins TEXT, quantidade REAL,
-    vl_liquido REAL, icms REAL, ipi REAL, pis_cofins REAL, arquivo TEXT);
+    loja TEXT, cnpj TEXT, periodo TEXT, item TEXT, descricao TEXT, cfop TEXT, cst_cofins TEXT, quantidade REAL,
+    vl_liquido REAL, icms REAL, ipi REAL, pis_cofins REAL, arquivo TEXT,
+    uf TEXT, vl_contabil REAL, cst_icms TEXT, aliq_icms REAL, icms_st REAL);
 CREATE TABLE IF NOT EXISTS saidas (
-    id INTEGER PRIMARY KEY, loja TEXT, uf TEXT, item TEXT, descricao TEXT, ncm TEXT, cfop TEXT, quantidade REAL,
+    id INTEGER PRIMARY KEY, loja TEXT, cnpj TEXT, periodo TEXT, uf TEXT, item TEXT, descricao TEXT, ncm TEXT, cfop TEXT, quantidade REAL,
     receita_bruta REAL, icms REAL, ipi REAL, pis_cofins REAL, valor_liquido REAL, arquivo TEXT);
 CREATE TABLE IF NOT EXISTS cadastro (
     item TEXT PRIMARY KEY, descricao TEXT, ncm TEXT, cst TEXT, cclasstrib TEXT,
@@ -47,6 +48,15 @@ def conectar(caminho: Path | str = BANCO_PADRAO) -> sqlite3.Connection:
     con.execute("PRAGMA temp_store=MEMORY")
     con.execute("PRAGMA cache_size=-200000")  # ~200 MB de cache
     con.executescript(ESQUEMA)
+    # bancos criados por versões anteriores: acrescenta as colunas novas
+    novas = {"entradas": {"cnpj": "TEXT", "periodo": "TEXT", "uf": "TEXT", "vl_contabil": "REAL", "cst_icms": "TEXT",
+                          "aliq_icms": "REAL", "icms_st": "REAL"},
+             "saidas": {"cnpj": "TEXT", "periodo": "TEXT"}}
+    for tabela, colunas in novas.items():
+        existentes = {r[1] for r in con.execute(f"PRAGMA table_info({tabela})")}
+        for c, t in colunas.items():
+            if c not in existentes:
+                con.execute(f"ALTER TABLE {tabela} ADD COLUMN {c} {t}")
     return con
 
 
