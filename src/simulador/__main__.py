@@ -5,6 +5,7 @@
     python -m simulador resultado
     python -m simulador exportar [--linhas 2025 2027 2033]
     python -m simulador status
+    python -m simulador modelo [--pasta C:/destino]       (planilhas modelo vazias para o cliente)
 """
 import argparse
 import glob
@@ -14,6 +15,7 @@ from .beneficios import processar_beneficios, resumo_beneficios
 from .config import Configuracao
 from .exportacao import exportar_tudo
 from .importacao import TIPOS, importar
+from .modelo import gerar_modelos_na_pasta
 from .simulacao import exportar_linhas, processar_resultado
 
 
@@ -31,6 +33,7 @@ def main() -> None:
     sub.add_parser("resultado")
     e = sub.add_parser("exportar"); e.add_argument("--linhas", nargs="*", type=int, default=[])
     sub.add_parser("status")
+    m = sub.add_parser("modelo"); m.add_argument("--pasta", default="data/modelos")
     args = ap.parse_args()
     con = banco.conectar(); cfg = Configuracao()
     if args.cmd == "importar":
@@ -44,6 +47,8 @@ def main() -> None:
         print(processar_resultado(con, cfg, progresso=lambda p, m: print(f"{p:5.0%} {m}")))
     elif args.cmd == "exportar":
         for f in exportar_tudo(con, cfg=cfg) + (exportar_linhas(con, cfg, args.linhas) if args.linhas else []): print(f)
+    elif args.cmd == "modelo":
+        for f in gerar_modelos_na_pasta(args.pasta): print(f)
     elif args.cmd == "status":
         for k, v in sorted(banco.situacao_etapas(con).items()): print(k, *v)
     con.close()

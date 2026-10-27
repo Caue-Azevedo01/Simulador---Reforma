@@ -22,12 +22,12 @@ CREATE TABLE IF NOT EXISTS etapas (
     etapa TEXT PRIMARY KEY, situacao TEXT, detalhe TEXT, data_hora TEXT DEFAULT (datetime('now','localtime')));
 CREATE TABLE IF NOT EXISTS entradas (
     loja TEXT, item TEXT, descricao TEXT, cfop TEXT, cst_cofins TEXT, quantidade REAL,
-    vl_liquido REAL, icms REAL, ipi REAL, pis_cofins REAL, origem TEXT, arquivo TEXT);
+    vl_liquido REAL, icms REAL, ipi REAL, pis_cofins REAL, arquivo TEXT);
 CREATE TABLE IF NOT EXISTS saidas (
     id INTEGER PRIMARY KEY, loja TEXT, uf TEXT, item TEXT, descricao TEXT, ncm TEXT, cfop TEXT, quantidade REAL,
     receita_bruta REAL, icms REAL, ipi REAL, pis_cofins REAL, valor_liquido REAL, arquivo TEXT);
 CREATE TABLE IF NOT EXISTS cadastro (
-    item TEXT PRIMARY KEY, descricao TEXT, ncm TEXT, ncm_original TEXT, cst TEXT, cclasstrib TEXT,
+    item TEXT PRIMARY KEY, descricao TEXT, ncm TEXT, cst TEXT, cclasstrib TEXT,
     reducao_informada TEXT, base_legal TEXT, ean TEXT);
 """
 INDICES = [

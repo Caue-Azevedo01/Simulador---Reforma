@@ -12,7 +12,7 @@ A metodologia foi construída e validada no projeto Cliente (out/2026) e agora e
 
 | Passo | Botão | O que faz | Onde fica o resultado |
 |---|---|---|---|
-| **1. Importar documentos** | 📥 Importar | Lê as planilhas de **saídas**, **entradas** (compras) e **cadastro** (revisão de SKUs com NCM e cClassTrib); CONSINCO e RMS são opcionais. Localiza o cabeçalho, identifica as colunas pelo nome e grava no banco | tabelas `saidas`, `entradas`, `cadastro` |
+| **1. Importar documentos** | 📄 Planilhas modelo · 📥 Importar | Gera as **planilhas modelo vazias** para o cliente preencher (Entradas, Saídas e Cadastro, com instruções). Depois lê as planilhas preenchidas, identifica as colunas pelo nome e grava no banco | tabelas `entradas`, `saidas`, `cadastro` |
 | **2. Processar benefícios** | ⚙️ Processar benefícios | Valida o enquadramento de cada item nos **Anexos da LC 214/2025** (alíquota zero e reduções), aponta oportunidades, riscos e inconsistências e define o cClassTrib usado na simulação. Classifica o Imposto Seletivo | tabela `beneficios` |
 | **3. Processar resultado** | ▶️ Processar resultado | Custo médio de compra → margem e carga atuais → projeção ano a ano (2025–2033) de cada linha de venda → agregações (grupo, capítulo NCM, UF, categoria do IS, SKU) → DRE com reconciliação do CMV | tabelas `custos_saidas`, `resultado_agregado`, `dre` |
 | **4. Exportar** | ⬇️ (download) | CSV de cada tabela (`;` e vírgula decimal) e o tabelão linha a linha por ano | `data/saida/` ou download |
@@ -41,9 +41,10 @@ A tela **Parâmetros** permite editar o cronograma (CBS, IBS, fator do ICMS, vig
 **Linha de comando** (alternativa à interface; rode a partir da pasta do projeto com `PYTHONPATH=src`):
 
 ```bash
-python -m simulador importar --tipo saidas "C:/dados/Saídas Dez - Parte *.xlsx"
-python -m simulador importar --tipo entradas "C:/dados/Aquisições/*.xlsx"
-python -m simulador importar --tipo cadastro "C:/dados/Revisão SKUs.xlsx"
+python -m simulador modelo --pasta modelos          # planilhas modelo vazias
+python -m simulador importar --tipo entradas "C:/dados/Entradas*.xlsx"
+python -m simulador importar --tipo saidas "C:/dados/Saídas*.xlsx"
+python -m simulador importar --tipo cadastro "C:/dados/Cadastro.xlsx"
 python -m simulador beneficios --politica cadastro
 python -m simulador resultado
 python -m simulador exportar --linhas 2025 2027 2033
@@ -68,8 +69,9 @@ O que o sistema faz para processar grandes volumes (detalhes em `docs/06_desempe
 ## Estrutura
 
 ```
-config/                 tabelas de parâmetros e regras (CSV editáveis no Excel) + layouts.json (colunas reconhecidas)
-src/simulador/          motor: leitura, importacao, beneficios, custo, simulacao, exportacao, banco, config
+config/                 tabelas de parâmetros e regras (CSV editáveis no Excel) + layouts.json (layout padrão das planilhas)
+modelos/                planilhas modelo vazias (Entradas, Saídas, Cadastro) para enviar ao cliente
+src/simulador/          motor: leitura, importacao, modelo, beneficios, custo, simulacao, exportacao, banco, config
 app/app.py              interface passo a passo (Streamlit)
 tests/                  dados de exemplo e testes automáticos
 docs/                   especificação: passos, layouts, premissas e fórmulas, modelo de dados, benefícios, desempenho, GitHub
@@ -82,7 +84,7 @@ data/                   banco SQLite, arquivos importados e saídas (fora do Git
 | Documento | Conteúdo |
 |---|---|
 | `docs/01_passo_a_passo.md` | Fluxo das telas e regras de cada passo |
-| `docs/02_layouts_entrada.md` | **Colunas que o sistema identifica** em cada planilha, as alternativas de cálculo e as validações |
+| `docs/02_layouts_entrada.md` | **Layout padrão** das planilhas (Entradas, Saídas, Cadastro), planilha modelo e regras de reconhecimento |
 | `docs/03_premissas_e_formulas.md` | **Todas as premissas e fórmulas** (custo, margem atual, projeção, IS, DRE, variação teórica de preço) |
 | `docs/04_modelo_dados.md` | Tabelas do SQLite |
 | `docs/05_modulo_beneficios.md` | Validação do enquadramento nos Anexos da LC 214/2025 |

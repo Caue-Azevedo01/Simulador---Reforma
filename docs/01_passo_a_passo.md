@@ -2,28 +2,26 @@
 
 ```
  [Passo 1] Importar documentos ──► [Passo 2] Processar benefícios ──► [Passo 3] Processar resultado ──► [Passo 4] Exportar CSV
-   saídas, entradas, cadastro         validação dos Anexos LC 214         custo → margem → 2025–2033          CSVs + tabelão
-   (+ CONSINCO / RMS opcionais)        cClassTrib final + IS               agregações + DRE
+   modelo vazio → entradas,           validação dos Anexos LC 214         custo → margem → 2025–2033          CSVs + tabelão
+   saídas e cadastro                   cClassTrib final + IS               agregações + DRE
 ```
 
 A barra lateral mostra a situação de cada passo, que fica gravada na tabela `etapas`. Cada passo pode ser refeito: por exemplo, mudar um parâmetro e reprocessar o Passo 3 sem importar de novo.
 
 ## Passo 1 – Importar documentos
 
-| Tipo | Obrigatório | Conteúdo |
-|---|---|---|
-| `saidas` | sim | Vendas do período (registro de itens do SPED, consolidado por loja × item × CFOP) |
-| `entradas` | sim | Notas de compra, uma linha por nota × item (um arquivo por mês, por exemplo) |
-| `cadastro` | sim | Revisão de SKUs com NCM revisada, CST e cClassTrib do IBS/CBS |
-| `consinco` | não | Base complementar de compras (mesmo layout das entradas) para itens sem compra |
-| `rms` | não | Base complementar de compras, casada por **descrição** |
+1. **Planilhas modelo:** quatro botões geram o modelo completo ou um modelo por tipo (Entradas, Saídas, Cadastro), vazio, com os nomes exatos das colunas e uma aba de instruções. Envie ao cliente para preenchimento (detalhes em `02_layouts_entrada.md`). Os modelos prontos também estão na pasta `modelos/`.
+2. **Importar:** escolha o tipo, envie os arquivos preenchidos ou informe os caminhos no disco (recomendado para arquivos grandes; aceita curingas como `C:\pasta\*.xlsx`) e clique em **📥 Importar**.
 
-**Como importar:**
-- Envie os arquivos pela tela ou informe os caminhos no disco. O caminho é recomendado para arquivos grandes, porque evita o upload; aceita curingas como `C:\pasta\*.xlsx`.
-- Todas as abas são lidas. As abas sem as colunas esperadas são ignoradas.
-- A tela mostra, por arquivo e aba: linhas importadas, mapeamento das colunas (campo do sistema → coluna da planilha), colunas obrigatórias faltando e avisos.
-- Avisos possíveis: quantidade derivada, valor líquido calculado, linhas em que `vl_item` difere da soma do líquido com os tributos, itens duplicados no cadastro.
-- **Substituir** (marcado por padrão) apaga a importação anterior do mesmo tipo. Desmarcado, os arquivos são acrescentados (útil para importar mês a mês).
+| Tipo | Conteúdo |
+|---|---|
+| `entradas` | Notas de compra, uma linha por nota × item. Pode ser um arquivo por mês |
+| `saidas` | Vendas do período |
+| `cadastro` | Itens com NCM, CST e cClassTrib do IBS/CBS |
+
+Os três tipos são obrigatórios para simular. Para cada arquivo e aba, a tela mostra as linhas importadas, as colunas reconhecidas, as obrigatórias que faltaram e os avisos.
+
+**Substituir** (marcado por padrão) apaga a importação anterior do mesmo tipo. Desmarcado, os arquivos são acrescentados (útil para importar mês a mês).
 
 ## Passo 2 – Processar benefícios
 
@@ -37,7 +35,7 @@ A barra lateral mostra a situação de cada passo, que fica gravada na tabela `e
 
 ## Passo 3 – Processar resultado
 
-1. **Custo médio de compra** por chave, seguindo a hierarquia ERP loja+item → ERP item → CONSINCO → RMS, com faixa de plausibilidade no RMS. O resultado é cruzado com cada linha de venda.
+1. **Custo médio de compra** por chave (loja + item; se não houver compra na loja, a média do item na empresa), cruzado com cada linha de venda.
 2. **Margem e carga atuais (2025)**: PIS/COFINS dos CSTs sem crédito fica no custo, e o IPI da compra é custo.
 3. **Projeção 2025–2033** de cada linha, com as fórmulas de `03_premissas_e_formulas.md`.
 4. **Agregações:** total, grupo de cClassTrib, capítulo da NCM (com descrição da TIPI), UF, categoria do IS e SKU.

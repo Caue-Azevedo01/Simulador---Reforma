@@ -61,7 +61,7 @@ IS (a) = custo de compra líquido × alíquota IS × is_vigente(a)
 
 ## 5. Filtro de compras
 
-- Só entram os CFOPs de `config/cfop_compras.csv`, respeitando a coluna `origem_aceita`. Os CFOPs 1101 e 2101 valem só para CONSINCO e RMS.
+- Só entram os CFOPs de compra para revenda listados em `config/cfop_compras.csv`.
 - Exige-se valor líquido maior que 0 e quantidade maior que 0.
 
 ## 6. Custo médio ponderado
@@ -71,20 +71,17 @@ Para cada chave:
 custo_unit  = Σ valor líquido     ÷ Σ quantidade
 icms_unit   = Σ ICMS              ÷ Σ quantidade
 ipi_unit    = Σ IPI               ÷ Σ quantidade
-pc_unit     = Σ PIS/COFINS        ÷ Σ quantidade
-pcnc_unit   = Σ PIS/COFINS dos CSTs sem crédito ÷ Σ quantidade
+pc_unit     = Σ (PIS + COFINS)    ÷ Σ quantidade
+pcnc_unit   = Σ (PIS + COFINS) dos CSTs sem crédito ÷ Σ quantidade
 ```
 
 **Hierarquia de busca por linha de venda:**
 
-| Ordem | Base | Chave | Status gravado |
+| Ordem | Chave | Status gravado | Quando se aplica |
 |---|---|---|---|
-| 1 | ERP | loja + item | `Loja + Item` |
-| 2 | ERP | item (média da empresa) | `Só código (média da empresa)` |
-| 3 | CONSINCO | loja + item | |
-| 4 | CONSINCO | item | |
-| 5 | RMS | descrição | só se `rms_faixa_min ≤ custo_unit ÷ (valor líquido ÷ quantidade) ≤ rms_faixa_max` (padrão 70% a 100%); fora da faixa: `RMS – fora da faixa (não aplicado)` |
-| — | nenhuma | — | `Sem custo – fora da análise` (a linha sai da simulação e aparece na cobertura de custo) |
+| 1 | loja + item | `Loja + Item` | Há compra do item na própria loja |
+| 2 | item | `Só item (média da empresa)` | Lojas abastecidas por transferência de CD |
+| — | nenhuma | `Sem custo – fora da análise` | Não há compra localizada. A linha sai da simulação e aparece na cobertura de custo do Passo 3 |
 
 ## 7. Valores por linha no período-base
 

@@ -13,6 +13,7 @@ from simulador.beneficios import ROTULOS, processar_beneficios, resumo_beneficio
 from simulador.config import PASTA_DADOS, Configuracao
 from simulador.exportacao import CONSULTAS, para_csv, tabela
 from simulador.importacao import TIPOS, importar
+from simulador.modelo import modelo_bytes
 from simulador.simulacao import exportar_linhas, processar_resultado
 
 st.set_page_config(page_title="Simulador Reforma Tributária", page_icon="📊", layout="wide")
@@ -51,7 +52,17 @@ def brl(v):
 # ------------------------------------------------------------------ PASSO 1
 if passo.startswith("1"):
     st.header("Passo 1 – Importar documentos")
-    st.write("Envie as planilhas (xlsx, xls ou csv). O sistema localiza o cabeçalho e identifica as colunas pelo nome (ver *docs/02_layouts_entrada.md*). "
+    with st.container(border=True):
+        st.markdown("**Planilhas modelo (vazias)** – envie ao cliente para preenchimento. Já vêm com os nomes de coluna que o sistema reconhece, "
+                    "cabeçalho azul nas obrigatórias e uma aba de **Instruções** com o que informar em cada coluna.")
+        m1, m2, m3, m4 = st.columns(4)
+        XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        m1.download_button("📄 Modelo completo", modelo_bytes(), "Modelo - Planilhas de Análise.xlsx", XLSX)
+        m2.download_button("📄 Só Entradas", modelo_bytes(["entradas"]), "Modelo - Entradas.xlsx", XLSX)
+        m3.download_button("📄 Só Saídas", modelo_bytes(["saidas"]), "Modelo - Saídas.xlsx", XLSX)
+        m4.download_button("📄 Só Cadastro", modelo_bytes(["cadastro"]), "Modelo - Cadastro.xlsx", XLSX)
+    st.write("Envie as planilhas preenchidas no layout do modelo (xlsx, xls ou csv). O sistema localiza o cabeçalho e identifica as colunas pelo nome "
+             "(ver *docs/02_layouts_entrada.md*). Se o arquivo tiver as abas do modelo (Entradas, Saídas, Cadastro), só a aba do tipo escolhido é lida. "
              "Arquivos grandes: prefira informar o caminho no disco (evita o upload e é mais rápido).")
     tipo = st.selectbox("Tipo de documento", list(TIPOS), format_func=lambda t: f"{t} – {TIPOS[t]}")
     col1, col2 = st.columns(2)
@@ -81,7 +92,7 @@ if passo.startswith("1"):
             st.rerun()
     st.subheader("Importações realizadas")
     st.dataframe(banco.ler(c, "SELECT tipo, arquivo, origem AS aba, linhas, data_hora FROM importacoes ORDER BY id DESC"), use_container_width=True, hide_index=True)
-    st.caption("Mínimo para simular: **saídas** + **entradas** + **cadastro**. CONSINCO e RMS são opcionais (complemento de custo).")
+    st.caption("Para simular são necessários os três tipos: **Entradas**, **Saídas** e **Cadastro**.")
 
 # ------------------------------------------------------------------ PASSO 2
 elif passo.startswith("2"):

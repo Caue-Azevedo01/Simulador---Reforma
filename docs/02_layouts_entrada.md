@@ -1,73 +1,88 @@
-# 02 – Layouts de entrada: colunas que o sistema identifica
+# 02 – Layout padrão das planilhas de análise
 
-## Como as colunas são reconhecidas
+O sistema trabalha com **três planilhas padrão**: Entradas, Saídas e Cadastro. O layout é definido em um único lugar, `config/layouts.json`, e a partir dele são gerados:
+- a **planilha modelo vazia**, para enviar ao cliente, pelo botão no Passo 1 ou pelo comando `python -m simulador modelo`;
+- o reconhecimento das colunas na importação.
 
-- A definição fica em `config/layouts.json`. Para aceitar um nome novo de coluna, basta acrescentar o nome em `aliases`.
-- A comparação ignora acentos, maiúsculas e minúsculas, espaços e pontuação. Assim, `Estado ` (com espaço no fim) é igual a `ESTADO`.
-- O **cabeçalho** é a linha, entre as 40 primeiras, que tem mais nomes conhecidos. Por isso títulos e linhas de tabela dinâmica antes do cabeçalho são ignorados.
-- Abas com menos de 2 colunas reconhecidas são ignoradas. Abas sem uma coluna **obrigatória** são rejeitadas, e a tela mostra qual coluna faltou.
-- **Números** aceitam tanto o formato brasileiro (`1.234,56`) quanto o americano (`1234.56`).
-- **Códigos** (loja, item, CFOP, CST) são normalizados: `00123`, `123.0` e ` 123 ` viram `123`.
+As planilhas modelo prontas estão na pasta `modelos/`:
 
-## Saídas (`saidas`)
+| Arquivo | Conteúdo |
+|---|---|
+| `Modelo - Planilhas de Análise (Entradas, Saídas e Cadastro).xlsx` | Abas Instruções, Entradas, Saídas e Cadastro |
+| `Modelo - Entradas.xlsx`, `Modelo - Saídas.xlsx`, `Modelo - Cadastro.xlsx` | Uma aba de preenchimento por arquivo, com Instruções |
 
-Vendas do período, normalmente o registro de itens do SPED consolidado por loja × item × CFOP.
+**Na planilha modelo:**
+- a linha 1 de cada aba traz o nome exato da coluna;
+- cabeçalho **azul** indica coluna obrigatória, e **cinza**, opcional;
+- cada cabeçalho tem um comentário com o tipo, a descrição e um exemplo;
+- a aba **Instruções** explica o preenchimento.
 
-| Campo do sistema | Obrig. | Nomes aceitos (exemplos) | Uso |
+## Regras de reconhecimento na importação
+
+- O nome do modelo é sempre aceito. Também são aceitos **nomes alternativos** (`aliases` no `layouts.json`), como os de relatórios de ERP ou do SPED. A comparação ignora acentos, maiúsculas e minúsculas, espaços e pontuação.
+- O cabeçalho pode estar em qualquer uma das 40 primeiras linhas; títulos antes dele são ignorados.
+- Se o arquivo tiver as abas do modelo (Entradas, Saídas, Cadastro), **só a aba do tipo importado é lida**. Assim, o cliente pode devolver tudo num arquivo só.
+- Falta de coluna obrigatória: a aba é rejeitada e a tela mostra qual coluna faltou.
+- **Números** aceitam o formato brasileiro (`1.234,56`) e o americano (`1234.56`).
+- **Códigos** (loja, item, CFOP, CST) são normalizados: `00123` e `123,0` viram `123`.
+
+## Aba "Entradas" – notas de compra
+
+Notas fiscais de compra para revenda, uma linha por nota × item. Devem cobrir as compras que formaram o estoque vendido; o recomendado é de 6 a 12 meses.
+
+| Coluna (modelo) | Obrig. | Tipo | O que informar | Uso no cálculo |
+|---|---|---|---|---|
+| Loja | ✔ | texto | Código da loja/filial (o mesmo das Saídas) | Chave do custo (loja + item) |
+| Código do Item | ✔ | texto | Código interno do produto | Chave |
+| Descrição do Item | | texto | Descrição | Relatórios |
+| CFOP | ✔ | número | CFOP da entrada | Só os CFOPs de `config/cfop_compras.csv` entram no custo |
+| CST PIS/COFINS | ✔ | número | CST do PIS/COFINS na entrada | CST 50 gera crédito; 70, 72, 73 e 75 ficam no custo (`config/cst_pis_cofins.csv`) |
+| Quantidade | ✔ | número | Mesma unidade da venda | Base do custo médio ponderado |
+| Valor Líquido | ✔ | R$ | Valor sem ICMS, IPI, PIS e COFINS | Custo de compra líquido |
+| Valor ICMS | ✔ | R$ | ICMS destacado | Crédito de ICMS |
+| Valor IPI | | R$ | IPI da nota | Custo (não recuperável) |
+| Valor PIS | ✔ | R$ | PIS da entrada | Crédito ou custo, conforme o CST |
+| Valor COFINS | ✔ | R$ | COFINS da entrada | Crédito ou custo, conforme o CST |
+
+## Aba "Saídas" – vendas
+
+Vendas do período analisado, por exemplo o registro de itens do SPED consolidado por loja × item × CFOP.
+
+| Coluna (modelo) | Obrig. | Tipo | O que informar | Uso no cálculo |
+|---|---|---|---|---|
+| Loja | ✔ | texto | Código da loja (o mesmo das Entradas) | Chave do custo |
+| UF | ✔ | texto | Estado da loja | Visão por estado |
+| Código do Item | ✔ | texto | Código interno | Chave com o Cadastro e as Entradas |
+| Descrição do Item | | texto | Descrição | Relatórios |
+| NCM | | 8 dígitos | NCM do produto | Usada se o item não estiver no Cadastro |
+| CFOP | | número | CFOP da venda | Informativo |
+| Quantidade | ✔ | número | Quantidade vendida | Custo = custo unitário × quantidade |
+| Valor do Item | ✔ | R$ | Valor da venda, com tributos | Receita bruta (preço ao consumidor) |
+| Valor Líquido | | R$ | Receita sem ICMS, IPI, PIS e COFINS | Se vazio, é calculado: Valor do Item − tributos |
+| Valor ICMS | ✔ | R$ | ICMS da venda | Débito de ICMS |
+| Valor IPI | | R$ | IPI da venda | Débito de IPI |
+| Valor PIS | ✔ | R$ | PIS da venda | Débito de PIS/COFINS |
+| Valor COFINS | ✔ | R$ | COFINS da venda | Débito de PIS/COFINS |
+
+**Validação:** o sistema avisa quando o Valor do Item difere do Valor Líquido mais os tributos em mais de R$ 0,05.
+
+## Aba "Cadastro" – classificação do IBS/CBS
+
+Um item por linha.
+
+| Coluna (modelo) | Obrig. | Tipo | O que informar |
 |---|---|---|---|
-| `loja` | ✔ | NFCC_LOJ, LOJA, NROEMPRESA, FILIAL | Chave do custo (loja + item) |
-| `uf` | | Estado, UF | Visão por estado |
-| `item` | ✔ | cod_item, CODPRODUTO, SEQPRODUTO | Chave com o cadastro e as entradas |
-| `descricao` | | descr_item | Busca no RMS; relatórios |
-| `ncm` | | cod_ncm, NCM | Usada quando o item não tem NCM no cadastro |
-| `cfop` | | cfop | Informativo |
-| `quantidade` | ✔ | qtd_c, QUANTIDADE | Custo = custo unitário × quantidade |
-| `vl_item` | | vl_item | Receita bruta (preço ao consumidor) |
-| `valor_liquido` | | Valor Líquido | Receita sem ICMS, IPI e PIS/COFINS |
-| `icms` | | Total ICMS, vl_icms | Débito de ICMS |
-| `ipi` | | Total IPI, vl_ipi | Débito de IPI |
-| `pis_cofins` | | Total PIS e COFINS (ou `vl_pis` + `vl_cofins`) | Débito de PIS/COFINS |
+| Código do Item | ✔ | texto | Código interno (o mesmo das Entradas e Saídas) |
+| Descrição do Item | ✔ | texto | Descrição |
+| EAN | | texto | Código de barras |
+| NCM | ✔ | 8 dígitos | NCM revisada (usada no enquadramento, no capítulo e no IS) |
+| CST IBS/CBS | | 3 dígitos | 000 = integral; 200 = reduzida ou zero |
+| cClassTrib | ✔ | 6 dígitos | Classificação do IBS/CBS (ver `config/grupos_cclasstrib.csv`) |
+| Percentual de Redução | | 0 a 1 | 0 = sem redução; 0,6 = 60%; 1 = alíquota zero (conferido no Passo 2) |
+| Base Legal | | texto | Fundamento do enquadramento |
 
-**Alternativas de cálculo:**
-- Sem `valor_liquido`: `valor_liquido = vl_item − ICMS − IPI − PIS/COFINS`.
-- Sem `vl_item`: `receita_bruta = valor_liquido + ICMS + IPI + PIS/COFINS`.
+## Como alterar o layout
 
-**Validação:** o sistema avisa quando `vl_item` difere da soma do líquido com os tributos em mais de R$ 0,05.
-
-## Entradas (`entradas`, `consinco`, `rms`)
-
-Notas de compra, uma linha por nota × item. É o layout dos arquivos mensais do ERP.
-
-| Campo | Obrig. | Nomes aceitos (exemplos) | Uso |
-|---|---|---|---|
-| `loja` | ✔ | NROEMPRESA, LOJA | Chave loja + item |
-| `item` | ✔ | CODPRODUTO, SEQPRODUTO | Chave |
-| `descricao` | | DESC PRODUTO | Chave do RMS |
-| `cfop` | ✔ | CFOP | Filtro de compras (`config/cfop_compras.csv`) |
-| `cst_cofins` | | CST COFINS | Define se o PIS/COFINS gera crédito ou fica no custo (`config/cst_pis_cofins.csv`) |
-| `quantidade` | | QUANTIDADE | Base do custo médio ponderado |
-| `vl_liquido` | | V.Liq de ICMS, IPI, PIS E COFINS, Preço liquido | Custo de compra sem tributos |
-| `vl_contabil` | | Soma de VLRCONTABIL | Alternativa para o líquido |
-| `icms`, `ipi`, `pis`, `cofins` | | Soma de VLRICMS, Soma de VLRIPI, Soma de VLRPISCALC, Soma de VLRCOFINSCALC | Créditos e custo |
-| `custo_unit`, `icms_unit`, `ipi_unit`, `pc_unit` | | Custo Unitário, Custo ICMS Unit., … | Alternativas quando só há valores unitários |
-| `origem` | | Origem valores | Na base CONSINCO, separa as linhas nativas das linhas trazidas do RMS |
-
-**Alternativas de cálculo:**
-- Sem `vl_liquido`: `vl_liquido = vl_contabil − ICMS − IPI − PIS − COFINS`.
-- Sem `quantidade`: `quantidade = vl_liquido ÷ custo_unit`. Recomenda-se trazer a quantidade da nota.
-- Tributos só por unidade: `tributo = tributo_unit × quantidade`.
-
-**Bases complementares:**
-- **CONSINCO:** mesmo layout. Linhas marcadas como RMS na coluna `origem` são tratadas como RMS.
-- **RMS:** mesmo layout. O casamento é feito pela **descrição**, porque os códigos do RMS são diferentes. A quantidade costuma vir por embalagem, e por isso há a faixa de plausibilidade descrita em `03_premissas_e_formulas.md`.
-
-## Cadastro (`cadastro`)
-
-Revisão de SKUs com NCM revisada, CST e cClassTrib do IBS/CBS. No projeto Cliente, o cabeçalho estava na linha 10.
-
-| Campo | Obrig. | Nomes aceitos (exemplos) | Uso |
-|---|---|---|---|
-| `item` | ✔ | SEQPRODUTO, COD_ITEM | Chave com as saídas |
-| `ncm` | ✔ | NCM BMS, NCM | NCM usada no enquadramento, no capítulo e no IS |
-| `cclasstrib` | ✔ | cClassTrib | Grupo de alíquota |
-| `ncm_original`, `cst`, `reducao`, `base_legal`, `descricao`, `ean` | | NCM Original, CST, Redução de Alíquota, Base Legal, DESCCOMPLETA, CODACESSO | Validação e relatórios |
+1. Edite `config/layouts.json`: nome no `modelo`, `obrigatorio`, `tipo`, `exemplo`, `descricao` e `aliases`.
+2. Gere a planilha modelo de novo, pelo botão no Passo 1 ou por `python -m simulador modelo`.
+3. Se for um campo **novo** usado no cálculo, ajuste também `src/simulador/importacao.py`, que padroniza os dados.

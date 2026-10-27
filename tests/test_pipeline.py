@@ -40,6 +40,7 @@ def test_beneficios(ambiente):
     b = processar_beneficios(con, Configuracao(), "cadastro").set_index("item")
     assert b.loc["1008", "situacao"] == "BENEFICIO_NAO_APROVEITADO"  # banana (Anexo XV) cadastrada no padrão
     assert b.loc["1009", "situacao"] in ("BENEFICIO_SEM_LASTRO", "REDUCAO_INCOERENTE")
+    assert b.loc["1005", "situacao"] == "OK_PADRAO"
     assert b.loc["1006", "categoria_is"] == "Bebidas Açucaradas" and b.loc["1010", "categoria_is"] == "Cigarros/Fumo"
     assert b.loc["1001", "grupo"] == "Alíquota Zero"
 
@@ -50,8 +51,8 @@ def test_resultado_identidades(ambiente):
     tot = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao='total' ORDER BY ano").set_index("ano")
     # 2025 = margem atual (receita líquida − CMV) e receita líquida do ano-base
     s = banco.ler(con, "SELECT SUM(s.valor_liquido) rl, SUM(c.cliq + c.pcnc + c.ipi) cmv FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id WHERE c.com_custo = 1")
-    assert tot.loc[2025, "receita_liquida"] == pytest.approx(s.rl[0], rel=1e-9)
-    assert tot.loc[2025, "lucro_bruto"] == pytest.approx(s.rl[0] - s.cmv[0], rel=1e-9)
+    assert tot.loc[2025, "receita_liquida"] == pytest.approx(s.rl[0], abs=0.5)  # diferença só de arredondamento de centavos da planilha
+    assert tot.loc[2025, "lucro_bruto"] == pytest.approx(s.rl[0] - s.cmv[0], abs=0.5)
     # linearidade: soma por grupo = total, todos os anos
     g = banco.ler(con, "SELECT ano, SUM(lucro_bruto) lb FROM resultado_agregado WHERE dimensao='grupo' GROUP BY ano").set_index("ano")
     assert np.allclose(g["lb"], tot["lucro_bruto"])
@@ -68,3 +69,19 @@ def test_exportacao(ambiente):
     con, pasta = ambiente
     arqs = exportar_tudo(con, pasta / "saida") + exportar_linhas(con, Configuracao(), [2025, 2033], pasta / "saida")
     assert all(a.exists() and a.stat().st_size > 0 for a in arqs)
+
+
+def test_planilha_modelo(tmp_path):
+    """O modelo vazio traz exatamente as colunas do layout e é reconhecido pela importação (aba certa por tipo)."""
+    import openpyxl
+    from simulador.leitura import mapear_colunas
+    from simulador.modelo import gerar_modelos_na_pasta
+    arqs = gerar_modelos_na_pasta(tmp_path)
+    assert len(arqs) == 4 and all(a.exists() for a in arqs)
+    lay = Configuracao().layouts()
+    wb = openpyxl.load_workbook(arqs[0], read_only=True)
+    assert wb.sheetnames == ["Instruções", "Entradas", "Saídas", "Cadastro"]
+    for tipo in ("entradas", "saidas", "cadastro"):
+        cab = [c.value for c in next(wb[lay[tipo]["aba_modelo"]].iter_rows(max_row=1))]
+        mapa, faltando = mapear_colunas(cab, lay[tipo]["campos"])
+        assert not faltando and len(mapa) == len(lay[tipo]["campos"])

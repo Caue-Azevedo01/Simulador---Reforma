@@ -1,6 +1,4 @@
 parametro;valor;descricao
-rms_faixa_min;0,70;Custo RMS só é aplicado se custo unitário / preço de venda líquido unitário >= este valor
-rms_faixa_max;1,00;… e <= este valor
 aliquota_modal_cbs;0,088;Alíquota de referência plena da CBS
 aliquota_modal_ibs;0,177;Alíquota de referência plena do IBS
 politica_cclasstrib;cadastro;cadastro | regra | cadastro_validado (ver docs/05_modulo_beneficios.md)

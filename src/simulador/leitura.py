@@ -80,11 +80,16 @@ def _achar_cabecalho(df: pd.DataFrame, aliases_norm: set[str], max_linhas: int =
     return melhor, pont
 
 
+def nomes_aceitos(spec: dict) -> list[str]:
+    """Nome da planilha modelo primeiro, depois os nomes alternativos."""
+    return [spec["modelo"]] + [a for a in spec.get("aliases", []) if a != spec["modelo"]]
+
+
 def mapear_colunas(colunas: list, campos: dict) -> tuple[dict, list]:
     norm = {normalizar_texto(c): c for c in colunas if c is not None and str(c) != "nan"}
     mapa, faltando = {}, []
     for campo, spec in campos.items():
-        alvo = next((norm[normalizar_texto(a)] for a in spec["aliases"] if normalizar_texto(a) in norm), None)
+        alvo = next((norm[normalizar_texto(a)] for a in nomes_aceitos(spec) if normalizar_texto(a) in norm), None)
         if alvo is not None:
             mapa[campo] = alvo
         elif spec.get("obrigatorio"):
@@ -95,11 +100,17 @@ def mapear_colunas(colunas: list, campos: dict) -> tuple[dict, list]:
 def ler_planilha(caminho: str | Path, tipo: str, pasta_config: str | Path | None = None) -> list[ResultadoLeitura]:
     """Lê um arquivo (todas as abas) e devolve, por aba reconhecida, os dados já com as colunas padronizadas."""
     cfg = Configuracao(Path(pasta_config)) if pasta_config else Configuracao()
-    campos = cfg.layouts()[tipo]["campos"]
-    aliases = {normalizar_texto(a) for spec in campos.values() for a in spec["aliases"]}
+    layouts = cfg.layouts()
+    campos = layouts[tipo]["campos"]
+    aliases = {normalizar_texto(a) for spec in campos.values() for a in nomes_aceitos(spec)}
     caminho = Path(caminho)
     res = []
-    for aba, bruto in _ler_bruto(caminho).items():
+    abas = _ler_bruto(caminho)
+    # Planilha no padrão do modelo (abas "Entradas", "Saídas", "Cadastro"): lê só a aba do tipo importado
+    nomes_modelo = {normalizar_texto(v["aba_modelo"]): k for k, v in layouts.items() if isinstance(v, dict) and "aba_modelo" in v}
+    if any(normalizar_texto(a) in nomes_modelo for a in abas):
+        abas = {a: d for a, d in abas.items() if nomes_modelo.get(normalizar_texto(a)) == tipo}
+    for aba, bruto in abas.items():
         if bruto.empty:
             continue
         i, pont = _achar_cabecalho(bruto, aliases)

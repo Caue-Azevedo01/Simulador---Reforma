@@ -24,3 +24,4 @@ desktop.ini
 
 # Estudo do cliente (nomes e valores reais) – fica só na pasta local
 docs/99_referencia_estudo_Cliente.md
+!modelos/*.xlsx

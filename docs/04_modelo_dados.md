@@ -11,9 +11,9 @@ Para usar outro banco (PostgreSQL, SQL Server), basta trocar `banco.conectar()`.
 |---|---|---|---|
 | `importacoes` | Passo 1 | id | Log de cada arquivo e aba importados: tipo, linhas, mapeamento de colunas (JSON), avisos (JSON) |
 | `etapas` | todos | etapa | Situação de cada passo: `1_importacao`, `2_beneficios`, `3_resultado` |
-| `entradas` | Passo 1 | — (índices loja+item, item) | loja, item, descricao, cfop, cst_cofins, quantidade, vl_liquido, icms, ipi, pis_cofins, origem (ERP/CONSINCO/RMS), arquivo |
-| `saidas` | Passo 1 | id | loja, uf, item, descricao, ncm, cfop, quantidade, receita_bruta, icms, ipi, pis_cofins, valor_liquido, arquivo |
-| `cadastro` | Passo 1 | item | descricao, ncm, ncm_original, cst, cclasstrib, reducao_informada, base_legal, ean |
+| `entradas` | Passo 1 | — (índices loja+item, item) | loja, item, descricao, cfop, cst_cofins, quantidade, vl_liquido, icms, ipi, pis_cofins (PIS + COFINS), arquivo |
+| `saidas` | Passo 1 | id | loja, uf, item, descricao, ncm, cfop, quantidade, receita_bruta (Valor do Item), icms, ipi, pis_cofins (PIS + COFINS), valor_liquido, arquivo |
+| `cadastro` | Passo 1 | item | descricao, ncm, cst, cclasstrib, reducao_informada, base_legal, ean |
 | `beneficios` | Passo 2 | item | ncm, capitulo, linhas, faturamento, cclasstrib_informado/regra/final, grupo, reducao_final, anexo, artigo_lc214, situacao, descricao_situacao, mensagem, categoria_is, aliquota_is |
 | `custos_saidas` | Passo 3 | saida_id | status_custo, com_custo, cliq, ci, ipi, pcnc, cpc (valores da linha no período-base) |
 | `resumo_custo` | Passo 3 | status_custo | Linhas e receita por situação de custo (cobertura) |

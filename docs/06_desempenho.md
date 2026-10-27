@@ -15,21 +15,20 @@
 
 ## Medição de referência
 
-Base real do projeto Cliente, medida em 27/10/2026 neste computador:
+Base real do projeto Cliente, medida em 27/10/2026 neste computador. A medição foi feita antes da padronização: na época o projeto também lia as bases complementares CONSINCO/RMS (73 s), que foram retiradas do sistema por serem específicas daquele cliente.
 
 | Etapa | Volume | Tempo |
 |---|---|---|
 | Importar entradas | 9 arquivos mensais, 892.020 linhas (em paralelo) | 40 s |
 | Importar saídas | 3 arquivos, 522.934 linhas (em paralelo) | 40 s |
 | Importar cadastro | 20.307 SKUs | 1 s |
-| Importar CONSINCO/RMS | 1 arquivo, 2 abas, 1.020.593 linhas | 73 s |
 | Processar benefícios | 20.307 itens | 3 s |
 | Processar resultado | custo + 474.143 linhas × 9 anos + agregações + DRE | 23 s |
-| **Total** | | **cerca de 3 min** |
+| **Total** | | **cerca de 2 min** |
 
 ## Conferência com o estudo original
 
-O processamento automático, sem os ajustes manuais de custo feitos no estudo, reproduz os números da ferramenta manual.
+Com as bases complementares, o processamento automático, sem os ajustes manuais de custo feitos no estudo, reproduziu os números da ferramenta manual. No layout padrão, sem CONSINCO/RMS, a cobertura de custo cai um pouco (cerca de 10 mil linhas a menos).
 
 | R$ mi/mês | Estudo manual | Sistema |
 |---|---|---|
