@@ -449,6 +449,7 @@ class Conferencia(tk.Toplevel):
                                     values=[TIPOS_DOC[t] for t in TIPOS_DOC] + ["Não usar"])
         self.cb_tipo.pack(side="left", padx=8)
         self.cb_tipo.bind("<<ComboboxSelected>>", lambda e: self._troca_tipo())
+        ttk.Button(cab, text="Sugerir de novo", command=self._sugere_de_novo).pack(side="left")
         self.lbl_aba = ttk.Label(cab, text="", foreground=TEXTO2)
         self.lbl_aba.pack(side="left", padx=10)
         moldura = ttk.Frame(dir_)
@@ -618,6 +619,23 @@ class Conferencia(tk.Toplevel):
             self._atualiza_linha(k)
         self._atualiza_resumo()
         self._desenha_campos()
+
+    def _sugere_de_novo(self):
+        """Descarta as colunas escolhidas/gravadas do documento e refaz a identificação automática."""
+        i = self.atual
+        if i is None or self.trab[i]["modelo"] or not self.trab[i]["tipo"]:
+            return
+        t = self.trab[i]
+        t["mapa"], t["origem"] = {}, {}
+        self.itens[i].get("mapeamento", {}).pop(t["tipo"], None)
+        self.det.pop((i, t["tipo"]), None)
+        self.config(cursor="watch"); self.update_idletasks()
+        self._detalhe(i)
+        self.config(cursor="")
+        self._atualiza_linha(i)
+        self._atualiza_resumo()
+        self._desenha_campos()
+        self._calcula_periodos()
 
     def _desenha_campos(self):
         for w in self.grade.winfo_children():

@@ -130,7 +130,8 @@ def confere_conteudo(valores: list, tipo: str) -> float:
     if tipo == "cnpj":
         return sum(len(re.sub(r"\D", "", v)) in (13, 14) for v in vals) / len(vals)
     if tipo == "data":
-        return sum(bool(re.match(r"^(\d{4}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4}|\d{1,2}[-/.]\d{4}$|\d{6,8}$|[A-Za-zç]{3,}[\s/.-]*\d{4}$)", v))
+        return sum(bool(re.match(r"^(\d{4}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4}|\d{1,2}[-/.]\d{4}$|(19|20)\d{2}(0[1-9]|1[0-2])(\d{2})?$|[A-Za-zç]{3,}[\s/.-]*\d{4}$"
+                                r"|[01]\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(\.0)?$)", v))
                    or hasattr(valores[0], "year") for v in vals) / len(vals)
     if tipo in ("numero", "codigo"):
         num = 0

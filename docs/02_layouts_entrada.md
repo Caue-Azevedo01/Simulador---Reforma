@@ -35,6 +35,10 @@ As planilhas modelo prontas estão na pasta `modelos/`:
   - *Período*: `DEZEMBRO.2025`, `Abril 2025`, `04.25`, `01.2024` (aba), `01 a 03.25`, `DE 04 A 12.2025`, `Abr-Dez 2025` ou só o ano (`2024`).
     Arquivo ou aba de **um mês só, sem coluna de data**, usa esse mês. Na conferência, as datas de dentro do arquivo são comparadas com o
     período do nome (ex.: "VENDAS 01 a 03.25" com dados de abril a dezembro é apontado).
+- **Datas aceitas:** `2025-12-01`, `01/12/2025`, `12/2025`, `202512`, `DEZEMBRO/2025`, número de série do Excel e o formato do **RMS** `1250101`
+  (século + AAMMDD = 01/01/2025). Linha com data não reconhecida em arquivo de um mês só recebe o mês do nome do arquivo.
+- **Relatório fiscal misto** (ex.: livro do RMS com entradas, saídas e códigos 8xxx/9xxx): importado como Saídas, só entram as linhas de CFOP
+  5/6/7xxx; o aviso da importação diz quantas linhas e quanto valor ficaram de fora. Na conferência, "Sugerir de novo" refaz a identificação das colunas.
 - **Tipo do documento:** planilha com quantidade e valor é de movimento, nunca Cadastro. Entre Entradas e Saídas, decide o CFOP (1/2/3xxx = entrada,
   5/6/7xxx = saída).
 - **Conferência antes de importar (painel):** ao clicar em Processar, abre a janela com o tipo de cada documento e a coluna usada em cada campo

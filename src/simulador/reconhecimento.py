@@ -197,6 +197,9 @@ def meses_documento(caminho: str | Path, tipo: str, mapa_fixo: dict | None = Non
     partes = []
     for r in ler_planilha(caminho, tipo, None, mapa_fixo):
         d = r.dados
+        if tipo == "saidas" and "cfop" in d:   # relatório fiscal misto: nas Saídas só contam CFOP 5/6/7xxx (como na importação)
+            dig = d["cfop"].astype(str).str.strip().str[:1]
+            d = d[(dig == "") | dig.isin(["5", "6", "7"]) | (d["cfop"].isna())]
         if d.empty:
             continue
         if "periodo" in d:
@@ -205,6 +208,9 @@ def meses_documento(caminho: str | Path, tipo: str, mapa_fixo: dict | None = Non
             per = d["periodo"].astype(object).map(mapa).fillna("")
         else:
             per = pd.Series("", index=d.index)
+        mes_nome = mes_unico_pelo_nome(r.aba, Path(caminho).name)   # data não reconhecida: mês do nome (como na importação)
+        if mes_nome:
+            per = per.where(~per.isin(["", "INVALIDO"]), mes_nome)
         col = next((c for c in VALOR_POR_TIPO.get(tipo, ()) if c in d), None)
         val = numero(d[col]) if col else pd.Series(0.0, index=d.index)
         partes.append(pd.DataFrame({"periodo": per.values, "valor": val.values}))

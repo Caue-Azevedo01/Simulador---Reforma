@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from . import banco
-from .leitura import ResultadoLeitura, chave, ler_varios, numero
+from .leitura import ResultadoLeitura, chave, ler_varios, mes_unico_pelo_nome, numero
 
 TIPOS = {"entradas": "Entradas – notas de compra", "saidas": "Saídas – vendas", "cadastro": "Cadastro – NCM e cClassTrib dos itens"}
 MESES = {"JAN": 1, "FEV": 2, "MAR": 3, "ABR": 4, "MAI": 5, "JUN": 6, "JUL": 7, "AGO": 8, "SET": 9, "OUT": 10, "NOV": 11, "DEZ": 12}
@@ -29,6 +29,10 @@ def _um_periodo(v) -> str:
     if hasattr(v, "year") and hasattr(v, "month"):
         return f"{v.year:04d}-{v.month:02d}"
     t = str(v).strip().upper()
+    t = re.sub(r"\.0$", "", t)
+    m = re.match(r"^([01])(\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$", t)   # RMS: 1250101 = 01/01/2025 (século + AAMMDD)
+    if m:
+        return f"{1900 + 100 * int(m[1]) + int(m[2]):04d}-{m[3]}"
     m = re.match(r"^(\d{4})[-/.](\d{1,2})", t)                    # 2025-12 | 2025-12-01 | 2025-12-01 00:00:00
     if m:
         return f"{int(m[1]):04d}-{int(m[2]):02d}"
@@ -38,7 +42,7 @@ def _um_periodo(v) -> str:
     m = re.match(r"^(\d{1,2})[-/.](\d{4})$", t)                    # 12/2025
     if m:
         return f"{int(m[2]):04d}-{int(m[1]):02d}"
-    m = re.match(r"^(\d{4})(\d{2})(\d{2})?$", t)                  # 202512 | 20251201
+    m = re.match(r"^((?:19|20)\d{2})(0[1-9]|1[0-2])(\d{2})?$", t)    # 202512 | 20251201 (ano 1900–2099; NCM não vira data)
     if m:
         return f"{m[1]}-{m[2]}"
     m = re.match(r"^([A-ZÇ]{3})[A-ZÇ]*[\s/.\-]*(\d{4})$", t)       # DEZEMBRO/2025 | DEZ/2025 | Dezembro 2025
@@ -95,6 +99,10 @@ def padronizar_entradas(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     return out, avisos
 
 
+def _br(v: float, casas: int) -> str:
+    return f"{v:,.{casas}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 def padronizar_saidas(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     avisos = []
     icms, ipi = numero(_col(df, "icms")), numero(_col(df, "ipi"))
@@ -121,6 +129,13 @@ def padronizar_saidas(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
                         "ncm": _ncm(_col(df, "ncm")), "cfop": _col(df, "cfop").map(chave), "quantidade": numero(_col(df, "quantidade")),
                         "receita_bruta": rb, "icms": icms, "ipi": ipi, "pis_cofins": pc, "valor_liquido": vliq})
     out = out[(out["item"] != "") & (out["receita_bruta"] != 0)]
+    dig = out["cfop"].astype(str).str[:1]
+    fora = (dig != "") & ~dig.isin(["5", "6", "7"])
+    if fora.any():   # relatório fiscal com entradas e saídas juntas (ex.: livro do RMS): só as saídas entram
+        g = out[fora].groupby(dig[fora].map(lambda d: "entrada (1/2/3xxx)" if d in "123" else f"fora do padrão ({d}xxx)"))["receita_bruta"]
+        avisos.append("Linhas ignoradas por CFOP que não é de saída: "
+                      + "; ".join(f"{k}: {_br(n, 0)} linhas, R$ {_br(v, 2)}" for k, n, v in zip(g.size().index, g.size().values, g.sum().values)))
+        out = out[~fora]
     inv = int(out["periodo"].isin(["", "INVALIDO"]).sum())
     if inv:
         avisos.append(f"{inv} linhas sem Período válido (AAAA-MM) – ficam como período não informado")
@@ -163,6 +178,12 @@ def importar(caminhos: list[str | Path], tipo: str, con=None, substituir: bool =
             continue
         df, av = PADRONIZAR[tipo](r.dados)
         av = list(r.avisos) + av
+        mes_nome = mes_unico_pelo_nome(r.aba, Path(r.arquivo).name)
+        if mes_nome and "periodo" in df:
+            ruins = df["periodo"].isin(["", "INVALIDO"])
+            if ruins.any():
+                df.loc[ruins, "periodo"] = mes_nome
+                av.append(f"{int(ruins.sum()):,} linhas sem data reconhecida: período pelo nome do arquivo ({mes_nome})".replace(",", "."))
         if tipo == "saidas":
             df.insert(0, "id", np.arange(base_id + 1, base_id + 1 + len(df))); base_id += len(df)
         if tipo == "cadastro":

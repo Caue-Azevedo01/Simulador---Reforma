@@ -311,3 +311,21 @@ def test_tipo_e_periodo_pelo_nome_do_arquivo(tmp_path):
     df.to_excel(arq2, index=False)
     r2 = reconhecer(arq2)
     assert r2["tipos"] == ["entradas"] and "o nome indica" in r2["obs"]
+
+
+def test_relatorio_fiscal_rms_data_e_cfop(tmp_path):
+    """Livro fiscal do RMS: data CAAMMDD, NCM em DET_CLASS_FIS e entradas misturadas – nas Saídas só entram CFOP 5/6/7xxx."""
+    from simulador.importacao import importar, periodo
+    assert periodo(pd.Series(["1250101", "1241231", "15079011"])).tolist() == ["2025-01", "2024-12", "INVALIDO"]
+    linhas = ['"C.FISC_ORG||RMS.DAC(C.FISC_ORG";"FISC_DTA";"DET_CLASS_FIS";"FISI_ITE";"FISI_CFO";"FISI_DCR";"FISI_QTD_UNI";'
+              '"FISI_CTB_VAL";"FISI_ICM_VAL";"FISI_PIS_VAL";"FISI_COF_VAL"']
+    for k, cfop in enumerate(["5102", "5405", "1102", "9999", "5102"]):
+        linhas.append(f'"19";"1250201";"10063021";"{100 + k}";"{cfop}";"ARROZ TIPO 1 5KG {k}";"1,000";"10,00";"1,80";"0,00";"0,00"')
+    arq = tmp_path / "Relatorio_02-2025.csv"
+    arq.write_text("\n".join(linhas), encoding="latin-1")
+    con = banco.conectar(tmp_path / "t.db")
+    res = importar([arq], "saidas", con)
+    assert res[0]["situacao"] == "OK" and res[0]["linhas"] == 3
+    assert any("CFOP que não é de saída" in a for a in res[0]["avisos"])
+    s = banco.ler(con, "SELECT periodo, ncm FROM saidas")
+    assert set(s["periodo"]) == {"2025-02"} and set(s["ncm"]) == {"10063021"}

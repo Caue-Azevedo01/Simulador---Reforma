@@ -1083,10 +1083,29 @@
           ],
           [
             "CODNCM"
+          ],
+          [
+            "CLASS",
+            "FIS"
+          ],
+          [
+            "CLASSIF",
+            "FISCAL"
+          ],
+          [
+            "CLASSIFICACAO",
+            "FISCAL"
           ]
         ],
         "conteudo": "ncm",
-        "descobrir": true
+        "descobrir": true,
+        "excluir": [
+          "DATA",
+          "DT",
+          "DTA",
+          "EMI",
+          "EMISSAO"
+        ]
       },
       "cfop": {
         "modelo": "CFOP",
@@ -1648,10 +1667,29 @@
           ],
           [
             "CODNCM"
+          ],
+          [
+            "CLASS",
+            "FIS"
+          ],
+          [
+            "CLASSIF",
+            "FISCAL"
+          ],
+          [
+            "CLASSIFICACAO",
+            "FISCAL"
           ]
         ],
         "conteudo": "ncm",
-        "descobrir": true
+        "descobrir": true,
+        "excluir": [
+          "DATA",
+          "DT",
+          "DTA",
+          "EMI",
+          "EMISSAO"
+        ]
       },
       "cst": {
         "modelo": "CST IBS/CBS",
