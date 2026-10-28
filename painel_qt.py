@@ -40,7 +40,10 @@ NAVY, NAVY_2, GOLD = "#002366", "#0B3A8C", "#E59A19"
 TEXTO, TEXTO2, FUNDO, CARTAO, BORDA = "#1F2937", "#6B7280", "#F4F6FA", "#FFFFFF", "#DDE3EC"
 VERDE, VERMELHO, AMBAR = "#2E7D5B", "#BF4F4D", "#B7791F"
 LOGO_BRANCO = os.path.join(PASTA, "assets", "logo_bms_branco.png")
-ICONE = os.path.join(PASTA, "icone_painel_reforma.ico")
+ICONE = os.path.join(PASTA, "icone_simulador_bms.ico")
+# O Windows guarda o ícone em cache pelo caminho do arquivo e pelo APP_ID: ao trocar o ícone, use um nome de arquivo
+# novo e mude o sufixo do APP_ID, senão a barra de tarefas e o atalho continuam mostrando o antigo.
+APP_ID = "BMS.SimuladorReformaTributaria.qt1"
 CONFIG_QT = os.path.join(PASTA, "painel_qt.json")
 ROTULO_ORIGEM = {"nome": "✔ nome", "sugestão": "≈ sugestão", "conteúdo": "≈ conteúdo", "usuário": "✎ escolhida"}
 MESES = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
@@ -84,6 +87,52 @@ QComboBox {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 4px
 QTableWidget::indicator {{ width: 15px; height: 15px; border: 1px solid #8A94A6; border-radius: 3px; background: white; }}
 QTableWidget::indicator:checked {{ background: {NAVY}; border-color: {NAVY}; }}
 """
+
+
+def identidade_windows(hwnd: int) -> None:
+    """Grava na janela o AppUserModelID, o comando para reabrir e o ícone. O Python da Microsoft Store é um app empacotado:
+    sem isso a barra de tarefas mostra o ícone do Python em vez do ícone do simulador (mesma técnica do painel anterior)."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        import uuid
+        from ctypes import POINTER, Structure, byref, c_ubyte, c_ulong, c_ushort, c_void_p, c_wchar_p, cast, memmove
+
+        class GUID(Structure):
+            _fields_ = [("a", c_ulong), ("b", c_ushort), ("c", c_ushort), ("d", c_ubyte * 8)]
+
+        class PROPERTYKEY(Structure):
+            _fields_ = [("fmtid", GUID), ("pid", c_ulong)]
+
+        class PROPVARIANT(Structure):
+            _fields_ = [("vt", c_ushort), ("r1", c_ushort), ("r2", c_ushort), ("r3", c_ushort), ("p", c_wchar_p), ("pad", c_void_p)]
+
+        def guid(t):
+            g = GUID()
+            memmove(byref(g), uuid.UUID(t).bytes_le, 16)
+            return g
+
+        ps = c_void_p()
+        iid = guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99")   # IPropertyStore
+        if ctypes.windll.shell32.SHGetPropertyStoreForWindow(c_void_p(hwnd), byref(iid), byref(ps)) != 0:
+            return
+        vtbl = cast(cast(ps, POINTER(c_void_p))[0], POINTER(c_void_p))
+        set_value = ctypes.WINFUNCTYPE(ctypes.c_long, c_void_p, POINTER(PROPERTYKEY), POINTER(PROPVARIANT))(vtbl[6])
+        commit = ctypes.WINFUNCTYPE(ctypes.c_long, c_void_p)(vtbl[7])
+        release = ctypes.WINFUNCTYPE(c_ulong, c_void_p)(vtbl[2])
+        fmt = "9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"   # PKEY_AppUserModel_*
+        pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+        valores = {2: f'"{pyw}" "{os.path.abspath(__file__)}"',   # RelaunchCommand
+                   3: f"{ICONE},0",                                # RelaunchIconResource
+                   4: "Simulador Reforma Tributária – BMS",        # RelaunchDisplayNameResource
+                   5: APP_ID}                                      # ID (gravado por último)
+        for pid, val in valores.items():
+            set_value(ps, byref(PROPERTYKEY(guid(fmt), pid)), byref(PROPVARIANT(31, 0, 0, 0, val, None)))
+        commit(ps)
+        release(ps)
+    except Exception:  # noqa: BLE001 – só visual: sem isso o painel funciona igual
+        pass
 
 
 def mes_txt(p: str) -> str:
@@ -1323,12 +1372,21 @@ class Painel(QMainWindow):
 
 
 def main():
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)   # antes de qualquer janela
+        except Exception:  # noqa: BLE001
+            pass
     app = QApplication(sys.argv)
+    app.setApplicationName("Simulador Reforma Tributária")
+    app.setOrganizationName("BMS Consultoria Tributária")
     app.setStyleSheet(QSS)
     if os.path.exists(ICONE):
         app.setWindowIcon(QIcon(ICONE))
     w = Painel()
     w.show()
+    identidade_windows(int(w.winId()))
     sys.exit(app.exec())
 
 
