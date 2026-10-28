@@ -12,6 +12,7 @@ import re
 import unicodedata
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
 
 import numpy as np
@@ -65,21 +66,6 @@ def encoding_csv(caminho: Path) -> str:
         return "utf-8-sig"
     except UnicodeDecodeError as e:
         return "utf-8-sig" if e.start > len(amostra) - 4 else "latin-1"   # corte no meio de um caractere no fim da amostra
-
-
-def _ler_bruto(caminho: Path, aba=None) -> dict[str, pd.DataFrame]:
-    ext = caminho.suffix.lower()
-    if ext in (".csv", ".txt"):
-        enc = encoding_csv(caminho)
-        for sep in (";", ",", "\t", "|"):
-            df = pd.read_csv(caminho, sep=sep, header=None, dtype=str, encoding=enc, on_bad_lines="skip", low_memory=False)
-            if df.shape[1] > 3:
-                return {"csv": df}
-        return {"csv": df}
-    try:
-        return pd.read_excel(caminho, sheet_name=aba, header=None, engine="calamine")
-    except Exception:  # fallback para arquivos que o calamine não abre
-        return pd.read_excel(caminho, sheet_name=aba, header=None)
 
 
 def nomes_aceitos(spec: dict) -> list[str]:
@@ -236,34 +222,146 @@ def amostra_colunas(cab: list, corpo: pd.DataFrame, n: int = LINHAS_AMOSTRA) -> 
     return out
 
 
+LINHAS_TOPO = 40 + LINHAS_AMOSTRA + 1          # linhas lidas para achar o cabeçalho e conferir o conteúdo
+LIMITE_PARALELO_MB = 20                          # arquivos maiores são lidos um de cada vez (memória)
+BYTES_POR_CELULA = 60                            # memória do calamine por célula da aba (medido: aba de 414 mil x 78 = 2,4 GB)
+LIMITE_LINHAS_EXCEL = 1_048_576
+
+
+def memoria_livre() -> int:
+    """Memória física livre, em bytes (Windows); sem informação, um valor alto (não restringe)."""
+    if os.name != "nt":
+        return 1 << 40
+    import ctypes
+
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong), ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong), ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong), ("sullAvailExtendedVirtual", ctypes.c_ulonglong)]
+    m = MEMORYSTATUSEX()
+    m.dwLength = ctypes.sizeof(m)
+    return m.ullAvailPhys if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)) else 1 << 40
+
+
+def _dimensoes_xlsx(caminho: Path) -> dict[str, tuple[int, int]]:
+    """{aba: (linhas, colunas)} pelo cabeçalho de cada aba do .xlsx (sem ler as células)."""
+    try:
+        import openpyxl
+        wb = openpyxl.load_workbook(caminho, read_only=True)
+        try:
+            return {ws.title: (ws.max_row or 0, ws.max_column or 0) for ws in wb.worksheets}
+        finally:
+            wb.close()
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _abas_em_partes(caminho: Path):
+    """Percorre as abas sem carregar a planilha inteira em memória.
+
+    Para cada aba devolve (nome, primeiras linhas, ler), em que ler(indices, inicio) traz só as colunas pedidas, a partir da
+    linha seguinte a `inicio`. Excel: uma aba por vez (python-calamine), liberada antes da próxima. CSV/TXT: lido em blocos,
+    só com as colunas pedidas.
+    """
+    ext = caminho.suffix.lower()
+    if ext in (".csv", ".txt"):
+        enc = encoding_csv(caminho)
+        sep, topo = ";", None
+        for s in (";", ",", "\t", "|"):
+            topo = pd.read_csv(caminho, sep=s, header=None, dtype=str, encoding=enc, nrows=LINHAS_TOPO, on_bad_lines="skip")
+            if topo.shape[1] > 3:
+                sep = s
+                break
+        primeiras = topo.where(topo.notna(), None).values.tolist()
+
+        def ler_csv(indices, inicio):
+            out = {j: [] for j in indices}
+            for bloco in pd.read_csv(caminho, sep=sep, header=None, dtype=str, encoding=enc, skiprows=inicio + 1, usecols=list(indices),
+                                     on_bad_lines="skip", chunksize=500_000, low_memory=False):
+                for j in indices:
+                    out[j].extend(bloco[j].tolist() if j in bloco else [None] * len(bloco))
+            return out
+        yield "csv", primeiras, ler_csv
+        return
+    dims = _dimensoes_xlsx(caminho) if ext in (".xlsx", ".xlsm") else {}
+    try:
+        import python_calamine as pc
+        wb = pc.CalamineWorkbook.from_path(str(caminho))
+    except Exception:  # noqa: BLE001 – arquivo que o calamine não abre: leitura antiga (aba inteira)
+        for aba, df in pd.read_excel(caminho, sheet_name=None, header=None).items():
+            linhas = df.where(df.notna(), None).values.tolist()
+            yield aba, linhas[:LINHAS_TOPO], (lambda idx, ini, linhas=linhas: {j: [r[j] if j < len(r) else None for r in linhas[ini + 1:]]
+                                                                               for j in idx})
+        return
+    for aba in wb.sheet_names:
+        linhas, colunas = dims.get(aba, (0, 0))
+        if linhas * colunas * BYTES_POR_CELULA > 0.6 * memoria_livre():
+            # a aba inteira não cabe com folga na memória livre: lê linha a linha (mais lento, memória mínima)
+            yield from _aba_linha_a_linha(caminho, aba)
+            continue
+        sh = wb.get_sheet_by_name(aba)
+        primeiras = [list(r) for r in islice(sh.iter_rows(), LINHAS_TOPO)]
+
+        def ler_aba(indices, inicio, sh=sh):
+            out = {j: [] for j in indices}
+            for n, r in enumerate(sh.iter_rows()):
+                if n <= inicio:
+                    continue
+                for j in indices:
+                    out[j].append(r[j] if j < len(r) else None)
+            return out
+        yield aba, primeiras, ler_aba
+        del sh                                       # libera a aba antes de abrir a próxima
+
+
+def _aba_linha_a_linha(caminho: Path, aba: str):
+    """Uma aba do .xlsx lida linha a linha (openpyxl, modo leitura): memória mínima, para abas que não cabem na memória livre."""
+    import openpyxl
+    wb = openpyxl.load_workbook(caminho, read_only=True, data_only=True)
+    ws = wb[aba]
+    primeiras = [list(r) for r in islice(ws.iter_rows(values_only=True), LINHAS_TOPO)]
+
+    def ler(indices, inicio):
+        out = {j: [] for j in indices}
+        for r in ws.iter_rows(min_row=inicio + 2, values_only=True):
+            for j in indices:
+                out[j].append(r[j] if j < len(r) else None)
+        return out
+    try:
+        yield aba, primeiras, ler
+    finally:
+        wb.close()
+
+
 def ler_planilha(caminho: str | Path, tipo: str, pasta_config: str | Path | None = None, mapa_fixo: dict | None = None) -> list[ResultadoLeitura]:
     """Lê um arquivo (todas as abas) e devolve, por aba reconhecida, os dados já com as colunas padronizadas.
 
     `mapa_fixo` = {campo: coluna} confirmado pelo usuário na conferência (vale para todas as abas que tiverem essas colunas);
-    os campos não informados seguem o reconhecimento automático.
+    os campos não informados seguem o reconhecimento automático. Guarda só as colunas usadas (arquivos de ERP têm dezenas).
     """
     cfg = Configuracao(Path(pasta_config)) if pasta_config else Configuracao()
     layouts = cfg.layouts()
     campos = layouts[tipo]["campos"]
     caminho = Path(caminho)
     res = []
-    abas = _ler_bruto(caminho)
-    # Planilha no padrão do modelo (abas "Entradas", "Saídas", "Cadastro"): lê só a aba do tipo importado
     nomes_modelo = {normalizar_texto(v["aba_modelo"]): k for k, v in layouts.items() if isinstance(v, dict) and "aba_modelo" in v}
-    if any(normalizar_texto(a) in nomes_modelo for a in abas):
-        abas = {a: d for a, d in abas.items() if nomes_modelo.get(normalizar_texto(a)) == tipo}
     fixo = {k: v for k, v in (mapa_fixo or {}).items() if v}
-    for aba, bruto in abas.items():
-        if bruto.empty:
+    partes = list(_nomes_abas(caminho))
+    so_modelo = any(normalizar_texto(a) in nomes_modelo for a in partes)
+    for aba, primeiras, ler in _abas_em_partes(caminho):
+        # planilha no padrão do modelo (abas "Entradas", "Saídas", "Cadastro"): lê só a aba do tipo importado
+        if so_modelo and nomes_modelo.get(normalizar_texto(aba)) != tipo:
             continue
-        i, pont = achar_cabecalho(bruto, campos)
-        cab = [str(c) if c is not None and str(c) != "nan" else "" for c in bruto.iloc[i].tolist()]
+        if not primeiras:
+            continue
+        topo = pd.DataFrame([list(r) for r in primeiras])
+        i, pont = achar_cabecalho(topo, campos)
+        cab = [str(c).strip() if c is not None and str(c) != "nan" else "" for c in topo.iloc[i].tolist()]
         if fixo and sum(c in cab for c in fixo.values()) >= max(2, len(fixo) // 2):
             pont = max(pont, 2)
         if pont < 2:
             continue  # aba sem as colunas esperadas (ex.: tabela auxiliar)
-        corpo = bruto.iloc[i + 1:]
-        mapa, faltando, origem = mapear_detalhado(cab, campos, amostra_colunas(cab, corpo))
+        mapa, faltando, origem = mapear_detalhado(cab, campos, amostra_colunas(cab, topo.iloc[i + 1:]))
         for campo, col in fixo.items():                    # escolha do usuário prevalece
             if campo in campos and col in cab:
                 mapa = {k: v for k, v in mapa.items() if v != col}
@@ -272,9 +370,17 @@ def ler_planilha(caminho: str | Path, tipo: str, pasta_config: str | Path | None
         faltando = [c for c, spec in campos.items() if spec.get("obrigatorio") and c not in mapa and spec.get("alternativa") not in mapa
                     and not (c == "periodo" and mes_nome)]
         # por posição: cabeçalho repetido (duas colunas "CFOP", por exemplo) usa a primeira ocorrência
-        dados = pd.DataFrame({campo: corpo.iloc[:, cab.index(col)].values for campo, col in mapa.items()})
+        indices = {campo: cab.index(col) for campo, col in mapa.items()}
+        brutos = ler(sorted(set(indices.values())), i)
+        dados = pd.DataFrame({campo: brutos[j] for campo, j in indices.items()})
+        del brutos
+        total_linhas = i + 1 + len(dados)
         dados = dados.dropna(how="all")
         avisos = []
+        if caminho.suffix.lower() != ".csv" and total_linhas >= LIMITE_LINHAS_EXCEL - 100:
+            mil = lambda n: f"{n:,}".replace(",", ".")
+            avisos.append(f"A aba tem {mil(total_linhas)} linhas, no limite do Excel ({mil(LIMITE_LINHAS_EXCEL)}): confira se o arquivo não foi "
+                          "cortado (se foi, peça a extração em CSV ou dividida por período)")
         if mes_nome:   # planilha de um mês só, sem coluna de data: o mês vem do nome da aba ou do arquivo
             dados["periodo"] = mes_nome
             avisos.append(f"Período pelo nome da aba/arquivo: {mes_nome}")
@@ -282,16 +388,43 @@ def ler_planilha(caminho: str | Path, tipo: str, pasta_config: str | Path | None
     return res
 
 
+def _nomes_abas(caminho: Path) -> list[str]:
+    if caminho.suffix.lower() in (".csv", ".txt"):
+        return ["csv"]
+    try:
+        import python_calamine as pc
+        return list(pc.CalamineWorkbook.from_path(str(caminho)).sheet_names)
+    except Exception:  # noqa: BLE001
+        return list(pd.ExcelFile(caminho).sheet_names)
+
+
+def _ler_um(args):
+    caminho, tipo, fixo = args
+    return ler_planilha(caminho, tipo, None, fixo)
+
+
 def ler_varios(caminhos: list[str | Path], tipo: str, paralelo: bool = True, mapas: dict | None = None) -> list[ResultadoLeitura]:
-    """`mapas` = {caminho: {campo: coluna}} confirmados na conferência dos documentos."""
+    """`mapas` = {caminho: {campo: coluna}} confirmados na conferência dos documentos.
+
+    Arquivos pequenos (até LIMITE_PARALELO_MB) são lidos em paralelo; os grandes, um de cada vez, para não faltar memória.
+    """
+    return [r for p in iter_leituras(caminhos, tipo, paralelo, mapas) for r in p]
+
+
+def iter_leituras(caminhos: list[str | Path], tipo: str, paralelo: bool = True, mapas: dict | None = None):
+    """Como ler_varios, mas devolve arquivo por arquivo (lista de abas), para gravar e liberar a memória entre um e outro."""
     caminhos = [Path(c) for c in caminhos]
-    fixos = [(mapas or {}).get(str(c)) or (mapas or {}).get(c.name) for c in caminhos]
-    if paralelo and len(caminhos) > 1:
-        with ProcessPoolExecutor(max_workers=min(len(caminhos), max(1, (os.cpu_count() or 2) - 1))) as ex:
-            partes = list(ex.map(ler_planilha, caminhos, [tipo] * len(caminhos), [None] * len(caminhos), fixos))
+    fixo = lambda c: (mapas or {}).get(str(c)) or (mapas or {}).get(c.name)
+    pequenos = [c for c in caminhos if c.stat().st_size <= LIMITE_PARALELO_MB * 1e6]
+    grandes = [c for c in caminhos if c not in pequenos]
+    if paralelo and len(pequenos) > 1:
+        with ProcessPoolExecutor(max_workers=min(len(pequenos), 4)) as ex:
+            yield from ex.map(_ler_um, [(c, tipo, fixo(c)) for c in pequenos])
     else:
-        partes = [ler_planilha(c, tipo, None, f) for c, f in zip(caminhos, fixos)]
-    return [r for p in partes for r in p]
+        for c in pequenos:
+            yield ler_planilha(c, tipo, None, fixo(c))
+    for c in grandes:
+        yield ler_planilha(c, tipo, None, fixo(c))
 
 
 # ---------------------------------------------------------------- pistas no nome do arquivo / da aba

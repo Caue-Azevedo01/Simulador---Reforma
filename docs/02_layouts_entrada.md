@@ -42,6 +42,10 @@ As planilhas modelo prontas estão na pasta `modelos/`:
 - **Loja com dígito verificador (RMS):** quando os códigos da coluna batem com o DAC do RMS (módulo 11, pesos 2, 3, 4… da direita para a
   esquerda; ex.: 19 = loja 1, 27 = loja 2, 124 = loja 12), o dígito é retirado na importação, para casar com Consinco e NFC-e.
   Exige pelo menos 5 códigos e 95% batendo, ou o cabeçalho citar o DAC.
+- **Arquivos grandes:** só as colunas usadas ficam em memória; as abas são lidas uma por vez e os arquivos grandes um de cada vez, gravados
+  no banco antes do próximo. Se uma aba não cabe com folga na memória livre (cerca de 60 bytes por célula), ela é lida linha a linha: usa
+  pouca memória, mas é bem mais lento (1 milhão de linhas × 89 colunas ≈ 16 min). CSV é lido em blocos. Aba com o número máximo de linhas
+  do Excel (1.048.576) gera aviso de possível arquivo cortado.
 - **Tipo do documento:** planilha com quantidade e valor é de movimento, nunca Cadastro. Entre Entradas e Saídas, decide o CFOP (1/2/3xxx = entrada,
   5/6/7xxx = saída).
 - **Conferência antes de importar (painel):** ao clicar em Processar, abre a janela com o tipo de cada documento e a coluna usada em cada campo

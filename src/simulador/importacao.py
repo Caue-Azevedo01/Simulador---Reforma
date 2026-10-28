@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from . import banco
-from .leitura import ResultadoLeitura, chave, ler_varios, mes_unico_pelo_nome, numero
+from .leitura import ResultadoLeitura, chave, iter_leituras, mes_unico_pelo_nome, numero
 
 TIPOS = {"entradas": "Entradas – notas de compra", "saidas": "Saídas – vendas", "cadastro": "Cadastro – NCM e cClassTrib dos itens"}
 MESES = {"JAN": 1, "FEV": 2, "MAR": 3, "ABR": 4, "MAI": 5, "JUN": 6, "JUL": 7, "AGO": 8, "SET": 9, "OUT": 10, "NOV": 11, "DEZ": 12}
@@ -182,17 +182,39 @@ def padronizar_cadastro(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
 PADRONIZAR = {"entradas": padronizar_entradas, "saidas": padronizar_saidas, "cadastro": padronizar_cadastro}
 
 
-def importar(caminhos: list[str | Path], tipo: str, con=None, substituir: bool = True, mapas: dict | None = None) -> list[dict]:
+def importar(caminhos: list[str | Path], tipo: str, con=None, substituir: bool = True, mapas: dict | None = None,
+             progresso=None) -> list[dict]:
     """Importa arquivos de um tipo. Devolve um resumo por arquivo/aba (linhas, mapeamento, campos faltando, avisos).
 
-    `mapas` = {caminho: {campo: coluna}} confirmados na conferência dos documentos (painel)."""
+    `mapas` = {caminho: {campo: coluna}} confirmados na conferência dos documentos (painel).
+    Lê e grava arquivo por arquivo (a memória de um é liberada antes do próximo); `progresso(texto)` acompanha."""
     fechar = con is None
     con = con or banco.conectar()
     if substituir:
         banco.limpar(con, tipo)
     resumo = []
-    leituras: list[ResultadoLeitura] = ler_varios(caminhos, tipo, mapas=mapas)
     base_id = con.execute("SELECT COALESCE(MAX(id), 0) FROM saidas").fetchone()[0] if tipo == "saidas" else 0
+    algum = False
+    for n_arq, leituras in enumerate(iter_leituras(caminhos, tipo, mapas=mapas), 1):
+        algum = algum or bool(leituras)
+        base_id = _grava_leituras(con, tipo, leituras, resumo, base_id)
+        del leituras
+        con.commit()
+        if progresso:
+            progresso(f"   {n_arq}/{len(caminhos)} arquivo(s) lido(s)")
+    if not algum:
+        resumo.append(dict(arquivo=", ".join(Path(c).name for c in caminhos), aba="", linhas=0,
+                           situacao="ERRO – nenhuma aba com as colunas do modelo (gere a planilha modelo no Passo 1)", mapeamento={}, avisos=[]))
+    con.commit()
+    banco.criar_indices(con)
+    banco.marcar_etapa(con, "1_importacao", "concluída", f"{tipo}: {sum(x['linhas'] for x in resumo):,} linhas".replace(",", "."))
+    if fechar:
+        con.close()
+    return resumo
+
+
+def _grava_leituras(con, tipo: str, leituras: list[ResultadoLeitura], resumo: list, base_id: int) -> int:
+    """Padroniza e grava as abas de um arquivo; devolve o último id de Saídas usado."""
     validas = {r.arquivo for r in leituras if not r.faltando}
     for r in leituras:
         if r.faltando:
@@ -222,15 +244,7 @@ def importar(caminhos: list[str | Path], tipo: str, con=None, substituir: bool =
         con.execute("INSERT INTO importacoes(tipo, origem, arquivo, linhas, mapeamento, avisos) VALUES (?,?,?,?,?,?)",
                     (tipo, r.aba, Path(r.arquivo).name, len(df), json.dumps(r.mapeamento, ensure_ascii=False), json.dumps(av, ensure_ascii=False)))
         resumo.append(dict(arquivo=Path(r.arquivo).name, aba=r.aba, linhas=len(df), situacao="OK", mapeamento=r.mapeamento, avisos=av))
-    if not leituras:
-        resumo.append(dict(arquivo=", ".join(Path(c).name for c in caminhos), aba="", linhas=0,
-                           situacao="ERRO – nenhuma aba com as colunas do modelo (gere a planilha modelo no Passo 1)", mapeamento={}, avisos=[]))
-    con.commit()
-    banco.criar_indices(con)
-    banco.marcar_etapa(con, "1_importacao", "concluída", f"{tipo}: {sum(x['linhas'] for x in resumo):,} linhas".replace(",", "."))
-    if fechar:
-        con.close()
-    return resumo
+    return base_id
 
 
 def completar_uf(con, uf_padrao: str = "") -> int:

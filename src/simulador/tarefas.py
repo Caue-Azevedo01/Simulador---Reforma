@@ -217,7 +217,7 @@ def _processar(pasta: Path) -> int:
     importacao = {}
     for i, (tipo, lista) in enumerate((t, l) for t, l in arqs.items() if l):
         passo(3 + 12 * i, f"Importando {TIPOS[tipo]} ({len(lista)} arquivo(s))…")
-        res = importar(lista, tipo, con, mapas=_mapas(pasta, proj, tipo))
+        res = importar(lista, tipo, con, mapas=_mapas(pasta, proj, tipo), progresso=lambda m: print(m, flush=True))
         for r in res:
             print(f"   {'OK ' if r['situacao'] == 'OK' else '!! '} {r['arquivo']} [{r['aba']}]: {r['linhas']:,} linhas".replace(",", ".")
                   + ("" if r["situacao"] == "OK" else f" – {r['situacao']}"))
