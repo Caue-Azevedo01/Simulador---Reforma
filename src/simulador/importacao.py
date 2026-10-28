@@ -162,6 +162,7 @@ def importar(caminhos: list[str | Path], tipo: str, con=None, substituir: bool =
             resumo.append(dict(arquivo=Path(r.arquivo).name, aba=r.aba, linhas=0, situacao=sit, mapeamento=r.mapeamento, avisos=[]))
             continue
         df, av = PADRONIZAR[tipo](r.dados)
+        av = list(r.avisos) + av
         if tipo == "saidas":
             df.insert(0, "id", np.arange(base_id + 1, base_id + 1 + len(df))); base_id += len(df)
         if tipo == "cadastro":

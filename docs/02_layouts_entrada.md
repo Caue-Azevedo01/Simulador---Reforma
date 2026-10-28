@@ -29,6 +29,12 @@ As planilhas modelo prontas estão na pasta `modelos/`:
   fornecedor; nas **Saídas** a loja é a **origem**, porque o destino é o cliente.
 - **Conferência pelo conteúdo** das 100 primeiras linhas: a sugestão só vale se o conteúdo bater (`conteudo`: texto, ncm, cfop, uf, cnpj, data, numero).
   Sem nome nenhum, a **descrição** é a coluna de texto variado mais longo, e a **NCM** é a coluna de 8 dígitos (`descobrir`).
+- **Nome do arquivo (e da aba):**
+  - *Tipo*: Compras / Entradas / Aquisições → Entradas; Vendas / Saídas / Faturamento / NFC-e → Saídas; Cadastro → Cadastro. Havendo CFOP, o CFOP
+    decide, e a divergência com o nome aparece na observação.
+  - *Período*: `DEZEMBRO.2025`, `Abril 2025`, `04.25`, `01.2024` (aba), `01 a 03.25`, `DE 04 A 12.2025`, `Abr-Dez 2025` ou só o ano (`2024`).
+    Arquivo ou aba de **um mês só, sem coluna de data**, usa esse mês. Na conferência, as datas de dentro do arquivo são comparadas com o
+    período do nome (ex.: "VENDAS 01 a 03.25" com dados de abril a dezembro é apontado).
 - **Tipo do documento:** planilha com quantidade e valor é de movimento, nunca Cadastro. Entre Entradas e Saídas, decide o CFOP (1/2/3xxx = entrada,
   5/6/7xxx = saída).
 - **Conferência antes de importar (painel):** ao clicar em Processar, abre a janela com o tipo de cada documento e a coluna usada em cada campo

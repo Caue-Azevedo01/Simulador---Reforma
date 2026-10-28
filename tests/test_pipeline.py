@@ -283,3 +283,31 @@ def test_custo_pela_compra_mais_recente():
     assert r.loc[4, "status_custo"].startswith("Só item") and r.loc[4, "custo_unit"] == 5.0   # loja 3 sem compra: média da empresa
     assert 5 not in r.index                                                          # item sem nenhuma compra
     assert custo_por_mes(s, e, janela=3).set_index("id").index.tolist().count(3) == 0      # limite de 3 meses
+
+
+def test_tipo_e_periodo_pelo_nome_do_arquivo(tmp_path):
+    from simulador.importacao import importar
+    from simulador.leitura import periodo_pelo_nome, tipo_pelo_nome
+    from simulador.reconhecimento import reconhecer
+    assert tipo_pelo_nome("COMPRAS DEZEMBRO.2025 (DTALANCAMENTO).xlsx") == "entradas"
+    assert tipo_pelo_nome("VENDAS 04.25-NFCE.xlsx") == "saidas" and tipo_pelo_nome("Cadastro produtos.xlsx") == "cadastro"
+    assert periodo_pelo_nome("VENDAS 01 a 03.25-NFCE.xlsx") == {"ini": "2025-01", "fim": "2025-03"}
+    assert periodo_pelo_nome("Consolidado Aquisições Abr-Dez 2025.xlsx") == {"ini": "2025-04", "fim": "2025-12"}
+    assert periodo_pelo_nome("01.2024") == {"ini": "2024-01", "fim": "2024-01"}
+    assert periodo_pelo_nome("Relatorio entradas 2024.xlsx") == {"ini": "2024-01", "fim": "2024-12"}
+    # compras de um mês, sem coluna de data e sem CFOP de compra no nome da coluna: tipo e mês vêm do nome
+    df = pd.DataFrame({"Loja": ["1"] * 3, "Código do Item": ["A", "B", "C"], "CFOP": [1102] * 3, "CST PIS/COFINS": [50] * 3,
+                       "Quantidade": [1, 2, 3], "Valor Líquido": [10.0, 20.0, 30.0], "Valor PIS": [0.0] * 3, "Valor COFINS": [0.0] * 3})
+    arq = tmp_path / "Compras 04.25.xlsx"
+    df.to_excel(arq, index=False)
+    r = reconhecer(arq)
+    assert r["tipos"] == ["entradas"] and r["periodo_nome"] == {"ini": "2025-04", "fim": "2025-04"}
+    con = banco.conectar(tmp_path / "t.db")
+    res = importar([arq], "entradas", con)
+    assert res[0]["situacao"] == "OK" and any("Período pelo nome" in a for a in res[0]["avisos"])
+    assert set(banco.ler(con, "SELECT periodo FROM entradas")["periodo"]) == {"2025-04"}
+    # nome diz Vendas, mas os CFOP são de entrada: vale o CFOP e a observação aponta a divergência
+    arq2 = tmp_path / "Vendas 04.25.xlsx"
+    df.to_excel(arq2, index=False)
+    r2 = reconhecer(arq2)
+    assert r2["tipos"] == ["entradas"] and "o nome indica" in r2["obs"]

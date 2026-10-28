@@ -20,7 +20,8 @@ from pathlib import Path
 import pandas as pd
 
 from .config import Configuracao
-from .leitura import LINHAS_AMOSTRA, _aliases_cabecalho, _pontua_linha, amostra_colunas, encoding_csv, mapear_detalhado, normalizar_texto
+from .leitura import (LINHAS_AMOSTRA, _aliases_cabecalho, _pontua_linha, amostra_colunas, encoding_csv, mapear_detalhado, mes_unico_pelo_nome,
+                      normalizar_texto, periodo_pelo_nome, tipo_pelo_nome)
 
 EXTENSOES = (".xlsx", ".xlsm", ".xls", ".csv", ".txt")
 LINHAS_CABECALHO = 40
@@ -61,8 +62,10 @@ def _cabecalho(linhas: list[list], campos: dict) -> int:
     return max(range(len(notas)), key=lambda i: (notas[i], -i)) if notas else 0
 
 
-def analisar_aba(linhas: list[list], campos: dict, mapa_fixo: dict | None = None) -> dict:
-    """Colunas da aba para um tipo: cabeçalho, amostra, mapa, origem de cada coluna e obrigatórias faltando."""
+def analisar_aba(linhas: list[list], campos: dict, mapa_fixo: dict | None = None, mes_nome: str = "") -> dict:
+    """Colunas da aba para um tipo: cabeçalho, amostra, mapa, origem de cada coluna e obrigatórias faltando.
+
+    `mes_nome`: mês indicado no nome da aba/arquivo (AAAA-MM); supre a coluna de período quando ela não existe."""
     i = _cabecalho(linhas, campos)
     cab = [str(c).strip() if c is not None and str(c) != "nan" else "" for c in (linhas[i] if linhas else [])]
     corpo = pd.DataFrame([list(ln) + [None] * (len(cab) - len(ln)) for ln in linhas[i + 1:]]) if len(linhas) > i + 1 else pd.DataFrame()
@@ -75,10 +78,12 @@ def analisar_aba(linhas: list[list], campos: dict, mapa_fixo: dict | None = None
             mapa[campo], origem[campo] = col, "usuário"
         elif col == "" and campo in mapa:                   # usuário marcou "não usar"
             mapa.pop(campo); origem.pop(campo, None)
-    faltando = [c for c, spec in campos.items() if spec.get("obrigatorio") and c not in mapa and spec.get("alternativa") not in mapa]
+    periodo_nome = mes_nome if "periodo" in campos and "periodo" not in mapa else ""
+    faltando = [c for c, spec in campos.items() if spec.get("obrigatorio") and c not in mapa and spec.get("alternativa") not in mapa
+                and not (c == "periodo" and periodo_nome)]
     dados = sum(1 for x in linhas[i + 1:] if any(v not in (None, "") and str(v) != "nan" for v in x))
     return dict(linha_cabecalho=i, cabecalho=[c for c in cab if c], amostra={c: v[:5] for c, v in amostra.items()},
-                mapa=mapa, origem=origem, faltando=faltando, dados=dados)
+                mapa=mapa, origem=origem, faltando=faltando, dados=dados, periodo_nome=periodo_nome)
 
 
 def _sentido_cfop(analise: dict, linhas: list[list]) -> str:
@@ -120,13 +125,19 @@ def reconhecer(caminho: str | Path, cfg: Configuracao | None = None) -> dict:
                 achados[t] = aba
         obs = "Planilha modelo: " + (", ".join(achados.values()) if achados else "nenhuma aba preenchida")
         return dict(vazio, tipos=list(achados), abas=achados, obs=obs + ("  ·  " + "; ".join(avisos) if avisos else ""))
-    melhor = None   # (chave, tipo, aba, análise)
+    pelo_nome = tipo_pelo_nome(caminho.name)
+    melhor, divergencia = None, ""   # (chave, tipo, aba, análise)
     for aba, linhas in amostras.items():
-        analises = {t: analisar_aba(linhas, lay[t]["campos"]) for t in tipos}
+        mes_nome = mes_unico_pelo_nome(str(aba), caminho.name)
+        analises = {t: analisar_aba(linhas, lay[t]["campos"], mes_nome=mes_nome) for t in tipos}
         movimento = any(analises[t]["mapa"].get("quantidade") and any(v in analises[t]["mapa"] for v in VALORES)
                         for t in ("entradas", "saidas") if t in analises)
         base = analises.get("entradas") or analises.get("saidas")
         sentido = _sentido_cfop(base, linhas) if movimento and base else ""
+        if sentido and pelo_nome in ("entradas", "saidas") and pelo_nome != sentido:
+            divergencia = (f"  ·  ⚠ o nome indica {lay[pelo_nome]['aba_modelo']}, mas os CFOP são de "
+                           f"{lay[sentido]['aba_modelo']} – confira")
+        sentido = sentido or (pelo_nome if pelo_nome in ("entradas", "saidas") else "")   # sem CFOP, vale o nome do arquivo
         for t in tipos:
             an = analises[t]
             if movimento and t == "cadastro":
@@ -134,19 +145,22 @@ def reconhecer(caminho: str | Path, cfg: Configuracao | None = None) -> dict:
             if sentido and t in ("entradas", "saidas") and t != sentido:   # o CFOP decide: 5/6/7xxx nunca é Entradas
                 continue
             n = len(an["mapa"]) / len(lay[t]["campos"])
-            chave = (not an["faltando"] and an["dados"] > 0, t == sentido, n)
+            chave = (not an["faltando"] and an["dados"] > 0, t == sentido, t == pelo_nome, n)
             if melhor is None or chave > melhor[0]:
                 melhor = (chave, t, aba, an)
     if melhor is None or not melhor[3]["mapa"]:
         return dict(vazio, obs="Nenhuma coluna do layout encontrada (gere a planilha modelo)")
     _, t, aba, an = melhor
     sug = sum(1 for o in an["origem"].values() if o != "nome")
-    nota = f"  ·  {sug} coluna(s) por sugestão – confira" if sug else ""
+    nota = (f"  ·  {sug} coluna(s) por sugestão – confira" if sug else "") + divergencia
+    p_nome = periodo_pelo_nome(caminho.name)
+    if p_nome:
+        nota += f"  ·  período pelo nome: {p_nome['ini']}" + (f" a {p_nome['fim']}" if p_nome["fim"] != p_nome["ini"] else "")
     if an["faltando"]:
         nomes = ", ".join(lay[t]["campos"][c]["modelo"] for c in an["faltando"])
-        return dict(tipos=[], abas={t: aba}, provavel=t, faltando=an["faltando"],
+        return dict(tipos=[], abas={t: aba}, provavel=t, faltando=an["faltando"], periodo_nome=p_nome,
                     obs=f"Parece {lay[t]['aba_modelo']}: indique a coluna de {nomes} (duplo clique){nota}")
-    return dict(tipos=[t], abas={t: aba}, provavel=t, faltando=[], obs=(f"aba {aba}" if aba != "csv" else "") + nota)
+    return dict(tipos=[t], abas={t: aba}, provavel=t, faltando=[], periodo_nome=p_nome, obs=(f"aba {aba}" if aba != "csv" else "") + nota)
 
 
 def detalhar(caminho: str | Path, tipo: str, mapa_fixo: dict | None = None, cfg: Configuracao | None = None) -> dict:
@@ -158,11 +172,12 @@ def detalhar(caminho: str | Path, tipo: str, mapa_fixo: dict | None = None, cfg:
     opcoes = {a: l for a, l in amostras.items() if normalizar_texto(a) == modelo} or amostras
     res = None
     for aba, linhas in opcoes.items():
-        an = analisar_aba(linhas, campos, mapa_fixo)
+        an = analisar_aba(linhas, campos, mapa_fixo, mes_nome=mes_unico_pelo_nome(str(aba), Path(caminho).name))
         chave = (not an["faltando"], len(an["mapa"]), an["dados"])
         if res is None or chave > res[0]:
-            res = (chave, dict(an, aba=aba, abas=len(amostras)))
-    return res[1] if res else dict(aba="", abas=0, cabecalho=[], amostra={}, mapa={}, origem={}, faltando=list(campos), dados=0)
+            res = (chave, dict(an, aba=aba, abas=len(amostras), periodo_arquivo=periodo_pelo_nome(Path(caminho).name)))
+    return res[1] if res else dict(aba="", abas=0, cabecalho=[], amostra={}, mapa={}, origem={}, faltando=list(campos), dados=0,
+                                   periodo_nome="", periodo_arquivo=None)
 
 
 VALOR_POR_TIPO = {"saidas": ("vl_item",), "entradas": ("vl_contabil", "vl_liquido")}

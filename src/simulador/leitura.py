@@ -267,11 +267,17 @@ def ler_planilha(caminho: str | Path, tipo: str, pasta_config: str | Path | None
             if campo in campos and col in cab:
                 mapa = {k: v for k, v in mapa.items() if v != col}
                 mapa[campo] = col
-        faltando = [c for c, spec in campos.items() if spec.get("obrigatorio") and c not in mapa and spec.get("alternativa") not in mapa]
+        mes_nome = mes_unico_pelo_nome(str(aba), caminho.name) if "periodo" in campos and "periodo" not in mapa else ""
+        faltando = [c for c, spec in campos.items() if spec.get("obrigatorio") and c not in mapa and spec.get("alternativa") not in mapa
+                    and not (c == "periodo" and mes_nome)]
         # por posição: cabeçalho repetido (duas colunas "CFOP", por exemplo) usa a primeira ocorrência
         dados = pd.DataFrame({campo: corpo.iloc[:, cab.index(col)].values for campo, col in mapa.items()})
         dados = dados.dropna(how="all")
-        res.append(ResultadoLeitura(str(caminho), str(aba), dados, mapa, faltando))
+        avisos = []
+        if mes_nome:   # planilha de um mês só, sem coluna de data: o mês vem do nome da aba ou do arquivo
+            dados["periodo"] = mes_nome
+            avisos.append(f"Período pelo nome da aba/arquivo: {mes_nome}")
+        res.append(ResultadoLeitura(str(caminho), str(aba), dados, mapa, faltando, avisos))
     return res
 
 
@@ -285,3 +291,72 @@ def ler_varios(caminhos: list[str | Path], tipo: str, paralelo: bool = True, map
     else:
         partes = [ler_planilha(c, tipo, None, f) for c, f in zip(caminhos, fixos)]
     return [r for p in partes for r in p]
+
+
+# ---------------------------------------------------------------- pistas no nome do arquivo / da aba
+MESES_NOME = {"JAN": 1, "JANEIRO": 1, "FEV": 2, "FEVEREIRO": 2, "MAR": 3, "MARCO": 3, "ABR": 4, "ABRIL": 4, "MAI": 5, "MAIO": 5,
+              "JUN": 6, "JUNHO": 6, "JUL": 7, "JULHO": 7, "AGO": 8, "AGOSTO": 8, "SET": 9, "SETEMBRO": 9, "OUT": 10, "OUTUBRO": 10,
+              "NOV": 11, "NOVEMBRO": 11, "DEZ": 12, "DEZEMBRO": 12}
+TIPO_NOME = (("entradas", ("COMPRA", "ENTRADA", "AQUISI")), ("saidas", ("VENDA", "SAIDA", "FATURAMENT", "NFCE")),
+             ("cadastro", ("CADASTR",)))
+
+
+def _sem_extensao(nome: str) -> str:
+    """Tira só extensões de planilha ('01.2024' é nome de aba, não arquivo '.2024')."""
+    n = Path(str(nome)).name
+    return re.sub(r"\.(xlsx|xlsm|xls|csv|txt)$", "", n, flags=re.I)
+
+
+def tipo_pelo_nome(nome: str) -> str:
+    """'entradas' / 'saidas' / 'cadastro' pelas palavras do nome (Compras, Vendas, Saídas…); '' se não indicar ou indicar mais de um."""
+    toks = tokens(_sem_extensao(nome))
+    achados = {t for t, raizes in TIPO_NOME if any(tk.startswith(r) for tk in toks for r in raizes)}
+    return achados.pop() if len(achados) == 1 else ""
+
+
+def periodo_pelo_nome(nome: str) -> dict | None:
+    """Período indicado no nome: {'ini': 'AAAA-MM', 'fim': 'AAAA-MM'} ou None.
+
+    Aceita 'DEZEMBRO.2025', 'Abril 2025', '04.25', '01.2024', '01 a 03.25', 'DE 04 A 12.2025', 'Abr-Dez 2025' e só o ano ('2024').
+    """
+    toks = tokens(_sem_extensao(nome))
+
+    def mes(t):
+        if t in MESES_NOME:
+            return MESES_NOME[t]
+        return int(t) if t.isdigit() and len(t) <= 2 and 1 <= int(t) <= 12 else None
+
+    def ano(t, depois_de_mes):
+        if t.isdigit() and len(t) == 4 and 2000 <= int(t) <= 2099:
+            return int(t)
+        if depois_de_mes and t.isdigit() and len(t) == 2 and 15 <= int(t) <= 49:
+            return 2000 + int(t)
+        return None
+
+    fmt = lambda a, m: f"{a:04d}-{m:02d}"
+    for i, t in enumerate(toks):
+        m1 = mes(t)
+        if m1 is None:
+            continue
+        j = i + 1 + (1 if i + 1 < len(toks) and toks[i + 1] in ("A", "ATE") else 0)
+        if j + 1 < len(toks) and mes(toks[j]) is not None and ano(toks[j + 1], True):          # intervalo: 01 a 03.25 / Abr-Dez 2025
+            a, m2 = ano(toks[j + 1], True), mes(toks[j])
+            if m2 >= m1:
+                return dict(ini=fmt(a, m1), fim=fmt(a, m2))
+        if i + 1 < len(toks) and ano(toks[i + 1], True):                                          # um mês: DEZEMBRO.2025 / 04.25
+            a = ano(toks[i + 1], True)
+            return dict(ini=fmt(a, m1), fim=fmt(a, m1))
+    for t in toks:                                                                                 # só o ano
+        a = ano(t, False)
+        if a:
+            return dict(ini=fmt(a, 1), fim=fmt(a, 12))
+    return None
+
+
+def mes_unico_pelo_nome(*nomes: str) -> str:
+    """Primeiro nome (aba, depois arquivo) que indica um único mês: 'AAAA-MM'; '' se nenhum."""
+    for n in nomes:
+        p = periodo_pelo_nome(n) if n else None
+        if p and p["ini"] == p["fim"]:
+            return p["ini"]
+    return ""

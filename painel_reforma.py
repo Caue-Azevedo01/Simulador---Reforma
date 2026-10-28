@@ -502,7 +502,9 @@ class Conferencia(tk.Toplevel):
             return []
         campos = self.layouts[t["tipo"]]["campos"] if t["tipo"] in self.layouts else {}
         m = {c: v for c, v in t["mapa"].items() if v}
-        return [c for c, s in campos.items() if s.get("obrigatorio") and c not in m and s.get("alternativa") not in m]
+        nome = (self.det.get((i, t["tipo"])) or {}).get("periodo_nome")   # mês pelo nome supre a coluna de período
+        return [c for c, s in campos.items() if s.get("obrigatorio") and c not in m and s.get("alternativa") not in m
+                and not (c == "periodo" and nome)]
 
     def _situacao(self, i):
         t = self.trab[i]
@@ -519,6 +521,8 @@ class Conferencia(tk.Toplevel):
             return "✖ falta: " + nomes, "falta"
         if i in getattr(self, "copias", {}):
             return "⚠ igual a " + os.path.basename(self.itens[self.copias[i]]["path"])[:28], "falta"
+        if i in getattr(self, "divergencia_nome", set()):
+            return "⚠ datas fora do período do nome", "falta"
         sug = sum(1 for c, o in t.get("origem", {}).items() if o in ("sugestão", "conteúdo") and t["mapa"].get(c))
         return (f"≈ {sug} sugestão(ões) – confira" if sug else "✔ ok"), ""
 
@@ -633,7 +637,13 @@ class Conferencia(tk.Toplevel):
         if d.get("erro"):
             ttk.Label(self.grade, text=f"Não consegui abrir o arquivo: {d['erro']}", foreground=VERMELHO).grid(row=0, column=0, sticky="w")
             return
-        self.lbl_aba.config(text=f"aba: {d['aba']}" + (f"  (de {d['abas']} abas; as demais com o mesmo cabeçalho também entram)" if d["abas"] > 1 else ""))
+        pn = d.get("periodo_arquivo")
+        txt_nome = (f"   ·   período pelo nome: {self._mes_txt(pn['ini'])}" + (f" a {self._mes_txt(pn['fim'])}" if pn["fim"] != pn["ini"] else "")
+                    if pn else "")
+        if d.get("periodo_nome") and not t["mapa"].get("periodo"):
+            txt_nome += "  (sem coluna de data: usa este mês)"
+        self.lbl_aba.config(text=f"aba: {d['aba']}" + (f"  (de {d['abas']} abas; as demais com o mesmo cabeçalho também entram)" if d["abas"] > 1 else "")
+                            + txt_nome)
         for j, (txt, w) in enumerate((("Campo", 28), ("Coluna da planilha", 26), ("Identificada por", 13), ("Primeiros valores", 40))):
             ttk.Label(self.grade, text=txt, font=("Segoe UI", 9, "bold"), width=w).grid(row=0, column=j, sticky="w", padx=4, pady=(0, 4))
         opcoes = [self.NAO_USAR] + d["cabecalho"]
@@ -833,6 +843,19 @@ class Conferencia(tk.Toplevel):
             resumo += f"   ·   lendo {pendentes} documento(s)…"
         self.lbl_periodo.config(text=resumo)
         avisos = []
+        for i, t in self.trab.items():
+            r = self.meses.get(self._chave_meses(i)) if t["usar"] and not t["modelo"] else None
+            pn = (self.det.get((i, t["tipo"])) or {}).get("periodo_arquivo")
+            if r is None or isinstance(r, Exception) or not pn or r.empty:
+                continue
+            dentro = [p for p in r["periodo"] if len(p) == 7 and p[4] == "-"]
+            fora = [p for p in dentro if not (pn["ini"] <= p <= pn["fim"])]
+            if dentro and fora:
+                nome = os.path.basename(self.itens[i]["path"])
+                faixa = self._mes_txt(pn["ini"]) + (f" a {self._mes_txt(pn['fim'])}" if pn["fim"] != pn["ini"] else "")
+                avisos.append(f"{nome}: o nome indica {faixa}, mas há dados de {self._mes_txt(min(fora))} a {self._mes_txt(max(fora))}")
+                self.divergencia_nome = getattr(self, "divergencia_nome", set()) | {i}
+                self._atualiza_linha(i)
         if sem_venda:
             avisos.append("meses sem vendas: " + ", ".join(sem_venda))
         if baixos:
