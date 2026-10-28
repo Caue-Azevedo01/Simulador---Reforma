@@ -1,6 +1,6 @@
 # 01 – Passo a passo do sistema
 
-> **Painel local** (`painel_reforma.py`, atalho na Área de Trabalho): faz os mesmos passos abaixo em uma janela, no
+> **Painel local** (`painel_qt.py`, em Qt/PySide6, atalho na Área de Trabalho e `Abrir painel Reforma.bat`; a versão anterior em Tk continua em `painel_reforma.py`): faz os mesmos passos abaixo em uma janela, no
 > modelo do painel de IRPJ e CSLL. O tipo de cada planilha é reconhecido sozinho, os passos 1 a 3 rodam com um clique em
 > **Processar** e o passo 4 gera um relatório em Excel. Cada cliente é um projeto, com banco próprio. Este documento
 > descreve as regras de cada passo, que valem para o painel, para a interface web e para a linha de comando.

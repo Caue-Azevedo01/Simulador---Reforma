@@ -1,0 +1,1336 @@
+"""Simulador da Reforma Tributária – painel em Qt (PySide6), identidade visual BMS.
+
+Fluxo:
+  1. Documentos: adicionar arquivos/pasta -> conferir o tipo e as colunas (primeiros valores) -> importar UMA vez para o banco do
+     projeto (dados.db, só as colunas escolhidas). Cada documento mostra a situação da importação.
+  2. Processar: escolher os meses de VENDAS (lista instantânea, do banco) -> o motor lê do banco e projeta 2025–2033.
+     As compras servem só para levantar o custo das mercadorias vendidas (compra do mês ou a mais recente antes).
+  3. Benefícios e Resultado: enquadramento, projeção, DRE e cobertura de custo.
+  4. Exportar: Excel e apresentação em PowerPoint.
+O motor é o mesmo do painel anterior (src/simulador); as tarefas pesadas rodam em processo separado (simulador.tarefas).
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from collections import deque
+
+PASTA = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(PASTA, "src")
+if SRC not in sys.path:
+    sys.path.insert(0, SRC)
+
+from PySide6.QtCore import QProcess, QProcessEnvironment, QSize, Qt, QTimer  # noqa: E402
+from PySide6.QtGui import QAction, QBrush, QColor, QFont, QIcon, QPainter, QPen, QPixmap  # noqa: E402
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,  # noqa: E402
+                               QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget,
+                               QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
+                               QScrollArea, QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser,
+                               QVBoxLayout, QWidget)
+
+import painel_reforma as base  # noqa: E402  – funções de projeto, formatação e textos do manual (sem abrir janela Tk)
+from painel_reforma import (CHECKLIST, EXTENSOES, MANUAL_DICAS, MANUAL_DOCS, MANUAL_POLITICAS, MANUAL_PROJETOS,  # noqa: E402
+                            OBRIGATORIOS, PARAMETROS, POLITICA_LEGADA, POLITICAS, TIPOS_DOC, assinatura_parametros, classifica,
+                            cria_projeto, data_iso_br, dentro_do_projeto, fmt_int, fmt_num, fmt_pct, fmt_rs, grava_projeto,
+                            itens_do_projeto, lista_projetos, nome_relatorio, pasta_projeto, python_console)
+
+# ------------------------------------------------------------------ identidade visual BMS
+NAVY, NAVY_2, GOLD = "#002366", "#0B3A8C", "#E59A19"
+TEXTO, TEXTO2, FUNDO, CARTAO, BORDA = "#1F2937", "#6B7280", "#F4F6FA", "#FFFFFF", "#DDE3EC"
+VERDE, VERMELHO, AMBAR = "#2E7D5B", "#BF4F4D", "#B7791F"
+LOGO_BRANCO = os.path.join(PASTA, "assets", "logo_bms_branco.png")
+ICONE = os.path.join(PASTA, "icone_painel_reforma.ico")
+CONFIG_QT = os.path.join(PASTA, "painel_qt.json")
+ROTULO_ORIGEM = {"nome": "✔ nome", "sugestão": "≈ sugestão", "conteúdo": "≈ conteúdo", "usuário": "✎ escolhida"}
+MESES = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
+
+QSS = f"""
+QMainWindow, QDialog {{ background: {FUNDO}; }}
+QWidget {{ font-family: 'Segoe UI'; font-size: 10pt; color: {TEXTO}; }}
+#lateral {{ background: {NAVY}; }}
+#lateral QLabel {{ color: white; }}
+#lateral QListWidget {{ background: {NAVY}; border: none; color: white; font-size: 10pt; }}
+#lateral QListWidget::item {{ padding: 8px 10px; border-radius: 4px; }}
+#lateral QListWidget::item:selected {{ background: {NAVY_2}; color: white; border-left: 3px solid {GOLD}; }}
+#lateral QPushButton {{ background: transparent; color: white; border: 1px solid #3B5BA0; padding: 6px; border-radius: 4px; }}
+#lateral QPushButton:hover {{ background: {NAVY_2}; }}
+#cabecalho {{ background: {CARTAO}; border-bottom: 3px solid {GOLD}; }}
+#titulo {{ font-size: 17pt; font-weight: 700; color: {NAVY}; }}
+#subtitulo {{ color: {TEXTO2}; }}
+QTabWidget::pane {{ border: none; background: {FUNDO}; }}
+QTabBar::tab {{ background: transparent; padding: 9px 18px; color: {TEXTO2}; font-weight: 600; border-bottom: 3px solid transparent; }}
+QTabBar::tab:selected {{ color: {NAVY}; border-bottom: 3px solid {GOLD}; }}
+QPushButton {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 4px; padding: 6px 14px; }}
+QPushButton:hover {{ border-color: {NAVY}; }}
+QPushButton:disabled {{ color: #A0A7B4; }}
+QPushButton#primario {{ background: {NAVY}; color: white; border: none; font-weight: 700; padding: 8px 20px; }}
+QPushButton#primario:hover {{ background: {NAVY_2}; }}
+QPushButton#primario:disabled {{ background: #9AA6BD; }}
+QTableWidget {{ background: {CARTAO}; border: 1px solid {BORDA}; gridline-color: #EEF1F6; selection-background-color: #DCE6F7;
+               selection-color: {TEXTO}; alternate-background-color: #F8FAFD; }}
+QHeaderView::section {{ background: {NAVY}; color: white; padding: 6px; border: none; font-weight: 600; }}
+QProgressBar {{ border: 1px solid {BORDA}; border-radius: 4px; background: {CARTAO}; text-align: center; height: 16px; }}
+QProgressBar::chunk {{ background: {GOLD}; border-radius: 3px; }}
+QPlainTextEdit {{ background: #FBFCFE; border: 1px solid {BORDA}; font-family: Consolas; font-size: 9pt; }}
+#cartao {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 6px; }}
+#secao {{ font-size: 12pt; font-weight: 700; color: {NAVY}; }}
+#kpi {{ background: {CARTAO}; border: 1px solid {BORDA}; border-left: 4px solid {NAVY}; border-radius: 6px; }}
+#kpi_alerta {{ background: {CARTAO}; border: 1px solid {BORDA}; border-left: 4px solid {VERMELHO}; border-radius: 6px; }}
+#kpi_valor {{ font-size: 16pt; font-weight: 700; color: {NAVY}; }}
+#kpi_rotulo {{ font-size: 8pt; font-weight: 700; color: {TEXTO2}; letter-spacing: 1px; }}
+#aviso {{ background: #FBF1DD; border: 1px solid #E9C98B; border-radius: 6px; color: #8A5A00; padding: 10px; }}
+QComboBox {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 4px; padding: 4px 8px; }}
+QTableWidget::indicator {{ width: 15px; height: 15px; border: 1px solid #8A94A6; border-radius: 3px; background: white; }}
+QTableWidget::indicator:checked {{ background: {NAVY}; border-color: {NAVY}; }}
+"""
+
+
+def mes_txt(p: str) -> str:
+    return f"{MESES[int(p[5:7]) - 1]}/{p[:4]}" if p and len(p) == 7 and p[4] == "-" else (p or "sem data")
+
+
+def item_tab(texto, alinhar=Qt.AlignLeft, cor=None, negrito=False, dado=None) -> QTableWidgetItem:
+    it = QTableWidgetItem(str(texto))
+    it.setTextAlignment(int(alinhar | Qt.AlignVCenter))
+    it.setFlags(it.flags() & ~Qt.ItemIsEditable)
+    if cor:
+        it.setForeground(QBrush(QColor(cor)))
+    if negrito:
+        f = it.font(); f.setBold(True); it.setFont(f)
+    if dado is not None:
+        it.setData(Qt.UserRole, dado)
+    return it
+
+
+def tabela(colunas: list[tuple[str, int]], linhas: list[list], direita: set[int] = frozenset(), cores: list | None = None,
+           negrito: list[bool] | None = None, altura_max: int | None = None) -> QTableWidget:
+    """Tabela só de leitura. colunas = [(título, largura)]; direita = índices alinhados à direita (números)."""
+    t = QTableWidget(len(linhas), len(colunas))
+    t.setHorizontalHeaderLabels([c for c, _ in colunas])
+    t.verticalHeader().setVisible(False)
+    t.setAlternatingRowColors(True)
+    t.setSelectionBehavior(QAbstractItemView.SelectRows)
+    t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+    for j, (_, w) in enumerate(colunas):
+        t.setColumnWidth(j, w)
+    t.horizontalHeader().setStretchLastSection(True)
+    for i, lin in enumerate(linhas):
+        cor = None
+        if cores is not None and cores[i] is not None:
+            cor = VERDE if cores[i] > 0 else (VERMELHO if cores[i] < 0 else None)
+        for j, v in enumerate(lin):
+            t.setItem(i, j, item_tab(v, Qt.AlignRight if j in direita else Qt.AlignLeft, cor if j == len(lin) - 1 else None,
+                                     bool(negrito and negrito[i])))
+    t.resizeRowsToContents()
+    alt = t.horizontalHeader().height() + sum(t.rowHeight(i) for i in range(t.rowCount())) + 6
+    t.setMinimumHeight(min(alt, altura_max or 10_000))
+    t.setMaximumHeight(min(alt, altura_max or 10_000) if altura_max is None or alt < altura_max else altura_max)
+    return t
+
+
+class GraficoAnos(QWidget):
+    """Barras do lucro bruto por ano e linha da margem bruta (QPainter, sem dependências)."""
+
+    def __init__(self, dados: list[tuple[int, float, float]]):
+        super().__init__()
+        self.dados = dados
+        self.setMinimumHeight(260)
+
+    def paintEvent(self, _):
+        if not self.dados:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        esq, dir_, topo, base_ = 60, 20, 20, 40
+        lucros = [d[1] or 0 for d in self.dados]
+        mx, mn = max(lucros + [0]), min(lucros + [0])
+        faixa = (mx - mn) or 1
+        y0 = topo + (h - topo - base_) * mx / faixa
+        n = len(self.dados)
+        largura = (w - esq - dir_) / n
+        p.setPen(QPen(QColor(BORDA)))
+        p.drawLine(esq, int(y0), w - dir_, int(y0))
+        margens = [d[2] or 0 for d in self.dados]
+        mmax = max(abs(m) for m in margens) or 1
+        pontos = []
+        for i, (ano, lb, mg) in enumerate(self.dados):
+            x = esq + i * largura + largura * 0.2
+            alt = (h - topo - base_) * (lb or 0) / faixa
+            cor = QColor(NAVY) if (lb or 0) >= 0 else QColor(VERMELHO)
+            p.fillRect(int(x), int(y0 - max(alt, 0)), int(largura * 0.6), int(abs(alt)), cor)
+            p.setPen(QPen(QColor(TEXTO)))
+            p.drawText(int(esq + i * largura), h - base_ + 4, int(largura), 18, Qt.AlignCenter, str(ano))
+            p.setPen(QPen(QColor(TEXTO2)))
+            p.drawText(int(esq + i * largura), h - base_ + 20, int(largura), 18, Qt.AlignCenter, fmt_pct(mg))
+            pontos.append((x + largura * 0.3, topo + 10 + (h - topo - base_ - 20) * (1 - (mg + mmax) / (2 * mmax))))
+        p.setPen(QPen(QColor(GOLD), 3))
+        for a, b in zip(pontos, pontos[1:]):
+            p.drawLine(int(a[0]), int(a[1]), int(b[0]), int(b[1]))
+        p.setBrush(QColor(GOLD))
+        for x, y in pontos:
+            p.drawEllipse(int(x) - 4, int(y) - 4, 8, 8)
+        p.setPen(QPen(QColor(TEXTO2)))
+        p.drawText(4, int(topo), esq - 8, 16, Qt.AlignRight, fmt_num(mx / 1e6, 1) + " mi")
+        p.drawText(4, int(y0) - 8, esq - 8, 16, Qt.AlignRight, "0")
+        p.end()
+
+
+def kpi(rotulo: str, valor: str, sub: str = "", alerta: bool = False) -> QFrame:
+    f = QFrame(); f.setObjectName("kpi_alerta" if alerta else "kpi")
+    lay = QVBoxLayout(f); lay.setContentsMargins(14, 10, 14, 10); lay.setSpacing(2)
+    a = QLabel(rotulo.upper()); a.setObjectName("kpi_rotulo")
+    b = QLabel(valor); b.setObjectName("kpi_valor"); a.setWordWrap(True)
+    if alerta:
+        b.setStyleSheet(f"color: {VERMELHO};")
+    lay.addWidget(a); lay.addWidget(b)
+    if sub:
+        c = QLabel(sub); c.setObjectName("subtitulo"); c.setWordWrap(True); lay.addWidget(c)
+    return f
+
+
+def secao(titulo: str, sub: str = "") -> tuple[QFrame, QVBoxLayout]:
+    f = QFrame(); f.setObjectName("cartao")
+    lay = QVBoxLayout(f); lay.setContentsMargins(18, 14, 18, 14)
+    t = QLabel(titulo); t.setObjectName("secao"); t.setWordWrap(True); lay.addWidget(t)
+    if sub:
+        s = QLabel(sub); s.setObjectName("subtitulo"); s.setWordWrap(True); lay.addWidget(s)
+    return f, lay
+
+
+# ====================================================================================================================
+class ConferenciaColunas(QDialog):
+    """Antes de importar: tipo de cada documento e coluna da planilha para cada campo (com os primeiros valores).
+    Só as colunas escolhidas vão para o banco do projeto."""
+
+    NAO_USAR = "(não usar)"
+
+    def __init__(self, pai, itens: list[dict], foco: dict | None = None):
+        super().__init__(pai)
+        self.setWindowTitle("Conferir colunas antes de importar")
+        self.resize(1320, 720)
+        from simulador.config import Configuracao
+        self.layouts = Configuracao().layouts()
+        self.itens = itens
+        self.det, self.trab = {}, {}
+        for i, it in enumerate(itens):
+            tipo = (it.get("tipos") or [it.get("provavel") or ""])[0]
+            self.trab[i] = dict(tipo=tipo, usar=bool(it.get("usar")) or it is foco or bool(tipo), modelo=len(it.get("tipos") or []) > 1,
+                                mapa=dict((it.get("mapeamento") or {}).get(tipo, {})), origem={})
+        lay = QVBoxLayout(self)
+        t = QLabel("Confira o tipo de cada documento e as colunas que serão importadas – só elas vão para o banco do projeto")
+        t.setObjectName("secao"); lay.addWidget(t)
+        leg = QLabel("✔ nome = coluna com o nome do modelo   ·   ≈ sugestão/conteúdo = identificada pelo sistema, confira   ·   "
+                     "✎ escolhida por você   ·   * obrigatória"); leg.setObjectName("subtitulo"); lay.addWidget(leg)
+        corpo = QSplitter()
+        self.lista = QTableWidget(len(itens), 3)
+        self.lista.setHorizontalHeaderLabels(["Arquivo", "Tipo", "Situação"])
+        self.lista.verticalHeader().setVisible(False)
+        self.lista.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.lista.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.lista.setColumnWidth(0, 230); self.lista.setColumnWidth(1, 80); self.lista.horizontalHeader().setStretchLastSection(True)
+        self.lista.itemSelectionChanged.connect(self._seleciona)
+        corpo.addWidget(self.lista)
+        dir_ = QWidget(); dl = QVBoxLayout(dir_); dl.setContentsMargins(10, 0, 0, 0)
+        cab = QHBoxLayout()
+        cab.addWidget(QLabel("<b>Tipo do documento:</b>"))
+        self.cb_tipo = QComboBox(); self.cb_tipo.addItems([TIPOS_DOC[t] for t in TIPOS_DOC] + ["Não usar"])
+        self.cb_tipo.activated.connect(self._troca_tipo)
+        cab.addWidget(self.cb_tipo)
+        b = QPushButton("Sugerir de novo"); b.clicked.connect(self._sugere_de_novo); cab.addWidget(b)
+        self.lbl_aba = QLabel(""); self.lbl_aba.setObjectName("subtitulo"); cab.addWidget(self.lbl_aba, 1)
+        dl.addLayout(cab)
+        self.grade = QTableWidget(0, 4)
+        self.grade.setHorizontalHeaderLabels(["Campo", "Coluna da planilha", "Identificada por", "Primeiros valores"])
+        self.grade.verticalHeader().setVisible(False)
+        self.grade.setColumnWidth(0, 250); self.grade.setColumnWidth(1, 250); self.grade.setColumnWidth(2, 120)
+        self.grade.horizontalHeader().setStretchLastSection(True)
+        dl.addWidget(self.grade)
+        corpo.addWidget(dir_)
+        corpo.setSizes([480, 840])
+        lay.addWidget(corpo, 1)
+        rod = QHBoxLayout()
+        self.lbl_resumo = QLabel(""); rod.addWidget(self.lbl_resumo, 1)
+        self.btn_ok = QPushButton("✔  Confirmar e importar"); self.btn_ok.setObjectName("primario"); self.btn_ok.clicked.connect(self.accept)
+        bc = QPushButton("Cancelar"); bc.clicked.connect(self.reject)
+        rod.addWidget(self.btn_ok); rod.addWidget(bc)
+        lay.addLayout(rod)
+        self.atual = None
+        self.show()
+        QApplication.processEvents()
+        self._carrega_todos()
+        alvo = next((i for i, it in enumerate(itens) if it is foco), 0)
+        if itens:
+            self.lista.selectRow(alvo)
+
+    # ---------------- dados
+    def _detalhe(self, i):
+        t = self.trab[i]
+        if not t["tipo"] or t["modelo"]:
+            return None
+        k = (i, t["tipo"])
+        if k not in self.det:
+            from simulador.reconhecimento import detalhar
+            try:
+                self.det[k] = detalhar(self.itens[i]["path"], t["tipo"], mapa_fixo={c: v for c, v in t["mapa"].items() if v} or None)
+            except Exception as e:  # noqa: BLE001
+                self.det[k] = dict(aba="", abas=0, cabecalho=[], amostra={}, mapa={}, origem={}, faltando=[], erro=str(e))
+            d = self.det[k]
+            if not any(t["mapa"].values()):
+                t["mapa"], t["origem"] = dict(d["mapa"]), dict(d["origem"])
+            else:
+                t["origem"] = {c: ("usuário" if t["mapa"].get(c) else o) for c, o in d["origem"].items()}
+        return self.det[k]
+
+    def _faltando(self, i):
+        t = self.trab[i]
+        if not t["usar"] or t["modelo"] or t["tipo"] not in self.layouts:
+            return []
+        campos = self.layouts[t["tipo"]]["campos"]
+        m = {c: v for c, v in t["mapa"].items() if v}
+        nome = (self.det.get((i, t["tipo"])) or {}).get("periodo_nome")
+        return [c for c, s in campos.items() if s.get("obrigatorio") and c not in m and s.get("alternativa") not in m
+                and not (c == "periodo" and nome)]
+
+    def _situacao(self, i):
+        t = self.trab[i]
+        if not t["usar"] or not t["tipo"]:
+            return "— não usar", TEXTO2
+        if t["modelo"]:
+            return "✔ planilha modelo", VERDE
+        d = self.det.get((i, t["tipo"])) or {}
+        if d.get("erro"):
+            return "✖ não abriu: " + d["erro"][:40], VERMELHO
+        falta = self._faltando(i)
+        if falta:
+            return "✖ falta: " + ", ".join(self.layouts[t["tipo"]]["campos"][c]["modelo"] for c in falta), VERMELHO
+        sug = sum(1 for c, o in t.get("origem", {}).items() if o in ("sugestão", "conteúdo") and t["mapa"].get(c))
+        return (f"≈ {sug} sugestão(ões) – confira", AMBAR) if sug else ("✔ ok", VERDE)
+
+    def _carrega_todos(self):
+        from simulador.reconhecimento import reconhecer
+        for i, it in enumerate(self.itens):
+            self.lista.setItem(i, 0, item_tab(os.path.basename(it["path"])))
+            self.lista.setItem(i, 2, item_tab("lendo…", cor=TEXTO2))
+            QApplication.processEvents()
+            t = self.trab[i]
+            if not it.get("mapeamento") and not t["modelo"]:
+                try:
+                    r = reconhecer(it["path"])
+                    novo = (r["tipos"] or [r.get("provavel") or ""])[0]
+                    if novo and novo != t["tipo"]:
+                        t.update(tipo=novo, mapa={}, origem={}, usar=True)
+                    t["modelo"] = len(r["tipos"]) > 1
+                except Exception:  # noqa: BLE001
+                    pass
+            self._detalhe(i)
+            self._linha(i)
+        self._resumo()
+
+    def _linha(self, i):
+        t = self.trab[i]
+        tipo = "Modelo" if t["modelo"] else (TIPOS_DOC.get(t["tipo"], "?") if t["usar"] and t["tipo"] else "—")
+        sit, cor = self._situacao(i)
+        self.lista.setItem(i, 1, item_tab(tipo))
+        self.lista.setItem(i, 2, item_tab(sit, cor=cor))
+
+    def _resumo(self):
+        usados = [i for i, t in self.trab.items() if t["usar"] and t["tipo"]]
+        pend = [i for i in usados if self._faltando(i) or (self.det.get((i, self.trab[i]["tipo"])) or {}).get("erro")]
+        txt = f"{len(usados)} documento(s) a importar" + (f"   ·   {len(pend)} com coluna obrigatória faltando" if pend else "")
+        self.lbl_resumo.setText(txt)
+        self.lbl_resumo.setStyleSheet(f"color: {VERMELHO if pend else TEXTO2};")
+        self.btn_ok.setEnabled(not pend)
+
+    # ---------------- painel de colunas
+    def _seleciona(self):
+        r = self.lista.currentRow()
+        if r < 0:
+            return
+        self.atual = r
+        t = self.trab[r]
+        self.cb_tipo.setCurrentText("Não usar" if not t["usar"] or not t["tipo"] else TIPOS_DOC.get(t["tipo"], ""))
+        self.cb_tipo.setEnabled(not t["modelo"])
+        self._desenha()
+
+    def _troca_tipo(self):
+        i = self.atual
+        if i is None:
+            return
+        t = self.trab[i]
+        novo = next((k for k, n in TIPOS_DOC.items() if n == self.cb_tipo.currentText()), "")
+        if not novo:
+            t["usar"] = False
+        else:
+            if novo != t["tipo"]:
+                t.update(tipo=novo, mapa=dict((self.itens[i].get("mapeamento") or {}).get(novo, {})), origem={})
+            t["usar"] = True
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                self._detalhe(i)
+            finally:
+                QApplication.restoreOverrideCursor()
+        self._linha(i); self._resumo(); self._desenha()
+
+    def _sugere_de_novo(self):
+        i = self.atual
+        if i is None or self.trab[i]["modelo"] or not self.trab[i]["tipo"]:
+            return
+        t = self.trab[i]
+        t["mapa"], t["origem"] = {}, {}
+        self.det.pop((i, t["tipo"]), None)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self._detalhe(i)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._linha(i); self._resumo(); self._desenha()
+
+    def _desenha(self):
+        i = self.atual
+        t = self.trab[i]
+        self.grade.setRowCount(0)
+        if t["modelo"] or not t["usar"] or not t["tipo"]:
+            self.lbl_aba.setText("Planilha no padrão do modelo: colunas lidas pelos nomes do modelo." if t["modelo"]
+                                 else "Documento fora da importação. Escolha o tipo para usar.")
+            return
+        d = self._detalhe(i)
+        if d.get("erro"):
+            self.lbl_aba.setText("Não consegui abrir o arquivo: " + d["erro"])
+            return
+        pn = d.get("periodo_arquivo")
+        txt = f"aba: {d['aba']}" + (f"  (de {d['abas']} abas; as demais com o mesmo cabeçalho também entram)" if d["abas"] > 1 else "")
+        if pn:
+            txt += f"   ·   período pelo nome: {mes_txt(pn['ini'])}" + (f" a {mes_txt(pn['fim'])}" if pn["fim"] != pn["ini"] else "")
+        self.lbl_aba.setText(txt)
+        campos = self.layouts[t["tipo"]]["campos"]
+        falta = set(self._faltando(i))
+        opcoes = [self.NAO_USAR] + d["cabecalho"]
+        self.grade.setRowCount(len(campos))
+        for r, (campo, spec) in enumerate(campos.items()):
+            nome = spec["modelo"] + (" *" if spec.get("obrigatorio") else "")
+            if spec.get("alternativa"):
+                nome += f"  (ou {campos[spec['alternativa']]['modelo']})"
+            self.grade.setItem(r, 0, item_tab(nome, cor=VERMELHO if campo in falta else None))
+            cb = QComboBox(); cb.addItems(opcoes)
+            cb.setCurrentText(t["mapa"].get(campo) or self.NAO_USAR)
+            cb.activated.connect(lambda _=None, c=campo, w=cb: self._escolhe(c, w.currentText()))
+            self.grade.setCellWidget(r, 1, cb)
+            col = t["mapa"].get(campo)
+            orig = t.get("origem", {}).get(campo, "") if col else ""
+            self.grade.setItem(r, 2, item_tab(ROTULO_ORIGEM.get(orig, ""), cor=AMBAR if orig in ("sugestão", "conteúdo") else TEXTO2))
+            vals = [v.strftime("%d/%m/%Y") if hasattr(v, "strftime") else str(v).strip()
+                    for v in d["amostra"].get(col, []) if v not in (None, "") and str(v) != "nan"][:3] if col else []
+            self.grade.setItem(r, 3, item_tab("  |  ".join(vals)[:80], cor=TEXTO2))
+
+    def _escolhe(self, campo, valor):
+        t = self.trab[self.atual]
+        col = "" if valor == self.NAO_USAR else valor
+        if col:
+            for k in [k for k, v in t["mapa"].items() if v == col and k != campo]:   # uma coluna serve a um campo só
+                t["mapa"][k] = ""
+                t["origem"].pop(k, None)
+        t["mapa"][campo] = col
+        t["origem"][campo] = "usuário"
+        self._linha(self.atual); self._resumo(); self._desenha()
+
+    def aplicar(self):
+        """Grava o tipo e as colunas confirmadas nos itens (chamado depois do aceite)."""
+        for i, t in self.trab.items():
+            it = self.itens[i]
+            if t["modelo"]:
+                it["usar"] = True
+                continue
+            if t["usar"] and t["tipo"]:
+                it["tipos"] = [t["tipo"]]
+                it["usar"] = True
+                campos = self.layouts[t["tipo"]]["campos"]
+                it.setdefault("mapeamento", {})[t["tipo"]] = {c: t["mapa"].get(c, "") or "" for c in campos}
+                it.pop("provavel", None)
+            else:
+                it["usar"] = False
+
+
+# ====================================================================================================================
+class SelecaoMeses(QDialog):
+    """Meses de VENDAS a simular, lidos do banco (instantâneo). As compras só servem de base de custo."""
+
+    def __init__(self, pai, pasta: str, doc_ids: list[int]):
+        super().__init__(pai)
+        self.setWindowTitle("Meses a processar")
+        self.resize(960, 600)
+        from simulador import documentos
+        r = documentos.resumo_meses(pasta, doc_ids)
+        sai = r[r["tipo"] == "saidas"].set_index("periodo")
+        ent = r[r["tipo"] == "entradas"].set_index("periodo")
+        meses_e = sorted(p for p in ent.index if len(p) == 7)
+        lay = QVBoxLayout(self)
+        t = QLabel("Escolha os meses de VENDAS a simular"); t.setObjectName("secao"); lay.addWidget(t)
+        cobre = (f"Compras no banco: {mes_txt(meses_e[0])} a {mes_txt(meses_e[-1])} ({fmt_int(ent['linhas'].sum())} linhas)"
+                 if meses_e else "Nenhuma compra no banco")
+        s = QLabel(cobre + " – servem só para levantar o custo das mercadorias vendidas: o custo de cada venda vem da compra do mesmo "
+                           "mês ou da mais recente antes dela.")
+        s.setObjectName("subtitulo"); s.setWordWrap(True); lay.addWidget(s)
+        self.meses = sorted(sai.index, key=lambda x: (x == "", x))
+        self.tab = QTableWidget(len(self.meses), 6)
+        self.tab.setHorizontalHeaderLabels(["Processar", "Mês", "Vendas (linhas)", "Receita bruta", "Compras no mês (linhas)", "Custo a partir de"])
+        self.tab.verticalHeader().setVisible(False)
+        for j, w in enumerate((80, 100, 130, 170, 170)):
+            self.tab.setColumnWidth(j, w)
+        self.tab.horizontalHeader().setStretchLastSection(True)
+        for i, p in enumerate(self.meses):
+            ck = QTableWidgetItem(); ck.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled); ck.setCheckState(Qt.Checked)
+            self.tab.setItem(i, 0, ck)
+            antes = [m for m in meses_e if m <= p] if p else []
+            origem = ("compras do próprio mês" if p in ent.index else
+                      (f"compra mais recente (até {mes_txt(antes[-1])})" if antes else "⚠ sem compra até este mês")) if p else "linhas sem data"
+            self.tab.setItem(i, 1, item_tab(mes_txt(p), negrito=True))
+            self.tab.setItem(i, 2, item_tab(fmt_int(sai.loc[p, "linhas"]), Qt.AlignRight))
+            self.tab.setItem(i, 3, item_tab(fmt_rs(float(sai.loc[p, "valor"] or 0)), Qt.AlignRight))
+            self.tab.setItem(i, 4, item_tab(fmt_int(ent.loc[p, "linhas"]) if p in ent.index else "", Qt.AlignRight))
+            self.tab.setItem(i, 5, item_tab(origem, cor=VERMELHO if origem.startswith("⚠") else None))
+        self.tab.itemChanged.connect(lambda *_: self._resumo())
+        lay.addWidget(self.tab, 1)
+        rod = QHBoxLayout()
+        b1 = QPushButton("Marcar todos"); b1.clicked.connect(lambda: self._todos(True))
+        b2 = QPushButton("Desmarcar todos"); b2.clicked.connect(lambda: self._todos(False))
+        self.lbl = QLabel("")
+        self.btn = QPushButton("▶  Processar meses marcados"); self.btn.setObjectName("primario"); self.btn.clicked.connect(self.accept)
+        bc = QPushButton("Cancelar"); bc.clicked.connect(self.reject)
+        for w in (b1, b2):
+            rod.addWidget(w)
+        rod.addWidget(self.lbl, 1); rod.addWidget(self.btn); rod.addWidget(bc)
+        lay.addLayout(rod)
+        self._resumo()
+
+    def _todos(self, v):
+        for i in range(self.tab.rowCount()):
+            self.tab.item(i, 0).setCheckState(Qt.Checked if v else Qt.Unchecked)
+
+    def marcados(self) -> list[str]:
+        return [p for i, p in enumerate(self.meses) if self.tab.item(i, 0).checkState() == Qt.Checked]
+
+    def _resumo(self):
+        n = len(self.marcados())
+        self.lbl.setText(f"{n} de {len(self.meses)} mês(es) marcados")
+        self.btn.setEnabled(n > 0)
+
+    def periodos(self) -> list[str] | None:
+        """None = todos os meses (sem filtro)."""
+        m = self.marcados()
+        return None if len(m) == len(self.meses) else [p for p in m if p]
+
+
+# ====================================================================================================================
+class Painel(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Simulador da Reforma Tributária – BMS")
+        if os.path.exists(ICONE):
+            self.setWindowIcon(QIcon(ICONE))
+        self.resize(1440, 900)
+        self.cfg = self._le_cfg()
+        self.proj, self.itens, self.resumo = None, [], None
+        self.fila_imp: deque = deque()
+        self.doc_importando = None
+        self.proc: QProcess | None = None
+        self.job, self.buffer = None, []
+        self._monta()
+        self._recarrega_projetos()
+        ultimo = self.cfg.get("ultimo_projeto")
+        alvo = next((p for p in self.projetos if p["id"] == ultimo), self.projetos[0] if self.projetos else None)
+        if alvo:
+            self.abre_projeto(alvo)
+        else:
+            self._atualiza()
+
+    # ---------------- montagem
+    def _monta(self):
+        raiz = QWidget(); self.setCentralWidget(raiz)
+        h = QHBoxLayout(raiz); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
+        lat = QFrame(); lat.setObjectName("lateral"); lat.setFixedWidth(250)
+        ll = QVBoxLayout(lat); ll.setContentsMargins(14, 16, 14, 14)
+        if os.path.exists(LOGO_BRANCO):
+            lg = QLabel(); lg.setPixmap(QPixmap(LOGO_BRANCO).scaledToWidth(150, Qt.SmoothTransformation)); ll.addWidget(lg)
+        t = QLabel("Simulador da Reforma\nTributária"); t.setStyleSheet(f"color: {GOLD}; font-weight: 700; font-size: 11pt;"); ll.addWidget(t)
+        ll.addSpacing(12)
+        ll.addWidget(QLabel("PROJETOS"))
+        self.lst_proj = QListWidget(); self.lst_proj.itemClicked.connect(self._clique_projeto); self.lst_proj.setWordWrap(True)
+        self.lst_proj.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); ll.addWidget(self.lst_proj, 1)
+        for txt, fn in (("+  Novo projeto", self.novo_projeto), ("Renomear", self.renomear_projeto), ("Excluir projeto", self.excluir_projeto)):
+            b = QPushButton(txt); b.clicked.connect(fn); ll.addWidget(b)
+        h.addWidget(lat)
+
+        dir_ = QWidget(); dl = QVBoxLayout(dir_); dl.setContentsMargins(0, 0, 0, 0); dl.setSpacing(0)
+        cab = QFrame(); cab.setObjectName("cabecalho"); cl = QHBoxLayout(cab); cl.setContentsMargins(22, 14, 22, 12)
+        tit = QVBoxLayout()
+        self.lbl_cliente = QLabel("Nenhum projeto aberto"); self.lbl_cliente.setObjectName("titulo")
+        self.lbl_sub = QLabel("Crie um projeto ou adicione as planilhas do cliente."); self.lbl_sub.setObjectName("subtitulo")
+        self.lbl_sub.setWordWrap(True); self.lbl_cliente.setMinimumWidth(10)
+        tit.addWidget(self.lbl_cliente); tit.addWidget(self.lbl_sub)
+        cl.addLayout(tit, 1)
+        self.passos = []
+        for i, n in enumerate(("Documentos", "Processar", "Resultado", "Exportar")):
+            lb = QLabel(f"{i + 1}  {n}"); lb.setStyleSheet("padding: 4px 10px; border-radius: 10px;")
+            cl.addWidget(lb); self.passos.append(lb)
+        dl.addWidget(cab)
+
+        self.abas = QTabWidget()
+        self.abas.addTab(self._aba_documentos(), "1 · Documentos")
+        self.aba_ben = QScrollArea(); self.aba_ben.setWidgetResizable(True); self.abas.addTab(self.aba_ben, "2 · Benefícios")
+        res = QWidget(); rl = QVBoxLayout(res); rl.setContentsMargins(0, 0, 0, 0)
+        self.aba_res = QScrollArea(); self.aba_res.setWidgetResizable(True); rl.addWidget(self.aba_res, 1)
+        rl.addWidget(self._barra_exportar())
+        self.abas.addTab(res, "3 · Resultado")
+        self.abas.addTab(self._aba_parametros(), "Parâmetros")
+        self.abas.addTab(self._aba_manual(), "Manual")
+        dl.addWidget(self.abas, 1)
+        h.addWidget(dir_, 1)
+
+    def _aba_documentos(self):
+        w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 14, 18, 14)
+        bar = QHBoxLayout()
+        for txt, fn, prim in (("📄  Adicionar arquivos…", self.add_arquivos, True), ("📁  Adicionar pasta…", self.add_pasta, False),
+                              ("Conferir colunas…", self.conferir, False), ("Importar pendentes", self.importar_pendentes, False),
+                              ("Remover selecionados", self.remover, False), ("📋  Planilhas modelo…", self.gerar_modelos, False)):
+            b = QPushButton(txt); b.clicked.connect(fn)
+            if prim:
+                b.setObjectName("primario")
+            bar.addWidget(b)
+        bar.addStretch(1)
+        lay.addLayout(bar)
+        chk = QFrame(); chk.setObjectName("cartao"); cl = QGridLayout(chk); cl.setContentsMargins(16, 10, 16, 10)
+        self.check = {}
+        for r, (tipo, rot, nec) in enumerate(CHECKLIST):
+            ic = QLabel("○"); ic.setStyleSheet("font-size: 14pt; font-weight: 700;")
+            cl.addWidget(ic, r, 0); cl.addWidget(QLabel(f"<b>{rot}</b>"), r, 1)
+            n = QLabel(nec); n.setStyleSheet(f"color: {VERMELHO if nec == 'OBRIGATÓRIO' else TEXTO2}; font-size: 8pt; font-weight: 700;")
+            cl.addWidget(n, r, 2)
+            d = QLabel(""); d.setObjectName("subtitulo"); cl.addWidget(d, r, 3)
+            self.check[tipo] = (ic, d)
+        cl.setColumnStretch(3, 1)
+        lay.addWidget(chk)
+        self.tab_docs = QTableWidget(0, 5)
+        self.tab_docs.setHorizontalHeaderLabels(["Usar", "Tipo", "Arquivo", "Situação no banco do projeto", "Origem"])
+        self.tab_docs.verticalHeader().setVisible(False)
+        self.tab_docs.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.tab_docs.setAlternatingRowColors(True)
+        for j, wd in enumerate((50, 90, 300, 330)):
+            self.tab_docs.setColumnWidth(j, wd)
+        self.tab_docs.horizontalHeader().setStretchLastSection(True)
+        self.tab_docs.itemChanged.connect(self._usar_mudou)
+        self.tab_docs.cellDoubleClicked.connect(self._duplo_clique)
+        lay.addWidget(self.tab_docs, 3)
+        acoes = QHBoxLayout()
+        self.btn_processar = QPushButton("▶  Processar"); self.btn_processar.setObjectName("primario"); self.btn_processar.clicked.connect(self.processar)
+        acoes.addWidget(self.btn_processar)
+        acoes.addWidget(QLabel("  Política do cClassTrib:"))
+        self.cb_pol = QComboBox(); self.cb_pol.addItems(list(POLITICAS.values())); self.cb_pol.activated.connect(lambda *_: (self._salva(), self._atualiza()))
+        acoes.addWidget(self.cb_pol)
+        acoes.addStretch(1)
+        self.status = QLabel(""); self.status.setObjectName("subtitulo"); self.status.setMaximumWidth(420); acoes.addWidget(self.status)
+        self.barra = QProgressBar(); self.barra.setFixedWidth(220); self.barra.setRange(0, 100); acoes.addWidget(self.barra)
+        lay.addLayout(acoes)
+        self.log = QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumBlockCount(5000)
+        lay.addWidget(self.log, 2)
+        return w
+
+    def _barra_exportar(self):
+        f = QFrame(); f.setObjectName("cartao"); lay = QGridLayout(f); lay.setContentsMargins(18, 10, 18, 10)
+        lay.addWidget(QLabel("<b>Exportar para:</b>"), 0, 0)
+        self.ed_pasta = QLineEdit(self.cfg.get("pasta_saida", PASTA)); lay.addWidget(self.ed_pasta, 0, 1)
+        b = QPushButton("Escolher…"); b.clicked.connect(self.escolhe_pasta); lay.addWidget(b, 0, 2)
+        lay.addWidget(QLabel("<b>Arquivo:</b>"), 1, 0)
+        self.ed_nome = QLineEdit(nome_relatorio("Cliente")); lay.addWidget(self.ed_nome, 1, 1)
+        acoes = QHBoxLayout()
+        self.btn_exportar = QPushButton("⤓  Exportar Excel"); self.btn_exportar.setObjectName("primario"); self.btn_exportar.clicked.connect(self.exportar)
+        acoes.addWidget(self.btn_exportar)
+        self.ck_pptx = QCheckBox("Também gerar a apresentação (PowerPoint)"); self.ck_pptx.setChecked(True); acoes.addWidget(self.ck_pptx)
+        self.ck_csv = QCheckBox("Também gerar os CSVs"); acoes.addWidget(self.ck_csv)
+        self.btn_abrir = QPushButton("Abrir relatório"); self.btn_abrir.clicked.connect(lambda: self._abrir((self.proj or {}).get("ultimo_relatorio")))
+        acoes.addWidget(self.btn_abrir)
+        bp = QPushButton("Abrir pasta"); bp.clicked.connect(lambda: self._abrir(self.ed_pasta.text())); acoes.addWidget(bp)
+        acoes.addStretch(1)
+        self.status_exp = QLabel(""); self.status_exp.setObjectName("subtitulo"); self.status_exp.setMaximumWidth(420); acoes.addWidget(self.status_exp)
+        lay.addLayout(acoes, 2, 0, 1, 3)
+        lay.setColumnStretch(1, 1)
+        return f
+
+    def _aba_parametros(self):
+        w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 14, 18, 14)
+        t = QLabel("Parâmetros da simulação (pasta config/)"); t.setObjectName("secao"); lay.addWidget(t)
+        s = QLabel("Abra no Excel, altere e salve (separador ;). O painel avisa que o resultado ficou desatualizado; processe de novo.")
+        s.setObjectName("subtitulo"); lay.addWidget(s)
+        tab = QTableWidget(len(PARAMETROS), 3)
+        tab.setHorizontalHeaderLabels(["Arquivo", "O que define", ""])
+        tab.verticalHeader().setVisible(False)
+        tab.setColumnWidth(0, 260); tab.setColumnWidth(1, 700)
+        for i, (arq, nome, desc) in enumerate(PARAMETROS):
+            tab.setItem(i, 0, item_tab(nome, negrito=True)); tab.setItem(i, 1, item_tab(desc))
+            b = QPushButton("Abrir"); b.clicked.connect(lambda _=None, a=arq: self._abrir(os.path.join(PASTA, "config", a)))
+            tab.setCellWidget(i, 2, b)
+        tab.resizeRowsToContents()
+        lay.addWidget(tab); lay.addStretch(1)
+        return w
+
+    def _aba_manual(self):
+        tb = QTextBrowser(); tb.setOpenExternalLinks(True)
+        h = [f"<h2 style='color:{NAVY}'>Como usar</h2>",
+             "<ol><li><b>Adicionar arquivos ou pasta:</b> o painel reconhece o tipo (nome do arquivo, colunas e CFOP) e abre a conferência "
+             "das colunas, com os primeiros valores. Confirme ou troque; <b>só as colunas escolhidas vão para o banco do projeto</b>, "
+             "uma vez. O arquivo original não é copiado nem apagado.</li>"
+             "<li><b>Processar:</b> escolha os meses de <b>vendas</b> a simular. As compras servem só para o custo das mercadorias "
+             "vendidas (compra do mês ou a mais recente antes dela).</li>"
+             "<li><b>Benefícios e Resultado:</b> enquadramento, projeção 2025–2033, DRE e cobertura de custo.</li>"
+             "<li><b>Exportar:</b> Excel e apresentação em PowerPoint.</li></ol>",
+             f"<h3 style='color:{NAVY}'>Documentos</h3><ul>"]
+        for d in MANUAL_DOCS:
+            h.append(f"<li><b>{d[0]}</b> ({d[1]}) – {d[2]}. {d[3]}</li>")
+        h.append(f"</ul><h3 style='color:{NAVY}'>Política do cClassTrib</h3><ul>" + "".join(f"<li>{x}</li>" for x in MANUAL_POLITICAS) + "</ul>")
+        h.append(f"<h3 style='color:{NAVY}'>Projetos</h3><ul>" + "".join(f"<li>{x}</li>" for x in MANUAL_PROJETOS) + "</ul>")
+        h.append(f"<h3 style='color:{NAVY}'>Dicas</h3><ul>" + "".join(f"<li>{x}</li>" for x in MANUAL_DICAS) + "</ul>")
+        tb.setHtml("".join(h))
+        return tb
+
+    # ---------------- configuração local
+    @staticmethod
+    def _le_cfg():
+        try:
+            with open(CONFIG_QT, encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _grava_cfg(self):
+        try:
+            with open(CONFIG_QT, "w", encoding="utf-8") as f:
+                json.dump(self.cfg, f, ensure_ascii=False, indent=1)
+        except OSError:
+            pass
+
+    # ---------------- projetos
+    def _recarrega_projetos(self):
+        self.projetos = lista_projetos()
+        self.lst_proj.clear()
+        for p in self.projetos:
+            it = QListWidgetItem(p.get("nome", p["id"])); it.setData(Qt.UserRole, p["id"])
+            self.lst_proj.addItem(it)
+            if self.proj and p["id"] == self.proj["id"]:
+                self.lst_proj.setCurrentItem(it)
+
+    def _clique_projeto(self, item):
+        if self._ocupado():
+            return
+        pid = item.data(Qt.UserRole)
+        p = next((x for x in self.projetos if x["id"] == pid), None)
+        if p and (not self.proj or p["id"] != self.proj["id"]):
+            self.abre_projeto(p)
+
+    def abre_projeto(self, proj):
+        self._carregando = True
+        self.proj = proj
+        self.itens, sumiram = itens_do_projeto(proj)
+        pol = POLITICA_LEGADA.get(proj.get("politica"), proj.get("politica"))
+        self.cb_pol.setCurrentText(POLITICAS.get(pol, POLITICAS["sistema"]))
+        self.ed_pasta.setText(proj.get("pasta_saida") or self.cfg.get("pasta_saida", PASTA))
+        self.ed_nome.setText(proj.get("nome_arquivo") or nome_relatorio(proj["nome"]))
+        self._le_resumo()
+        self._carregando = False
+        self.cfg["ultimo_projeto"] = proj["id"]; self._grava_cfg()
+        self.log.clear()
+        self._log(f"Projeto aberto: {proj['nome']} ({len(self.itens)} documento(s))")
+        for s in sumiram:
+            self._log(f"  ! documento não encontrado, retirado: {s}")
+        self._recarrega_projetos()
+        self._atualiza()
+
+    def novo_projeto(self):
+        if self._ocupado():
+            return
+        nome, ok = QInputDialog.getText(self, "Novo projeto", "Nome do cliente:")
+        if ok:
+            self.abre_projeto(cria_projeto(nome.strip() or "Novo projeto"))
+
+    def renomear_projeto(self):
+        if not self.proj:
+            return
+        nome, ok = QInputDialog.getText(self, "Renomear projeto", "Nome do cliente:", text=self.proj["nome"])
+        if ok and nome.strip():
+            if self.ed_nome.text() == nome_relatorio(self.proj["nome"]):
+                self.ed_nome.setText(nome_relatorio(nome.strip()))
+            self.proj["nome"] = nome.strip()
+            self._salva(); self._recarrega_projetos(); self._atualiza()
+
+    def excluir_projeto(self):
+        if not self.proj or self._ocupado():
+            return
+        if QMessageBox.question(self, "Excluir projeto", f"Excluir o projeto \"{self.proj['nome']}\" e o banco com os dados importados?\n\n"
+                                "Os arquivos originais e os relatórios exportados NÃO são apagados.") != QMessageBox.Yes:
+            return
+        import shutil
+        shutil.rmtree(pasta_projeto(self.proj), ignore_errors=True)
+        self.proj, self.itens, self.resumo = None, [], None
+        self._recarrega_projetos()
+        if self.projetos:
+            self.abre_projeto(self.projetos[0])
+        else:
+            self._atualiza()
+
+    def _salva(self):
+        if getattr(self, "_carregando", False) or not self.proj:
+            return
+        p = self.proj
+        p["itens"] = [{k: v for k, v in dict(it, arquivo=os.path.basename(it["path"])).items() if k != "path"} for it in self.itens]
+        p["politica"] = self._politica()
+        p["pasta_saida"] = self.ed_pasta.text()
+        p["nome_arquivo"] = self.ed_nome.text()
+        grava_projeto(p)
+
+    def _politica(self):
+        return next((k for k, v in POLITICAS.items() if v == self.cb_pol.currentText()), "sistema")
+
+    # ---------------- documentos
+    def add_arquivos(self):
+        ps, _ = QFileDialog.getOpenFileNames(self, "Planilhas do cliente", self.cfg.get("pasta_entrada", PASTA),
+                                            "Planilhas (*.xlsx *.xlsm *.xls *.csv *.txt);;Todos os arquivos (*.*)")
+        if ps:
+            self.cfg["pasta_entrada"] = os.path.dirname(ps[0]); self._grava_cfg()
+            self._carrega(ps)
+
+    def add_pasta(self):
+        p = QFileDialog.getExistingDirectory(self, "Pasta com as planilhas do cliente", self.cfg.get("pasta_entrada", PASTA))
+        if not p:
+            return
+        self.cfg["pasta_entrada"] = p; self._grava_cfg()
+        ps = [os.path.join(r, f) for r, _, fs in os.walk(p) for f in fs if os.path.splitext(f)[1].lower() in EXTENSOES and not f.startswith("~$")]
+        if ps:
+            self._carrega(ps)
+        else:
+            QMessageBox.information(self, "Pasta vazia", "Nenhuma planilha (.xlsx, .xls, .csv) nessa pasta.")
+
+    def _carrega(self, paths):
+        if self._ocupado():
+            return
+        if not self.proj:
+            nome, ok = QInputDialog.getText(self, "Novo projeto", "Nome do cliente:")
+            if not ok:
+                return
+            self.abre_projeto(cria_projeto(nome.strip() or "Novo projeto"))
+        ja = {os.path.normcase(it.get("origem", "")) for it in self.itens}
+        novos = [p for p in paths if os.path.normcase(p) not in ja]
+        itens = []
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for i, p in enumerate(novos, 1):
+                self.status.setText(f"Reconhecendo {i}/{len(novos)}: {os.path.basename(p)[:50]}")
+                QApplication.processEvents()
+                it = classifica(p)
+                it["origem"] = p
+                it["usar"] = bool(it["tipos"]) or bool(it.get("provavel"))
+                itens.append(it)
+                self._log(f"  {os.path.basename(p)}: {self._rotulo_tipo(it)}  ·  {it['obs']}")
+        finally:
+            QApplication.restoreOverrideCursor()
+            self.status.setText("")
+        if len(paths) > len(novos):
+            self._log(f"{len(paths) - len(novos)} arquivo(s) já estavam no projeto.")
+        if itens:
+            self._confere_e_importa(itens, novos=True)
+
+    def _confere_e_importa(self, itens, novos=False):
+        dlg = ConferenciaColunas(self, itens, foco=itens[0])
+        if dlg.exec() != QDialog.Accepted:
+            return
+        dlg.aplicar()
+        if novos:
+            self.itens.extend(itens)
+        self._importa_itens(itens)
+
+    def conferir(self):
+        sel = self._selecionados() or list(self.itens)
+        if sel and not self._ocupado():
+            self._confere_e_importa(sel)
+
+    def _duplo_clique(self, r, c):
+        if c == 0 or self._ocupado():
+            return
+        self._confere_e_importa([self.itens[self._linha_item[r]]])
+
+    def importar_pendentes(self):
+        pend = [it for it in self.itens if it.get("tipos") and it.get("usar") and not it.get("doc_ids")]
+        if not pend:
+            QMessageBox.information(self, "Importar", "Não há documentos pendentes de importação.")
+            return
+        self._importa_itens(pend)
+
+    def _importa_itens(self, itens, forcar=False):
+        """Registra no dados.db e põe na fila de importação cada documento conferido (só o que mudou)."""
+        from simulador import documentos
+        pasta = pasta_projeto(self.proj)
+        for it in itens:
+            if not it.get("usar") or not it.get("tipos"):
+                continue
+            for tipo in it["tipos"]:
+                mapa = (it.get("mapeamento") or {}).get(tipo, {})
+                ja = (it.get("doc_ids") or {}).get(tipo)
+                if ja is not None and not forcar and (it.get("importado_com") or {}).get(tipo) == mapa:
+                    continue
+                if ja is not None:
+                    documentos.remover(pasta, ja)
+                if not os.path.exists(it["path"]):
+                    self._log(f"  ! arquivo não encontrado: {it['path']}")
+                    continue
+                doc = documentos.registrar(pasta, it["path"], tipo, mapa)
+                it.setdefault("doc_ids", {})[tipo] = doc
+                it.setdefault("importado_com", {})[tipo] = mapa
+                self.fila_imp.append((doc, os.path.basename(it["path"]), tipo))
+        self._salva(); self._atualiza()
+        self._importa_proximo()
+
+    def _importa_proximo(self):
+        if self._ocupado() or not self.fila_imp:
+            return
+        doc, nome, tipo = self.fila_imp.popleft()
+        self.doc_importando = doc
+        self._log(f"Importando {nome} ({TIPOS_DOC.get(tipo, tipo)}) para o banco do projeto…")
+        self._inicia("importar", ["-m", "simulador.tarefas", "importar", pasta_projeto(self.proj), str(doc)])
+
+    def remover(self):
+        if self._ocupado():
+            return
+        alvo = self._selecionados()
+        if not alvo:
+            QMessageBox.information(self, "Remover", "Selecione na lista o(s) documento(s) a remover.")
+            return
+        nomes = "\n".join(f"• {os.path.basename(it['path'])}" for it in alvo[:8])
+        if QMessageBox.question(self, "Remover documentos", f"Remover {len(alvo)} documento(s) do projeto e os dados deles do banco?\n\n{nomes}\n\n"
+                                "Os arquivos originais não são apagados.") != QMessageBox.Yes:
+            return
+        from simulador import documentos
+        for it in alvo:
+            for d in (it.get("doc_ids") or {}).values():
+                documentos.remover(pasta_projeto(self.proj), d)
+            if dentro_do_projeto(self.proj, it["path"]):    # cópia de projetos antigos
+                try:
+                    os.remove(it["path"])
+                except OSError:
+                    pass
+        ids = {id(x) for x in alvo}
+        self.itens = [it for it in self.itens if id(it) not in ids]
+        self._salva(); self._atualiza()
+
+    def gerar_modelos(self):
+        p = QFileDialog.getExistingDirectory(self, "Onde salvar as planilhas modelo (vazias)", self.cfg.get("pasta_modelos", PASTA))
+        if not p:
+            return
+        self.cfg["pasta_modelos"] = p; self._grava_cfg()
+        from simulador.modelo import gerar_modelos_na_pasta
+        arqs = gerar_modelos_na_pasta(p)
+        self._log("Planilhas modelo gravadas:\n" + "\n".join(f"  {a}" for a in arqs))
+        self._abrir(p)
+
+    def _selecionados(self):
+        return [self.itens[self._linha_item[r.row()]] for r in self.tab_docs.selectionModel().selectedRows()] if self.itens else []
+
+    def _usar_mudou(self, item):
+        if getattr(self, "_desenhando", False) or item.column() != 0:
+            return
+        it = self.itens[self._linha_item[item.row()]]
+        it["usar"] = item.checkState() == Qt.Checked
+        self._salva(); self._atualiza()
+
+    @staticmethod
+    def _rotulo_tipo(it):
+        return " + ".join(TIPOS_DOC[t] for t in it["tipos"]) if it.get("tipos") else "Não reconhecido"
+
+    def _situacao_docs(self):
+        try:
+            from simulador import documentos
+            d = documentos.listar(pasta_projeto(self.proj))
+            return {int(r.doc_id): (r.situacao, int(r.linhas or 0)) for r in d.itertuples()}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _obs_item(self, it, sit):
+        if not it.get("tipos"):
+            return (it.get("obs") or "Não reconhecido") + " – duplo clique para indicar o tipo e as colunas", VERMELHO
+        ids = list((it.get("doc_ids") or {}).values())
+        if not ids:
+            return "não importado – duplo clique para conferir as colunas e importar", AMBAR
+        partes, cor = [], VERDE
+        for d in ids:
+            st, n = sit.get(d, ("?", 0))
+            if d == self.doc_importando:
+                partes.append("importando…"); cor = AMBAR
+            elif any(x[0] == d for x in self.fila_imp):
+                partes.append("na fila de importação"); cor = AMBAR
+            elif st == "importado":
+                partes.append(f"✔ importado – {fmt_int(n)} linhas")
+            else:
+                partes.append(st); cor = VERMELHO
+        return "  ·  ".join(partes), cor
+
+    # ---------------- estado
+    def _assinatura(self):
+        docs = sorted([os.path.basename(it["path"]), bool(it.get("usar")), list(it.get("tipos") or [])]
+                      + [json.dumps(it.get("doc_ids") or {}, sort_keys=True), json.dumps(it.get("mapeamento") or {}, sort_keys=True)]
+                      for it in self.itens)
+        return dict(docs=docs, politica=self._politica(), parametros=assinatura_parametros(), periodos=(self.proj or {}).get("periodos", []))
+
+    def _processado_atual(self):
+        pr = (self.proj or {}).get("processado")
+        return bool(pr and self.resumo and pr.get("assinatura") == self._assinatura())
+
+    def _le_resumo(self):
+        self.resumo = None
+        if self.proj:
+            try:
+                with open(os.path.join(pasta_projeto(self.proj), "resumo.json"), encoding="utf-8") as f:
+                    self.resumo = json.load(f)
+            except Exception:  # noqa: BLE001
+                self.resumo = None
+
+    def _atualiza(self):
+        self._desenhando = True
+        sit = self._situacao_docs() if self.proj else {}
+        ordem = {t: i for i, t in enumerate(TIPOS_DOC)}
+        idx = sorted(range(len(self.itens)), key=lambda i: (ordem.get((self.itens[i].get("tipos") or ["z"])[0], 9), self.itens[i]["path"]))
+        self._linha_item = idx
+        self.tab_docs.setRowCount(len(idx))
+        for r, i in enumerate(idx):
+            it = self.itens[i]
+            ck = QTableWidgetItem(); ck.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            ck.setCheckState(Qt.Checked if it.get("usar") else Qt.Unchecked)
+            self.tab_docs.setItem(r, 0, ck)
+            self.tab_docs.setItem(r, 1, item_tab(self._rotulo_tipo(it), negrito=True))
+            self.tab_docs.setItem(r, 2, item_tab(os.path.basename(it["path"])))
+            txt, cor = self._obs_item(it, sit)
+            self.tab_docs.setItem(r, 3, item_tab(txt, cor=cor))
+            self.tab_docs.setItem(r, 4, item_tab(it.get("origem") or it["path"], cor=TEXTO2))
+        self._desenhando = False
+        if self.proj:
+            self.lbl_cliente.setText(self.proj["nome"])
+            pr = self.proj.get("processado")
+            sub = f"{len(self.itens)} documento(s), {sum(1 for it in self.itens if it.get('usar'))} em uso   ·   política: {POLITICAS[self._politica()].lower()}"
+            if pr:
+                per = self.proj.get("periodos") or []
+                sub += f"   ·   processado em {data_iso_br(pr['em'])}" + (f" ({len(per)} mês(es))" if per else " (todos os meses)")
+            self.lbl_sub.setText(sub)
+        else:
+            self.lbl_cliente.setText("Nenhum projeto aberto")
+            self.lbl_sub.setText("Crie um projeto ou adicione as planilhas do cliente.")
+        for tipo, (ic, det) in self.check.items():
+            lst = [it for it in self.itens if tipo in (it.get("tipos") or []) and it.get("usar")]
+            imp = [it for it in lst if (it.get("doc_ids") or {}).get(tipo) is not None]
+            if lst:
+                ic.setText("✔" if len(imp) == len(lst) else "…"); ic.setStyleSheet(f"font-size: 14pt; font-weight: 700; color: {VERDE if len(imp) == len(lst) else AMBAR};")
+                det.setText(f"{len(lst)} arquivo(s), {len(imp)} importado(s) para o banco")
+            elif tipo in OBRIGATORIOS:
+                ic.setText("✖"); ic.setStyleSheet(f"font-size: 14pt; font-weight: 700; color: {VERMELHO};")
+                det.setText("Falta — sem ele não há simulação.")
+            else:
+                ic.setText("–"); ic.setStyleSheet(f"font-size: 14pt; color: {TEXTO2};")
+                det.setText("Opcional — sem ele, o sistema enquadra cada item pela NCM das vendas.")
+        self._atualiza_passos()
+
+    def _atualiza_passos(self):
+        docs = all(any(t in (it.get("tipos") or []) and it.get("usar") and (it.get("doc_ids") or {}).get(t) is not None
+                       for it in self.itens) for t in OBRIGATORIOS)
+        proc = self._processado_atual()
+        exp = proc and bool((self.proj or {}).get("exportado_em")) and self.proj["exportado_em"] >= self.proj["processado"]["em"]
+        feitos = [docs, proc, proc, exp]
+        atual = feitos.index(False) if False in feitos else None
+        for i, lb in enumerate(self.passos):
+            nome = ("Documentos", "Processar", "Resultado", "Exportar")[i]
+            if feitos[i]:
+                lb.setText(f"✔  {nome}"); lb.setStyleSheet(f"padding: 4px 10px; border-radius: 10px; background: #E3F1E9; color: {VERDE}; font-weight: 700;")
+            elif i == atual:
+                lb.setText(f"{i + 1}  {nome}"); lb.setStyleSheet(f"padding: 4px 10px; border-radius: 10px; background: {NAVY}; color: white; font-weight: 700;")
+            else:
+                lb.setText(f"{i + 1}  {nome}"); lb.setStyleSheet(f"padding: 4px 10px; border-radius: 10px; background: #E9EDF3; color: {TEXTO2};")
+        estado = (id(self.resumo), proc)
+        if estado != getattr(self, "_mostrado", None):
+            self._mostrado = estado
+            self._mostra_beneficios()
+            self._mostra_resultado()
+
+    # ---------------- processar e exportar
+    def processar(self):
+        if not self.proj or self._ocupado():
+            return
+        pend = [os.path.basename(it["path"]) for it in self.itens if it.get("usar") and it.get("tipos") and not it.get("doc_ids")]
+        if self.fila_imp or pend:
+            QMessageBox.information(self, "Processar", "Há documentos ainda não importados para o banco do projeto"
+                                    + (":\n\n" + "\n".join("• " + n for n in pend[:8]) if pend else " (importação em andamento).")
+                                    + "\n\nConclua a importação ('Importar pendentes') antes de processar.")
+            return
+        ids = [d for it in self.itens if it.get("usar") for d in (it.get("doc_ids") or {}).values()]
+        if not ids:
+            QMessageBox.information(self, "Processar", "Adicione e importe as planilhas de Entradas e Saídas.")
+            return
+        dlg = SelecaoMeses(self, pasta_projeto(self.proj), ids)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        periodos = dlg.periodos()
+        from pathlib import Path
+        from simulador.tarefas import encerrar, processamento_em_andamento
+        outro = processamento_em_andamento(Path(pasta_projeto(self.proj)))
+        if outro:
+            if QMessageBox.question(self, "Processamento anterior ainda rodando",
+                                    f"Há um processamento deste projeto ainda rodando (processo {outro['pid']}, iniciado em "
+                                    f"{outro.get('inicio', '?')}).\n\nSe ele terminar depois, grava resultados antigos.\n\n"
+                                    "Encerrar o processamento anterior e processar de novo?") != QMessageBox.Yes:
+                return
+            encerrar(Path(pasta_projeto(self.proj)))
+            self._log(f"Processamento anterior encerrado (processo {outro['pid']}).")
+        self.proj["periodos"] = periodos or []
+        self._salva()
+        self._assin_proc = self._assinatura()
+        self.log.clear()
+        self._log(f"Processando {self.proj['nome']}" + (f" – meses: {', '.join(mes_txt(p) for p in periodos)}" if periodos else " – todos os meses") + "…")
+        args = ["-m", "simulador.tarefas", "processar", pasta_projeto(self.proj)]
+        if periodos:
+            args += ["--periodos", ",".join(periodos)]
+        self._inicia("processar", args)
+
+    def exportar(self):
+        if not self.proj or self._ocupado():
+            return
+        if not self._processado_atual():
+            QMessageBox.information(self, "Exportar", "Processe o projeto antes de exportar (o resultado está desatualizado ou não existe).")
+            return
+        pasta, nome = self.ed_pasta.text().strip(), self.ed_nome.text().strip()
+        if not pasta or not os.path.isdir(pasta):
+            QMessageBox.warning(self, "Exportar", "Escolha uma pasta de saída que exista.")
+            return
+        if not nome.lower().endswith(".xlsx"):
+            nome += ".xlsx"; self.ed_nome.setText(nome)
+        self._destino = os.path.join(pasta, nome)
+        self.cfg["pasta_saida"] = pasta; self._grava_cfg(); self._salva()
+        args = ["-m", "simulador.tarefas", "exportar", pasta_projeto(self.proj), self._destino]
+        if self.ck_csv.isChecked():
+            args.append("--csv")
+        if self.ck_pptx.isChecked():
+            args.append("--pptx")
+        self._log(f"Exportando {self._destino}…")
+        self._inicia("exportar", args)
+
+    def escolhe_pasta(self):
+        p = QFileDialog.getExistingDirectory(self, "Onde salvar o relatório", self.ed_pasta.text() or PASTA)
+        if p:
+            self.ed_pasta.setText(p); self._salva()
+
+    # ---------------- processo separado (QProcess)
+    def _ocupado(self):
+        return self.proc is not None and self.proc.state() != QProcess.NotRunning
+
+    def _inicia(self, job, args):
+        self.job, self.buffer = job, []
+        self.btn_processar.setEnabled(False); self.btn_exportar.setEnabled(False)
+        self.barra.setValue(0)
+        (self.status_exp if job == "exportar" else self.status).setText({"processar": "Processando…", "exportar": "Exportando…",
+                                                                         "importar": "Importando…"}[job])
+        self.proc = QProcess(self)
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("PYTHONIOENCODING", "utf-8")
+        env.insert("PYTHONPATH", SRC + os.pathsep + env.value("PYTHONPATH", ""))
+        self.proc.setProcessEnvironment(env)
+        self.proc.setWorkingDirectory(PASTA)
+        self.proc.setProcessChannelMode(QProcess.MergedChannels)
+        self.proc.readyReadStandardOutput.connect(self._le_saida)
+        self.proc.finished.connect(self._fim)
+        self.proc.start(python_console(), args)
+        self._atualiza()
+
+    def _le_saida(self):
+        dados = bytes(self.proc.readAllStandardOutput()).decode("utf-8", errors="replace")
+        for linha in dados.splitlines():
+            if linha.startswith("## "):
+                _, pct, texto = (linha.rstrip() + "  ").split(" ", 2)
+                try:
+                    self.barra.setValue(int(float(pct)))
+                except ValueError:
+                    pass
+                (self.status_exp if self.job == "exportar" else self.status).setText(texto.strip())
+                self._log(texto.strip())
+            elif linha.strip():
+                self.buffer.append(linha)
+                self._log(linha)
+
+    def _fim(self, rc, _status=None):
+        self._le_saida()
+        job = self.job
+        self.proc = None
+        self.btn_processar.setEnabled(True); self.btn_exportar.setEnabled(True)
+        if job == "importar":
+            self.doc_importando = None
+            self.status.setText("Importado." if rc == 0 else "A importação falhou — veja o log.")
+            self.barra.setValue(0 if rc else 100)
+            self._atualiza()
+            if self.fila_imp:
+                self._importa_proximo()
+            elif rc != 0:
+                QMessageBox.critical(self, "Importar", "\n".join(self.buffer[-3:]) or "A importação falhou.")
+        elif job == "processar":
+            if rc == 0:
+                from painel_reforma import _agora
+                self.proj["processado"] = dict(em=_agora(), assinatura=self._assin_proc)
+                self._salva(); self._le_resumo()
+                self.status.setText("Processado.")
+                self._atualiza()
+                self.abas.setCurrentIndex(2)
+            else:
+                self.status.setText("O processamento parou — veja o log.")
+                QMessageBox.critical(self, "Processar", "O processamento não terminou. Veja o motivo no log.\n\n" + "\n".join(self.buffer[-3:]))
+        elif job == "exportar":
+            if rc == 0 and os.path.exists(self._destino):
+                from painel_reforma import _agora
+                self.proj["ultimo_relatorio"] = self._destino
+                self.proj["exportado_em"] = _agora()
+                self._salva(); self._atualiza()
+                apr = os.path.splitext(self._destino)[0] + ".pptx"
+                extra = f"\n\nApresentação:\n{apr}" if self.ck_pptx.isChecked() and os.path.exists(apr) else ""
+                self.status_exp.setText(f"Exportado: {os.path.basename(self._destino)}")
+                if QMessageBox.question(self, "Exportar", f"Relatório gravado:\n{self._destino}{extra}\n\nAbrir agora?") == QMessageBox.Yes:
+                    self._abrir(self._destino)
+                    if extra:
+                        self._abrir(apr)
+            else:
+                self.status_exp.setText("A exportação falhou — veja o log.")
+                QMessageBox.critical(self, "Exportar", "\n".join(self.buffer[-3:]) or "A exportação falhou.")
+
+    # ---------------- abas de resultado
+    def _faixa_estado(self, lay) -> bool:
+        if not self.proj or not self.resumo:
+            a = QLabel("Ainda não há resultado: importe os documentos e clique em Processar."); a.setObjectName("aviso")
+            lay.addWidget(a)
+            return False
+        if not self._processado_atual():
+            a = QLabel("⚠ O resultado abaixo é de um processamento anterior: documentos, colunas, meses, política ou parâmetros mudaram. "
+                       "Processe de novo."); a.setObjectName("aviso"); a.setWordWrap(True)
+            lay.addWidget(a)
+        return True
+
+    def _area(self, scroll: QScrollArea) -> QVBoxLayout:
+        w = QWidget(); w.setMinimumWidth(10); lay = QVBoxLayout(w); lay.setContentsMargins(20, 16, 20, 16); lay.setSpacing(14)
+        scroll.setWidget(w)
+        return lay
+
+    def _mostra_beneficios(self):
+        lay = self._area(self.aba_ben)
+        if not self._faixa_estado(lay):
+            lay.addStretch(1); return
+        B = self.resumo["beneficios"]; k = B["kpis"]
+        linha = QHBoxLayout()
+        linha.addWidget(kpi("Itens analisados", fmt_int(B["itens"]), f"faturamento {fmt_rs(B['faturamento'])}"))
+        for chave, rot, alerta in (("oportunidades", "Oportunidades", False), ("riscos", "Riscos", True),
+                                   ("inconsistencias", "Inconsistências", True), ("pendencias", "Pendências", True)):
+            linha.addWidget(kpi(rot, fmt_int(k[chave]["itens"]), f"{fmt_rs(k[chave]['faturamento'])} de faturamento",
+                                alerta=alerta and k[chave]["itens"] > 0))
+        lay.addLayout(linha)
+        f, l = secao("Situação dos itens", "Enquadramento do cClassTrib nos Anexos da LC 214/2025. Política usada: "
+                     + POLITICAS.get(self.resumo.get("politica", ""), ""))
+        l.addWidget(tabela([("Situação", 460), ("Itens", 100), ("Faturamento", 180), ("% do faturamento", 140)],
+                           [[s["descricao_situacao"], fmt_int(s["itens"]), fmt_rs(s["faturamento"]), fmt_pct(s["pct"])] for s in B["situacoes"]],
+                           direita={1, 2, 3}))
+        lay.addWidget(f)
+        d = B["destaques"]
+        f, l = secao("Itens para revisar", f"Os {len(d)} itens fora de 'OK' com maior faturamento (lista completa no Excel, aba Benefícios).")
+        if d:
+            l.addWidget(tabela([("Item", 80), ("Descrição", 260), ("NCM", 90), ("Faturamento", 130), ("Situação", 280), ("O que revisar", 300)],
+                               [[x["item"], x["descricao"], x["ncm"], fmt_rs(x["faturamento"]), x["descricao_situacao"], x["mensagem"]] for x in d],
+                               direita={3}, altura_max=520))
+        else:
+            l.addWidget(QLabel("Nenhum item fora de 'OK'."))
+        lay.addWidget(f); lay.addStretch(1)
+
+    def _mostra_resultado(self):
+        lay = self._area(self.aba_res)
+        if not self._faixa_estado(lay):
+            lay.addStretch(1); return
+        R = self.resumo
+        anos = {a["ano"]: a for a in R["anos"]}
+        a0, a1 = R["ano_base"], R["ano_final"]
+        base_, fim = anos[a0], anos[a1]
+        per = R.get("periodos_selecionados") or []
+        info = QLabel(f"Meses de vendas simulados: {', '.join(mes_txt(p) for p in per) if per else 'todos os meses importados'}   ·   "
+                      f"processado em {data_iso_br(R['gerado_em'])} ({fmt_num(R['segundos'], 1)} s)")
+        info.setObjectName("subtitulo"); info.setWordWrap(True); lay.addWidget(info)
+        linha = QHBoxLayout()
+        var = fim["variacao_lucro_vs_base"]
+        linha.addWidget(kpi(f"Lucro bruto {a1} x {a0}", fmt_rs(var),
+                            f"{fmt_pct(var / base_['lucro_bruto'], sinal=True) if base_['lucro_bruto'] else '–'} sobre {a0}", alerta=var < 0))
+        for ano in sorted({a0, 2027, a1} & set(anos)):
+            linha.addWidget(kpi(f"Margem bruta {ano}", fmt_pct(anos[ano]["margem_bruta"]), f"carga c/ IS {fmt_pct(anos[ano]['carga_com_is'])}",
+                                alerta=(anos[ano]["margem_bruta"] or 0) < 0))
+        linha.addWidget(kpi(f"Preço p/ manter lucro {a1}", fmt_pct(fim["variacao_teorica_preco"], sinal=True), f"variação teórica vs {a0}"))
+        lay.addLayout(linha)
+        f, l = secao("Lucro bruto e margem por ano", "Barras: lucro bruto (preço ao consumidor constante). Linha dourada: margem bruta.")
+        l.addWidget(GraficoAnos([(a["ano"], a["lucro_bruto"], a["margem_bruta"]) for a in R["anos"]]))
+        lay.addWidget(f)
+        f, l = secao("Projeção ano a ano")
+        l.addWidget(tabela([("Ano", 60), ("Receita bruta", 150), ("Lucro bruto", 150), ("Margem", 90), ("Tributo a recolher", 150),
+                            ("Imposto Seletivo", 140), ("Carga c/ IS", 100), (f"Lucro vs {a0}", 150), ("Preço p/ manter lucro", 150)],
+                           [[a["ano"], fmt_rs(a["receita_bruta"]), fmt_rs(a["lucro_bruto"]), fmt_pct(a["margem_bruta"]), fmt_rs(a["tributo_recolher"]),
+                             fmt_rs(a["imposto_seletivo"]), fmt_pct(a["carga_com_is"]), fmt_rs(a["variacao_lucro_vs_base"]),
+                             fmt_pct(a["variacao_teorica_preco"], sinal=True)] for a in R["anos"]],
+                           direita=set(range(1, 9))))
+        lay.addWidget(f)
+        for dim, titulo, rot in (("grupo", "Por grupo de cClassTrib", "Grupo"), ("uf", "Por UF", "UF"), ("categoria_is", "Imposto Seletivo", "Categoria")):
+            linhas = R["dimensoes"].get(dim) or []
+            if not linhas:
+                continue
+            f, l = secao(titulo, f"{a0} x {a1}. Tipo mercadológico e item a item no Excel.")
+            l.addWidget(tabela([(rot, 260), (f"Receita bruta {a0}", 150), (f"Margem {a0}", 100), (f"Margem {a1}", 100), (f"Carga {a0}", 100),
+                                (f"Carga {a1}", 100), (f"Lucro {a1} x {a0}", 150)],
+                               [[x["chave"], fmt_rs(x["receita_bruta"]), fmt_pct(x["margem_base"]), fmt_pct(x["margem_final"]), fmt_pct(x["carga_base"]),
+                                 fmt_pct(x["carga_final"]), fmt_rs(x["variacao"])] for x in linhas],
+                               direita=set(range(1, 7)), cores=[x["variacao"] or 0 for x in linhas]))
+            lay.addWidget(f)
+        tot = sum(c["receita_bruta"] for c in R["custo"]) or 1
+        f, l = secao("Cobertura de custo", "De onde veio o custo de cada venda: compra do mês ou a mais recente antes dela. Sem compra: fora da margem.")
+        l.addWidget(tabela([("Origem do custo", 380), ("Linhas de venda", 140), ("Receita bruta", 160), ("% da receita", 110)],
+                           [[c["status_custo"], fmt_int(c["linhas"]), fmt_rs(c["receita_bruta"]), fmt_pct(c["receita_bruta"] / tot)] for c in R["custo"]],
+                           direita={1, 2, 3}))
+        lay.addWidget(f)
+        dre = R["dre"]
+        f, l = secao("DRE, composição do CMV e apuração fiscal", "As linhas de conferência devem dar zero.")
+        linhas, negrito = [], []
+        for x in dre["linhas"]:
+            pct = "%" in x["linha"]
+            linhas.append([x["linha"]] + ["" if v is None else (fmt_pct(v) if pct else fmt_num(v)) for v in x["valores"]])
+            negrito.append(all(v is None for v in x["valores"]) or x["linha"].startswith("(="))
+        l.addWidget(tabela([("Linha", 340)] + [(str(a), 120) for a in dre["anos"]], linhas, direita=set(range(1, len(dre["anos"]) + 1)), negrito=negrito))
+        lay.addWidget(f); lay.addStretch(1)
+
+    # ---------------- utilidades
+    def _log(self, txt):
+        self.log.appendPlainText(txt.rstrip("\n"))
+
+    @staticmethod
+    def _abrir(p):
+        if p and os.path.exists(p):
+            os.startfile(p)  # noqa: S606 – abre no programa padrão do Windows
+
+    def closeEvent(self, ev):
+        if self._ocupado():
+            if QMessageBox.question(self, "Sair", "Há uma tarefa em andamento. Encerrar mesmo assim?") != QMessageBox.Yes:
+                ev.ignore(); return
+            self.proc.kill()
+        self._salva()
+        ev.accept()
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setStyleSheet(QSS)
+    if os.path.exists(ICONE):
+        app.setWindowIcon(QIcon(ICONE))
+    w = Painel()
+    w.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
