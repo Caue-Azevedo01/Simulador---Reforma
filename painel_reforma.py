@@ -1486,7 +1486,26 @@ class Painel(tk.Tk):
                     ao_confirmar=self._processar_confirmado)
 
     def _processar_confirmado(self):
-        """Depois da conferência dos documentos: importa e processa."""
+        """Depois da conferência dos documentos: importa e processa (antes, confere se há processamento anterior rodando)."""
+        try:
+            from pathlib import Path as _P
+            from simulador.tarefas import encerrar, processamento_em_andamento
+            outro = processamento_em_andamento(_P(pasta_projeto(self.proj)))
+        except Exception:  # noqa: BLE001
+            outro = None
+        if outro:
+            if not messagebox.askyesno(
+                    "Processamento anterior ainda rodando",
+                    f"Há um processamento deste projeto ainda rodando (processo {outro['pid']}, iniciado em {outro.get('inicio', '?')}), "
+                    "provavelmente de uma janela do painel que foi fechada.\n\nSe ele terminar depois, grava resultados antigos.\n\n"
+                    "Encerrar o processamento anterior e processar de novo?", icon="warning"):
+                return
+            self.config(cursor="watch"); self.update_idletasks()
+            try:
+                encerrar(_P(pasta_projeto(self.proj)))
+            finally:
+                self.config(cursor="")
+            self._log(f"Processamento anterior encerrado (processo {outro['pid']}).\n")
         faltam = [TIPOS_DOC[t] for t in OBRIGATORIOS if not any(t in it["tipos"] and it["usar"] for it in self.itens)]
         if faltam:
             messagebox.showwarning("Faltam documentos", "Faltam: " + ", ".join(faltam))
@@ -1505,6 +1524,10 @@ class Painel(tk.Tk):
             self.status.config(text="Processado.")
             self._atualiza()
             self.nb.select(self.aba_res)
+        elif rc == 6:   # outro processamento do projeto começou entre a conferência e o início deste
+            self.status.config(text="Há outro processamento deste projeto rodando.")
+            self.barra.config(value=0)
+            messagebox.showwarning("Processar", "Há outro processamento deste projeto rodando. Clique em Processar de novo para encerrá-lo.")
         else:
             self.status.config(text="O processamento parou — veja o log.")
             self.barra.config(value=0)

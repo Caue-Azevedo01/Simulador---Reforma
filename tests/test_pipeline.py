@@ -339,3 +339,20 @@ def test_loja_com_digito_verificador_rms():
     assert tirou and novo.tolist() == ["1", "2", "3", "4", "6", "12", "31", "1"]
     simples = pd.Series(["16", "13", "3", "44", "211", "25", "7"])      # NFC-e / Consinco: códigos sem DAC ficam como estão
     assert tira_dac_loja(simples)[1] is False
+
+
+def test_trava_de_processamento(tmp_path):
+    """Outro processamento do mesmo projeto rodando: processar recusa (código 6) e 'encerrar' finaliza o anterior."""
+    import json as _json
+    import subprocess as _sp
+    from simulador import tarefas
+    outro = _sp.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        (tmp_path / "projeto.json").write_text(_json.dumps(dict(nome="T", itens=[])), encoding="utf-8")
+        (tmp_path / tarefas.TRAVA).write_text(_json.dumps(dict(pid=outro.pid, inicio="agora")), encoding="utf-8")
+        assert tarefas.processamento_em_andamento(tmp_path)["pid"] == outro.pid
+        assert tarefas.processar(tmp_path) == 6
+        assert tarefas.encerrar(tmp_path) == 0
+        assert outro.wait(timeout=10) is not None and tarefas.processamento_em_andamento(tmp_path) is None
+    finally:
+        outro.kill()

@@ -11,6 +11,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -90,7 +93,115 @@ def montar_resumo(con, ben: pd.DataFrame, importacao: dict, politica: str, segun
         dimensoes=dims, custo=_registros(custo), dre=dict(anos=sorted(int(a) for a in dre["ano"].unique()), linhas=linhas_dre))
 
 
+TRAVA = "processando.json"   # processamento em andamento no projeto: {"pid", "inicio"}
+
+
+def processo_vivo(pid: int) -> bool:
+    """O processo (Windows) ainda está rodando?"""
+    if not pid:
+        return False
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
+    import ctypes
+    k = ctypes.windll.kernel32
+    h = k.OpenProcess(0x1000, False, int(pid))          # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return False
+    try:
+        cod = ctypes.c_ulong()
+        return bool(k.GetExitCodeProcess(h, ctypes.byref(cod))) and cod.value == 259   # STILL_ACTIVE
+    finally:
+        k.CloseHandle(h)
+
+
+def _processos_do_projeto(pasta: Path) -> list[dict]:
+    """Processos 'simulador.tarefas processar <pasta>' rodando (inclusive de versões sem trava ou de um painel já fechado)."""
+    if os.name != "nt":
+        return []
+    cmd = ("Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | "
+           "Select-Object ProcessId, CreationDate, CommandLine | ConvertTo-Json -Compress")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=20)
+        dados = json.loads(r.stdout or "[]")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    dados = dados if isinstance(dados, list) else [dados]
+    alvo = os.path.normcase(str(pasta.resolve()))
+    achados = []
+    for d in dados:
+        linha = os.path.normcase(str(d.get("CommandLine") or ""))
+        if "simulador.tarefas" in linha and " processar " in linha and alvo in linha and d.get("ProcessId") != os.getpid():
+            m = re.search(r"\d{10,}", str(d.get("CreationDate") or ""))      # /Date(1793203481876)/ = ms desde 1970
+            inicio = datetime.fromtimestamp(int(m.group()) / 1000).strftime("%d/%m %H:%M") if m else "?"
+            achados.append(dict(pid=d["ProcessId"], inicio=inicio))
+    return achados
+
+
+def processamento_em_andamento(pasta: Path) -> dict | None:
+    """Outro processamento deste projeto ainda rodando (pela trava ou pela linha de comando), ou None."""
+    try:
+        t = json.loads((pasta / TRAVA).read_text(encoding="utf-8"))
+        if t.get("pid") != os.getpid() and processo_vivo(int(t.get("pid") or 0)):
+            return t
+    except (OSError, ValueError):
+        pass
+    outros = _processos_do_projeto(pasta)
+    return outros[0] if outros else None
+
+
+def encerrar(pasta: Path) -> int:
+    """Encerra o processamento anterior do projeto (o da trava) e o que ele abriu."""
+    n = 0
+    while n < 10:
+        t = processamento_em_andamento(pasta)
+        if not t:
+            break
+        subprocess.run(["taskkill", "/PID", str(t["pid"]), "/T", "/F"], capture_output=True)
+        for _ in range(20):
+            if not processo_vivo(int(t["pid"])):
+                break
+            time.sleep(0.25)
+        print(f"Processamento anterior encerrado (processo {t['pid']}, iniciado em {t.get('inicio', '?')}).")
+        n += 1
+    (pasta / TRAVA).unlink(missing_ok=True)
+    if not n:
+        print("Nenhum processamento em andamento neste projeto.")
+    _limpa_temporarios(pasta)
+    return 0
+
+
+def _limpa_temporarios(pasta: Path) -> None:
+    """Apaga bancos temporários de processamentos anteriores; o que estiver preso fica para a próxima vez."""
+    for f in pasta.glob("simulador.novo*.db*"):
+        try:
+            f.unlink()
+        except OSError:
+            pass
+
+
 def processar(pasta: Path) -> int:
+    outro = processamento_em_andamento(pasta)
+    if outro:
+        print(f"ERRO: OUTRO_PROCESSAMENTO – já há um processamento deste projeto rodando (processo {outro['pid']}, "
+              f"iniciado em {outro.get('inicio', '?')}).")
+        return 6
+    (pasta / TRAVA).write_text(json.dumps(dict(pid=os.getpid(), inicio=datetime.now().strftime("%d/%m %H:%M"))), encoding="utf-8")
+    try:
+        return _processar(pasta)
+    finally:
+        try:
+            t = json.loads((pasta / TRAVA).read_text(encoding="utf-8"))
+            if t.get("pid") == os.getpid():
+                (pasta / TRAVA).unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
+
+
+def _processar(pasta: Path) -> int:
     t0 = time.time()
     proj = json.loads((pasta / "projeto.json").read_text(encoding="utf-8"))
     arqs = _arquivos(pasta, proj)
@@ -100,9 +211,8 @@ def processar(pasta: Path) -> int:
         return 2
     # O banco é recriado a cada processamento (o projeto é a fonte, o banco é derivado). Grava num banco NOVO e só troca pelo
     # atual no fim, com sucesso: se falhar no meio, o banco e o resumo anteriores continuam íntegros e coerentes entre si.
-    novo = pasta / "simulador.novo.db"
-    for sufixo in ("", "-wal", "-shm"):
-        Path(str(novo) + sufixo).unlink(missing_ok=True)
+    _limpa_temporarios(pasta)
+    novo = pasta / f"simulador.novo.{os.getpid()}.db"      # nome próprio: um temporário preso por outro processo não bloqueia
     con = banco.conectar(novo); cfg = Configuracao()
     importacao = {}
     for i, (tipo, lista) in enumerate((t, l) for t, l in arqs.items() if l):
@@ -146,7 +256,14 @@ def processar(pasta: Path) -> int:
     atual = pasta / "simulador.db"
     for sufixo in ("-wal", "-shm"):
         Path(str(atual) + sufixo).unlink(missing_ok=True)
-    novo.replace(atual)                       # troca atômica do banco…
+    for tentativa in range(10):               # troca atômica do banco (o banco atual pode estar sendo lido numa exportação)
+        try:
+            novo.replace(atual)
+            break
+        except PermissionError:
+            if tentativa == 9:
+                raise
+            time.sleep(1)
     for sufixo in ("-wal", "-shm"):
         Path(str(novo) + sufixo).unlink(missing_ok=True)
     tmp = pasta / "resumo.json.tmp"
@@ -192,12 +309,18 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("processar"); p.add_argument("pasta")
     e = sub.add_parser("exportar"); e.add_argument("pasta"); e.add_argument("destino"); e.add_argument("--csv", action="store_true")
+    k = sub.add_parser("encerrar"); k.add_argument("pasta")
     e.add_argument("--pptx", action="store_true", help="gera também a apresentação em PowerPoint (mesmo nome, .pptx)")
     a = ap.parse_args()
     try:
-        rc = processar(Path(a.pasta)) if a.cmd == "processar" else exportar(Path(a.pasta), Path(a.destino), a.csv, a.pptx)
+        if a.cmd == "processar":
+            rc = processar(Path(a.pasta))
+        elif a.cmd == "encerrar":
+            rc = encerrar(Path(a.pasta))
+        else:
+            rc = exportar(Path(a.pasta), Path(a.destino), a.csv, a.pptx)
     except PermissionError as ex:
-        print(f"ERRO: arquivo em uso – feche-o no Excel e tente de novo ({ex.filename})")
+        print(f"ERRO: arquivo em uso por outro programa (Excel ou outro processamento) – feche-o e tente de novo ({ex.filename})")
         rc = 5
     sys.exit(rc)
 
