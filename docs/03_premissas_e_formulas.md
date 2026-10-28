@@ -102,13 +102,27 @@ pc_unit     = Σ (PIS + COFINS)    ÷ Σ quantidade
 pcnc_unit   = Σ (PIS + COFINS) dos CSTs sem crédito ÷ Σ quantidade
 ```
 
-**Hierarquia de busca por linha de venda:**
+**Período das vendas e período das compras.** As **Saídas definem o período do trabalho** (o combinado com o cliente, ex.: jan–dez/2025).
+As **Entradas** trazem também meses **anteriores** a esse período, porque a mercadoria vendida num mês pode ter sido comprada antes.
 
-| Ordem | Chave | Status gravado | Quando se aplica |
-|---|---|---|---|
-| 1 | loja + item | `Loja + Item` | Há compra do item na própria loja |
-| 2 | item | `Só item (média da empresa)` | Lojas abastecidas por transferência de CD |
-| — | nenhuma | `Sem custo – fora da análise` | Não há compra localizada. A linha sai da simulação e aparece na cobertura de custo do Passo 3 |
+**Custo de cada venda (mês M):**
+1. Compras do **próprio mês M**.
+2. Sem compra do item no mês M, **volta mês a mês** (M-1, M-2, …) até a **entrada mais recente** do item. Compras posteriores à venda não
+   entram. O parâmetro `custo_janela_meses` limita quantos meses voltar (0 = sem limite).
+3. Em cada mês, a média da **loja + item**; sem compra da loja, a **média do item na empresa** naquele mês (lojas abastecidas por CD).
+   Entre os dois níveis vence o **mês mais recente**; no mesmo mês, loja + item.
+
+| Status gravado | Quando se aplica |
+|---|---|
+| `Loja + Item – mês da venda` / `– 1 a 3 meses antes` / `– 4 a 12 meses antes` / `– mais de 12 meses antes` | Compra da própria loja |
+| `Só item (média da empresa) – …` (mesmas faixas) | Lojas abastecidas por transferência de CD |
+| `… – sem data (média de todas as compras)` | Venda ou compras sem data: média de todas as compras importadas |
+| `Sem custo – fora da análise` | Nenhuma compra localizada. A linha sai da simulação e aparece na cobertura de custo |
+
+A tabela `custos_saidas` guarda também `meses_antes` (meses entre a compra usada e a venda).
+
+**UF da loja:** se as Saídas não trazem a UF do estabelecimento (a coluna de UF do cliente não serve), o sistema usa a UF da loja nas
+Entradas e, sem ela, o parâmetro `uf_padrao`.
 
 ## 7. Valores por linha no período-base
 

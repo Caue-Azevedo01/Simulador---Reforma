@@ -5,7 +5,10 @@ Regras (docs/03_premissas_e_formulas.md, itens 5 e 6):
 - arquivo bruto do ERP (com Valor Contábil): custo e crédito calculados pelas premissas do estudo (ver `premissas_entradas`);
 - custo médio ponderado pela quantidade, por chave, para: valor líquido (sem ICMS, IPI, PIS/COFINS), ICMS, IPI,
   PIS/COFINS total e PIS/COFINS de CST sem crédito (config/cst_pis_cofins.csv);
-- hierarquia de busca: loja + item  →  item (média da empresa, para lojas abastecidas por transferência de CD);
+- custo da venda do mês M = compras do mês M; sem compra no mês, volta mês a mês até a entrada mais recente do item
+  (por isso as Entradas trazem meses ANTERIORES ao período das vendas). Em cada mês: loja + item → item (média da empresa,
+  para lojas abastecidas por transferência de CD); vence o mês mais recente. Limite opcional: custo_janela_meses;
+- venda ou compra sem data: média de todas as compras (loja + item → item);
 - linha sem compra localizada fica "Sem custo – fora da análise" (aparece na cobertura de custo).
 Tudo vetorizado (groupby/merge do pandas), sem laço linha a linha.
 """
@@ -61,42 +64,102 @@ def premissas_entradas(e: pd.DataFrame, uf_loja: dict[str, str], aliq_uf: dict[s
     return e
 
 
+def _mes(periodo: pd.Series) -> pd.Series:
+    """'AAAA-MM' -> número do mês (ano*12 + mês); vazio ou inválido -> NaN."""
+    p = periodo.fillna("").astype(str)
+    ok = p.str.fullmatch(r"\d{4}-\d{2}")
+    return pd.Series(np.where(ok, pd.to_numeric(p.str[:4], errors="coerce") * 12 + pd.to_numeric(p.str[5:7], errors="coerce") - 1, np.nan),
+                     index=periodo.index)
+
+
+def _faixa(meses_antes: float) -> str:
+    if meses_antes == 0:
+        return "mês da venda"
+    if meses_antes <= 3:
+        return "1 a 3 meses antes"
+    if meses_antes <= 12:
+        return "4 a 12 meses antes"
+    return "mais de 12 meses antes"
+
+
+def custo_por_mes(s: pd.DataFrame, e: pd.DataFrame, janela: int = 0) -> pd.DataFrame:
+    """Custo de cada venda pela compra mais recente até o mês da venda.
+
+    Para a venda do mês M: compras do próprio mês M; se não houver, volta mês a mês (M-1, M-2, …) até a entrada mais recente
+    do item, até `janela` meses (0 = sem limite). Em cada mês vale a média da loja + item; sem compra da loja, a média do item
+    na empresa naquele mês. Entre os dois níveis, vence o mês mais recente (empate: loja + item).
+    Devolve, por id de venda: métricas unitárias, status e meses entre a compra e a venda.
+    """
+    s = s.assign(mes=_mes(s["periodo"]))
+    e = e.assign(mes=_mes(e["periodo"]))
+    chaves = s.loc[s["mes"].notna(), ["loja", "item", "mes"]].drop_duplicates().sort_values("mes")
+    ed = e[e["mes"].notna()]
+    melhores = []
+    for chave, rotulo in HIERARQUIA:
+        if ed.empty or chaves.empty:
+            break
+        m = _medias(ed, chave + ["mes"])
+        m = m[m["custo_unit"] > 0].rename(columns={"mes": "mes_compra"}).sort_values("mes_compra")
+        m["mes_compra_k"] = m["mes_compra"]
+        x = pd.merge_asof(chaves, m, left_on="mes", right_on="mes_compra_k", by=chave, direction="backward",
+                          tolerance=janela if janela > 0 else None)
+        x["nivel"] = rotulo
+        melhores.append(x.drop(columns=["mes_compra_k"]))
+    if not melhores:
+        return pd.DataFrame(columns=["id", "status_custo", "meses_antes"] + METRICAS)
+    tudo = pd.concat(melhores, ignore_index=True)
+    tudo = tudo[tudo["mes_compra"].notna()]
+    tudo["ordem"] = tudo["nivel"].map({r: i for i, (_, r) in enumerate(HIERARQUIA)})
+    # o mês mais recente vence; no mesmo mês, loja + item antes da média da empresa
+    tudo = tudo.sort_values(["mes_compra", "ordem"], ascending=[False, True]).drop_duplicates(["loja", "item", "mes"])
+    tudo["meses_antes"] = tudo["mes"] - tudo["mes_compra"]
+    tudo["status_custo"] = tudo["nivel"] + " – " + tudo["meses_antes"].map(_faixa)
+    r = s[["id", "loja", "item", "mes"]].merge(tudo[["loja", "item", "mes", "status_custo", "meses_antes"] + METRICAS],
+                                               on=["loja", "item", "mes"], how="inner")
+    return r.drop(columns=["loja", "item", "mes"])
+
+
 def calcular_custos(con, cfg: Configuracao) -> pd.DataFrame:
     e = banco.ler(con, "SELECT loja, item, periodo, cfop, cst_cofins, quantidade, vl_liquido, icms, ipi, pis_cofins, "
                        "uf, vl_contabil, cst_icms, aliq_icms, icms_st FROM entradas")
     uf_loja = dict(con.execute("SELECT loja, MAX(uf) FROM saidas WHERE uf <> '' GROUP BY loja").fetchall())
+    uf_padrao = str(cfg.gerais().get("uf_padrao", "") or "").strip().upper()
+    if uf_padrao:
+        e["uf"] = e["uf"].fillna("").where(e["uf"].fillna("") != "", e["loja"].map(uf_loja).fillna(uf_padrao))
     e = premissas_entradas(e, uf_loja, cfg.aliquota_icms_uf(), bool(cfg.gerais_num("icms_st_retido_credita", 0)))
     janela = int(cfg.gerais_num("custo_janela_meses", 0))
-    if janela > 0:   # só compras de até N meses antes do início das vendas até o fim delas (notas sem data continuam)
-        p0, p1 = con.execute("SELECT MIN(periodo), MAX(periodo) FROM saidas WHERE periodo NOT IN ('', 'INVALIDO')").fetchone()
-        if p0:
-            n0 = int(p0[:4]) * 12 + int(p0[5:7]) - 1 - janela
-            ini = f"{n0 // 12:04d}-{n0 % 12 + 1:02d}"
-            sem_data = e["periodo"].isna() | e["periodo"].isin(["", "INVALIDO"])
-            e = e[sem_data | ((e["periodo"] >= ini) & (e["periodo"] <= p1))]
     cfops = set(cfg.cfop_compras()["cfop"].map(lambda x: str(int(x))))
     sem_cred = set(cfg.cst_pis_cofins().query("gera_credito == 0")["cst"].map(lambda x: str(int(x))))
     e = e[e["cfop"].isin(cfops) & (e["vl_liquido"] > 0) & (e["quantidade"] > 0)].copy()
     e["pc_sem_credito"] = np.where(e["cst_cofins"].isin(sem_cred), e["pis_cofins"], 0.0)
-    s = banco.ler(con, "SELECT id, loja, item, quantidade FROM saidas")
+    s = banco.ler(con, "SELECT id, loja, item, quantidade, periodo FROM saidas")
     s["status_custo"] = ""
+    s["meses_antes"] = np.nan
     for m in METRICAS:
         s[m] = np.nan
+    # 1. compra do mês da venda ou a mais recente antes dela
+    x = custo_por_mes(s, e, janela).set_index("id")
+    idx = s.index[s["id"].isin(x.index)]
+    for c in METRICAS + ["status_custo", "meses_antes"]:
+        s.loc[idx, c] = s.loc[idx, "id"].map(x[c]).values
+    # 2. venda ou compras sem data: média de todas as compras (critério anterior), só para o que ficou sem custo
     for chave, rotulo in HIERARQUIA:
         falta = s["status_custo"] == ""
         if not falta.any() or e.empty:
             break
-        x = s.loc[falta, ["id"] + chave].merge(_medias(e, chave), on=chave, how="left")
-        x = x[x["custo_unit"].notna() & (x["custo_unit"] > 0)].set_index("id")
-        idx = s.index[s["id"].isin(x.index)]
+        y = s.loc[falta, ["id"] + chave].merge(_medias(e, chave), on=chave, how="left")
+        y = y[y["custo_unit"].notna() & (y["custo_unit"] > 0)].set_index("id")
+        ix = s.index[s["id"].isin(y.index) & falta]
         for m in METRICAS:
-            s.loc[idx, m] = s.loc[idx, "id"].map(x[m]).values
-        s.loc[idx, "status_custo"] = rotulo
+            s.loc[ix, m] = s.loc[ix, "id"].map(y[m]).values
+        s.loc[ix, "status_custo"] = rotulo + " – sem data (média de todas as compras)"
     s.loc[s["status_custo"] == "", "status_custo"] = "Sem custo – fora da análise"
     q = s["quantidade"]
     out = pd.DataFrame({"saida_id": s["id"], "status_custo": s["status_custo"],
                         "cliq": s["custo_unit"] * q, "ci": s["icms_unit"] * q, "ipi": s["ipi_unit"] * q,
-                        "pcnc": s["pcnc_unit"] * q, "cpc": (s["pc_unit"] - s["pcnc_unit"]) * q}).fillna(0.0)
+                        "pcnc": s["pcnc_unit"] * q, "cpc": (s["pc_unit"] - s["pcnc_unit"]) * q})
+    out = out.fillna({c: 0.0 for c in ("cliq", "ci", "ipi", "pcnc", "cpc")})
+    out["meses_antes"] = s["meses_antes"].values
     out["com_custo"] = (~out["status_custo"].str.startswith("Sem custo")).astype(int)
     banco.gravar(con, "custos_saidas", out, substituir=True)
     con.execute("CREATE INDEX IF NOT EXISTS ix_custos_id ON custos_saidas(saida_id)")

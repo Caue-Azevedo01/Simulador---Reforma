@@ -472,6 +472,9 @@
         ],
         "palavras": [
           [
+            "VLRICMS"
+          ],
+          [
             "ICM",
             "VAL"
           ],
@@ -641,6 +644,9 @@
         ],
         "palavras": [
           [
+            "VLRIPI"
+          ],
+          [
             "IPI",
             "VAL"
           ],
@@ -691,6 +697,12 @@
         ],
         "palavras": [
           [
+            "VLRPIS"
+          ],
+          [
+            "VLRPISCALC"
+          ],
+          [
             "PIS",
             "VAL"
           ],
@@ -738,6 +750,12 @@
           "COFINS"
         ],
         "palavras": [
+          [
+            "VLRCOFINS"
+          ],
+          [
+            "VLRCOFINSCALC"
+          ],
           [
             "COF",
             "VAL"
@@ -917,10 +935,10 @@
       },
       "uf": {
         "modelo": "UF",
-        "obrigatorio": true,
+        "obrigatorio": false,
         "tipo": "texto",
         "exemplo": "BA",
-        "descricao": "Estado da loja (visão por estado)",
+        "descricao": "UF do estabelecimento que vendeu (não a do cliente). Opcional: sem ela, vale a UF da loja nas Entradas ou o parâmetro uf_padrao",
         "aliases": [
           "Estado",
           "UF"
@@ -1175,6 +1193,12 @@
           [
             "VALOR",
             "TOTAL"
+          ],
+          [
+            "VLRCONTABIL"
+          ],
+          [
+            "CONTABIL"
           ]
         ],
         "excluir": [
@@ -1227,6 +1251,9 @@
           "ICMS"
         ],
         "palavras": [
+          [
+            "VLRICMS"
+          ],
           [
             "ICM",
             "VAL"
@@ -1287,6 +1314,9 @@
         ],
         "palavras": [
           [
+            "VLRIPI"
+          ],
+          [
             "IPI",
             "VAL"
           ],
@@ -1336,6 +1366,12 @@
         "alternativa": "pis_cofins",
         "palavras": [
           [
+            "VLRPIS"
+          ],
+          [
+            "VLRPISCALC"
+          ],
+          [
             "PIS",
             "VAL"
           ],
@@ -1382,6 +1418,12 @@
         ],
         "alternativa": "pis_cofins",
         "palavras": [
+          [
+            "VLRCOFINS"
+          ],
+          [
+            "VLRCOFINSCALC"
+          ],
           [
             "COF",
             "VAL"

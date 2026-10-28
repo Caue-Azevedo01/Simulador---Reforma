@@ -5,5 +5,6 @@ politica_cclasstrib;sistema;sistema (enquadramento pela NCM) | informado | infor
 fator_anualizacao;1;Valores da DRE: 1 = total do período importado, ANUAL = projeta 12 meses (12 dividido pelos meses da base), MENSAL = média por mês, ou um número
 sep_csv;PONTO_E_VIRGULA;Separador dos CSV exportados (PONTO_E_VIRGULA, VIRGULA ou TAB)
 decimal_csv;,;Separador decimal dos CSV exportados
-custo_janela_meses;0;Custo médio só com compras de até N meses antes do início das vendas (0 = todas as compras importadas)
+custo_janela_meses;0;Custo da venda: compra do mesmo mês ou, se não houver, a mais recente antes dela. Limite de meses para voltar (0 = sem limite)
 icms_st_retido_credita;0;Compras com ST: 0 = ICMS-ST retido fica no custo (premissa do estudo Cliente), 1 = vira crédito de ICMS
+uf_padrao;;UF usada quando nem as Saídas nem as Entradas trazem a UF da loja (ex.: BA)

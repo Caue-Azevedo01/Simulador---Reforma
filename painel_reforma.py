@@ -511,16 +511,45 @@ class Conferencia(tk.Toplevel):
         if falta:
             nomes = ", ".join(self.layouts[t["tipo"]]["campos"][c]["modelo"] for c in falta)
             return "✖ falta: " + nomes, "falta"
+        if i in getattr(self, "copias", {}):
+            return "⚠ igual a " + os.path.basename(self.itens[self.copias[i]]["path"])[:28], "falta"
         sug = sum(1 for c, o in t.get("origem", {}).items() if o in ("sugestão", "conteúdo") and t["mapa"].get(c))
         return (f"≈ {sug} sugestão(ões) – confira" if sug else "✔ ok"), ""
 
     def _carrega_todos(self):
+        from simulador.reconhecimento import reconhecer
         for i in self.trab:
             self.lista.set(str(i), "situacao", "lendo…")
             self.update_idletasks()
+            it, t = self.itens[i], self.trab[i]
+            if not it.get("mapeamento") and not t["modelo"]:   # ainda não conferido: reconhece de novo com as regras atuais
+                try:
+                    r = reconhecer(it["path"])
+                    novo = (r["tipos"] or [r.get("provavel") or ""])[0]
+                    if novo and novo != t["tipo"]:
+                        t.update(tipo=novo, mapa={}, origem={})
+                    t["modelo"] = len(r["tipos"]) > 1
+                except Exception:  # noqa: BLE001
+                    pass
             self._detalhe(i)
             self._atualiza_linha(i)
+        self._marca_copias()
         self._atualiza_resumo()
+
+    def _marca_copias(self):
+        """Documentos do mesmo tipo com as mesmas primeiras linhas: possível arquivo repetido (importação em dobro)."""
+        self.copias = {}
+        vistos = {}
+        for i, t in self.trab.items():
+            d = self.det.get((i, t["tipo"])) or {}
+            if not t["usar"] or not d.get("amostra"):
+                continue
+            assin = (t["tipo"], d.get("dados"), tuple(tuple(map(str, d["amostra"].get(c, []))) for c in sorted(d["mapa"].values())))
+            if assin in vistos:
+                self.copias[i] = vistos[assin]
+                self._atualiza_linha(i)
+            else:
+                vistos[assin] = i
 
     def _atualiza_linha(self, i):
         t = self.trab[i]
@@ -538,6 +567,9 @@ class Conferencia(tk.Toplevel):
             txt += f"   ·   {len(pend)} com coluna obrigatória faltando"
         if faltam:
             txt += "   ·   falta documento de " + ", ".join(faltam)
+        copias = [i for i in getattr(self, "copias", {}) if self.trab[i]["usar"]]
+        if copias:
+            txt += f"   ·   {len(copias)} possível(is) arquivo(s) repetido(s): marque 'Não usar' se for cópia"
         self.lbl_resumo.config(text=txt, foreground=VERMELHO if (pend or faltam) else TEXTO2)
         ok = not pend and (not faltam or not self.ao_confirmar)
         self.btn_ok.config(state="normal" if ok else "disabled", bg=AZUL if ok else CINZA, cursor="hand2" if ok else "arrow")
@@ -570,6 +602,9 @@ class Conferencia(tk.Toplevel):
             self._detalhe(i)
             self.config(cursor="")
         self._atualiza_linha(i)
+        self._marca_copias()
+        for k in self.trab:
+            self._atualiza_linha(k)
         self._atualiza_resumo()
         self._desenha_campos()
 

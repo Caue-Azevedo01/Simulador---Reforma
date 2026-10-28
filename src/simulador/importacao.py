@@ -183,6 +183,20 @@ def importar(caminhos: list[str | Path], tipo: str, con=None, substituir: bool =
     return resumo
 
 
+def completar_uf(con, uf_padrao: str = "") -> int:
+    """Saídas sem UF da loja: usa a UF da loja nas Entradas e, sem ela, o parâmetro uf_padrao. Devolve as linhas completadas."""
+    antes = con.execute("SELECT COUNT(*) FROM saidas WHERE COALESCE(uf, '') = ''").fetchone()[0]
+    if not antes:
+        return 0
+    con.execute("""UPDATE saidas SET uf = (SELECT MAX(e.uf) FROM entradas e WHERE e.loja = saidas.loja AND COALESCE(e.uf, '') <> '')
+                   WHERE COALESCE(uf, '') = ''""")
+    if uf_padrao:
+        con.execute("UPDATE saidas SET uf = ? WHERE COALESCE(uf, '') = ''", (uf_padrao.strip().upper(),))
+    con.execute("UPDATE saidas SET uf = '' WHERE uf IS NULL")
+    con.commit()
+    return antes - con.execute("SELECT COUNT(*) FROM saidas WHERE COALESCE(uf, '') = ''").fetchone()[0]
+
+
 def _mes_num(p: str) -> int:
     return int(p[:4]) * 12 + int(p[5:7]) - 1
 

@@ -303,7 +303,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                                        (pp(1 - cob, 0), "da receita sem custo de compra (fora da análise)", RED),
                                        (br(tl - ok["linhas"].sum(), 0), "linhas de venda excluídas", NAVY)]):
             d.cartao(s, 9.2, 1.95 + i * 1.3, 3.55, 1.15, v, t, cor=c)
-        d.leitura(s, 5.95, "o custo vem das compras importadas (custo médio ponderado por loja + item; na falta, média do item na empresa). "
+        d.leitura(s, 5.95, "o custo de cada venda vem da compra do mesmo mês ou, sem ela, da entrada mais recente do item (loja + item; na falta, média do item na empresa). "
                            "A receita sem custo tem margem e regime próprios: se relevante, completar o custo antes da decisão.", "Atenção: ")
 
     # ---------------------------------------------------------------- resumo executivo

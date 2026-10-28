@@ -6,13 +6,14 @@ Para cada tipo do layout (config/layouts.json) identifica as colunas pelo nome, 
 
 Regras de tipo:
 - planilha no padrão do modelo (abas "Entradas", "Saídas", "Cadastro"): um tipo por aba preenchida;
-- planilha de movimento (tem quantidade e valor) nunca é Cadastro; entre Entradas e Saídas, decide o CFOP (1/2/3xxx = entrada,
-  5/6/7xxx = saída) e, sem CFOP, quantas colunas de cada layout foram achadas;
+- planilha de movimento (tem quantidade e valor) nunca é Cadastro; entre Entradas e Saídas, o CFOP decide (1/2/3xxx = entrada,
+  5/6/7xxx = saída) mesmo que o outro layout tenha mais colunas; sem CFOP, vale quantas colunas de cada layout foram achadas;
 - tipo com coluna obrigatória faltando fica como "provável" e pede a conferência das colunas.
 """
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from itertools import islice
 from pathlib import Path
 
@@ -27,7 +28,14 @@ VALORES = ("vl_item", "vl_liquido", "vl_contabil", "valor_liquido")
 
 
 def _amostras(caminho: Path, linhas: int = LINHAS_CABECALHO + LINHAS_AMOSTRA) -> dict[str, list[list]]:
-    """{aba: primeiras linhas} sem carregar o arquivo inteiro."""
+    """{aba: primeiras linhas} sem carregar o arquivo inteiro (guardado em memória enquanto o arquivo não mudar)."""
+    st = Path(caminho).stat()
+    return _amostras_cache(str(caminho), st.st_size, int(st.st_mtime), linhas)
+
+
+@lru_cache(maxsize=64)
+def _amostras_cache(caminho: str, _tamanho: int, _mtime: int, linhas: int) -> dict[str, list[list]]:
+    caminho = Path(caminho)
     ext = caminho.suffix.lower()
     if ext in (".xlsx", ".xlsm"):
         import openpyxl
@@ -122,6 +130,8 @@ def reconhecer(caminho: str | Path, cfg: Configuracao | None = None) -> dict:
         for t in tipos:
             an = analises[t]
             if movimento and t == "cadastro":
+                continue
+            if sentido and t in ("entradas", "saidas") and t != sentido:   # o CFOP decide: 5/6/7xxx nunca é Entradas
                 continue
             n = len(an["mapa"]) / len(lay[t]["campos"])
             chave = (not an["faltando"] and an["dados"] > 0, t == sentido, n)

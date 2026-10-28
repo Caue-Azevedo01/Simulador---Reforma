@@ -266,3 +266,20 @@ def test_loja_origem_destino_da_nota():
     cab = ["FISC_ORG", "FISC_DST", "FISC_EST", "FISC_DATA", "NCM", "FISI_ITE", "FISI_DCR", "FISI_CFO"]
     assert mapear_detalhado(cab, lay["entradas"]["campos"])[0]["loja"] == "FISC_DST"
     assert mapear_detalhado(cab, lay["saidas"]["campos"])[0]["loja"] == "FISC_ORG"
+
+
+def test_custo_pela_compra_mais_recente():
+    """Venda de mar/2025: usa a compra de mar; sem compra em mar, volta mês a mês até a mais recente (inclusive do ano anterior)."""
+    from simulador.custo import custo_por_mes
+    e = pd.DataFrame({"loja": ["1", "1", "1", "2"], "item": ["A", "A", "B", "C"], "periodo": ["2025-03", "2025-01", "2024-11", "2025-02"],
+                      "quantidade": [10, 10, 5, 4], "vl_liquido": [100.0, 50.0, 40.0, 20.0], "icms": [0.0] * 4, "ipi": [0.0] * 4,
+                      "pis_cofins": [0.0] * 4, "pc_sem_credito": [0.0] * 4})
+    s = pd.DataFrame({"id": [1, 2, 3, 4, 5], "loja": ["1", "1", "1", "3", "1"], "item": ["A", "A", "B", "C", "D"],
+                      "periodo": ["2025-03", "2025-02", "2025-03", "2025-03", "2025-03"], "quantidade": [1] * 5})
+    r = custo_por_mes(s, e).set_index("id")
+    assert r.loc[1, "custo_unit"] == 10.0 and r.loc[1, "meses_antes"] == 0          # compra do próprio mês
+    assert r.loc[2, "custo_unit"] == 5.0 and r.loc[2, "meses_antes"] == 1           # fev sem compra: usa jan, não a de mar (futura)
+    assert r.loc[3, "custo_unit"] == 8.0 and r.loc[3, "meses_antes"] == 4           # volta até nov/2024
+    assert r.loc[4, "status_custo"].startswith("Só item") and r.loc[4, "custo_unit"] == 5.0   # loja 3 sem compra: média da empresa
+    assert 5 not in r.index                                                          # item sem nenhuma compra
+    assert custo_por_mes(s, e, janela=3).set_index("id").index.tolist().count(3) == 0      # limite de 3 meses

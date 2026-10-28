@@ -23,7 +23,7 @@ from . import banco
 from .beneficios import processar_beneficios
 from .config import Configuracao
 from .exportacao import exportar_tudo
-from .importacao import TIPOS, conferir_base, importar
+from .importacao import TIPOS, completar_uf, conferir_base, importar
 from .relatorio import gerar_excel
 from .simulacao import processar_resultado
 
@@ -119,6 +119,9 @@ def processar(pasta: Path) -> int:
         if not n:
             print(f"ERRO: nenhuma linha de {TIPOS[tipo]} foi importada (confira as colunas na aba Manual).")
             return 3
+    n_uf = completar_uf(con, cfg.gerais().get("uf_padrao", ""))
+    if n_uf:
+        print(f"   UF da loja completada em {n_uf:,} linhas de Saídas (pela UF nas Entradas ou o parâmetro uf_padrao)".replace(",", "."))
     avisos_base = conferir_base(con)
     for a in avisos_base:
         print(f"   ATENÇÃO: {a}")
