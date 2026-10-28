@@ -71,6 +71,30 @@ def _loja(df: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     return loja, cnpj
 
 
+def dac_rms(base: str) -> str:
+    """Dígito verificador do código de loja do RMS: módulo 11, pesos 2, 3, 4… da direita para a esquerda; resto 10/11 vira 0.
+    Ex.: loja 1 -> 9 (código 19), 2 -> 7 (27), 12 -> 4 (124), 31 -> 0 (310)."""
+    soma = sum(int(d) * p for d, p in zip(reversed(base), range(2, 2 + len(base))))
+    r = 11 - soma % 11
+    return "0" if r >= 10 else str(r)
+
+
+def tira_dac_loja(loja: pd.Series, cabecalho: str = "") -> tuple[pd.Series, bool]:
+    """Retira o dígito verificador da loja quando a coluna inteira usa o código com DAC (ex.: RMS).
+
+    Decide pelos códigos distintos: pelo menos 5 e 95% batendo com o DAC (por acaso, cada código bate só 1 vez em 10),
+    ou o cabeçalho cita o DAC (ex.: 'C.FISC_ORG||RMS.DAC(C.FISC_ORG') e 80% batem. Códigos de um dígito ficam como estão.
+    """
+    vals = pd.Series(pd.unique(loja.astype(str)))
+    vals = vals[vals.str.fullmatch(r"\d{2,}")]
+    if vals.empty:
+        return loja, False
+    bate = vals.map(lambda v: dac_rms(v[:-1]) == v[-1]).mean()
+    if (len(vals) >= 5 and bate >= 0.95) or ("DAC" in str(cabecalho).upper() and bate >= 0.8):
+        return loja.astype(str).map(lambda v: v[:-1] if v.isdigit() and len(v) >= 2 else v), True
+    return loja, False
+
+
 def padronizar_entradas(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     avisos = []
     loja, cnpj = _loja(df)
@@ -178,6 +202,10 @@ def importar(caminhos: list[str | Path], tipo: str, con=None, substituir: bool =
             continue
         df, av = PADRONIZAR[tipo](r.dados)
         av = list(r.avisos) + av
+        if "loja" in df and (r.mapeamento or {}).get("loja"):
+            df["loja"], tirou = tira_dac_loja(df["loja"], r.mapeamento["loja"])
+            if tirou:
+                av.append("Código da loja com dígito verificador (RMS): dígito retirado – ex.: 19 vira loja 1")
         mes_nome = mes_unico_pelo_nome(r.aba, Path(r.arquivo).name)
         if mes_nome and "periodo" in df:
             ruins = df["periodo"].isin(["", "INVALIDO"])

@@ -329,3 +329,13 @@ def test_relatorio_fiscal_rms_data_e_cfop(tmp_path):
     assert any("CFOP que não é de saída" in a for a in res[0]["avisos"])
     s = banco.ler(con, "SELECT periodo, ncm FROM saidas")
     assert set(s["periodo"]) == {"2025-02"} and set(s["ncm"]) == {"10063021"}
+
+
+def test_loja_com_digito_verificador_rms():
+    from simulador.importacao import dac_rms, tira_dac_loja
+    assert [b + dac_rms(b) for b in ("1", "2", "6", "12", "31")] == ["19", "27", "60", "124", "310"]
+    rms = pd.Series(["19", "27", "35", "43", "60", "124", "310", "19"])
+    novo, tirou = tira_dac_loja(rms)
+    assert tirou and novo.tolist() == ["1", "2", "3", "4", "6", "12", "31", "1"]
+    simples = pd.Series(["16", "13", "3", "44", "211", "25", "7"])      # NFC-e / Consinco: códigos sem DAC ficam como estão
+    assert tira_dac_loja(simples)[1] is False

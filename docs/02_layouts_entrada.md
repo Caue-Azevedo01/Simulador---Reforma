@@ -39,6 +39,9 @@ As planilhas modelo prontas estão na pasta `modelos/`:
   (século + AAMMDD = 01/01/2025). Linha com data não reconhecida em arquivo de um mês só recebe o mês do nome do arquivo.
 - **Relatório fiscal misto** (ex.: livro do RMS com entradas, saídas e códigos 8xxx/9xxx): importado como Saídas, só entram as linhas de CFOP
   5/6/7xxx; o aviso da importação diz quantas linhas e quanto valor ficaram de fora. Na conferência, "Sugerir de novo" refaz a identificação das colunas.
+- **Loja com dígito verificador (RMS):** quando os códigos da coluna batem com o DAC do RMS (módulo 11, pesos 2, 3, 4… da direita para a
+  esquerda; ex.: 19 = loja 1, 27 = loja 2, 124 = loja 12), o dígito é retirado na importação, para casar com Consinco e NFC-e.
+  Exige pelo menos 5 códigos e 95% batendo, ou o cabeçalho citar o DAC.
 - **Tipo do documento:** planilha com quantidade e valor é de movimento, nunca Cadastro. Entre Entradas e Saídas, decide o CFOP (1/2/3xxx = entrada,
   5/6/7xxx = saída).
 - **Conferência antes de importar (painel):** ao clicar em Processar, abre a janela com o tipo de cada documento e a coluna usada em cada campo
