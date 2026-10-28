@@ -34,6 +34,9 @@ As planilhas modelo prontas estão na pasta `modelos/`:
 - **Conferência antes de importar (painel):** ao clicar em Processar, abre a janela com o tipo de cada documento e a coluna usada em cada campo
   (✔ nome, ≈ sugestão/conteúdo, ✎ escolhida), com os primeiros valores. A escolha fica gravada no projeto e vale na importação.
   Arquivo "não reconhecido": duplo clique para indicar o tipo e as colunas que faltam.
+- **Períodos (mês a mês)**, na mesma janela: o período do trabalho é sempre o das **Saídas**; a aba lista cada mês com as linhas e a receita de
+  vendas e as linhas e o valor das compras, e mostra de onde vem o custo (compras do mês ou a compra mais recente). Alerta mês sem vendas
+  dentro do período, mês com receita abaixo de 30% da mediana (arquivo incompleto?) e venda sem compra até aquele mês.
 - Falta de coluna obrigatória: a aba é rejeitada e a tela mostra qual coluna faltou.
 - **Números** aceitam o formato brasileiro (`1.234,56`) e o americano (`1234.56`).
 - **Códigos** (loja, item, CFOP, CST) são normalizados: `00123` e `123,0` viram `123`.

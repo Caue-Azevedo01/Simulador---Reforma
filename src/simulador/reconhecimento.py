@@ -163,3 +163,43 @@ def detalhar(caminho: str | Path, tipo: str, mapa_fixo: dict | None = None, cfg:
         if res is None or chave > res[0]:
             res = (chave, dict(an, aba=aba, abas=len(amostras)))
     return res[1] if res else dict(aba="", abas=0, cabecalho=[], amostra={}, mapa={}, origem={}, faltando=list(campos), dados=0)
+
+
+VALOR_POR_TIPO = {"saidas": ("vl_item",), "entradas": ("vl_contabil", "vl_liquido")}
+
+
+def meses_documento(caminho: str | Path, tipo: str, mapa_fixo: dict | None = None) -> pd.DataFrame:
+    """Linhas e valor por mês (AAAA-MM) de um documento, lendo o arquivo inteiro com as colunas conferidas.
+
+    Saídas: valor do item (receita bruta). Entradas: valor contábil (ou valor líquido). Mês vazio = sem data.
+    """
+    from .importacao import periodo
+    from .leitura import ler_planilha, numero
+    st = Path(caminho).stat()
+    chave = (str(caminho), st.st_size, int(st.st_mtime), tipo, tuple(sorted((mapa_fixo or {}).items())))
+    if chave in _CACHE_MESES:
+        return _CACHE_MESES[chave]
+    partes = []
+    for r in ler_planilha(caminho, tipo, None, mapa_fixo):
+        d = r.dados
+        if d.empty:
+            continue
+        if "periodo" in d:
+            unicos = pd.unique(d["periodo"].astype(object))
+            mapa = dict(zip(unicos, periodo(pd.Series(unicos, dtype=object))))   # normaliza só os valores distintos
+            per = d["periodo"].astype(object).map(mapa).fillna("")
+        else:
+            per = pd.Series("", index=d.index)
+        col = next((c for c in VALOR_POR_TIPO.get(tipo, ()) if c in d), None)
+        val = numero(d[col]) if col else pd.Series(0.0, index=d.index)
+        partes.append(pd.DataFrame({"periodo": per.values, "valor": val.values}))
+    if partes:
+        x = pd.concat(partes, ignore_index=True)
+        res = x.groupby("periodo").agg(linhas=("valor", "size"), valor=("valor", "sum")).reset_index()
+    else:
+        res = pd.DataFrame(columns=["periodo", "linhas", "valor"])
+    _CACHE_MESES[chave] = res
+    return res
+
+
+_CACHE_MESES: dict = {}

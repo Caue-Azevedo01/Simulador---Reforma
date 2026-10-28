@@ -433,8 +433,14 @@ class Conferencia(tk.Toplevel):
         for i, it in enumerate(self.itens):
             self.lista.insert("", "end", iid=str(i), values=(os.path.basename(it["path"]), "", "lendo…"))
 
-        dir_ = ttk.Frame(corpo, padding=(14, 0, 0, 0))
-        dir_.pack(side="left", fill="both", expand=True)
+        caderno = ttk.Notebook(corpo)
+        caderno.pack(side="left", fill="both", expand=True, padx=(14, 0))
+        dir_ = ttk.Frame(caderno, padding=(8, 8, 0, 0))
+        aba_per = ttk.Frame(caderno, padding=(8, 8, 0, 0))
+        caderno.add(dir_, text="  Colunas do documento  ")
+        caderno.add(aba_per, text="  Períodos (mês a mês)  ")
+        self.caderno = caderno
+        self._monta_periodos(aba_per)
         cab = ttk.Frame(dir_)
         cab.pack(fill="x")
         ttk.Label(cab, text="Tipo do documento:", font=("Segoe UI", 10, "bold")).pack(side="left")
@@ -535,6 +541,7 @@ class Conferencia(tk.Toplevel):
             self._atualiza_linha(i)
         self._marca_copias()
         self._atualiza_resumo()
+        self.after(100, self._calcula_periodos)
 
     def _marca_copias(self):
         """Documentos do mesmo tipo com as mesmas primeiras linhas: possível arquivo repetido (importação em dobro)."""
@@ -671,6 +678,169 @@ class Conferencia(tk.Toplevel):
         self._atualiza_linha(self.atual)
         self._atualiza_resumo()
         self._desenha_campos()
+        if campo in ("periodo", "vl_item", "vl_contabil", "vl_liquido"):
+            self._calcula_periodos()
+
+    # ---------------- períodos
+    def _monta_periodos(self, frame):
+        topo = ttk.Frame(frame)
+        topo.pack(fill="x")
+        self.lbl_periodo = ttk.Label(topo, text="Lendo os períodos dos documentos…", font=("Segoe UI", 10, "bold"), foreground=AZUL_TXT)
+        self.lbl_periodo.pack(side="left")
+        ttk.Button(topo, text="Recalcular", command=self._calcula_periodos).pack(side="right")
+        ttk.Label(frame, text="O período do trabalho é sempre o das Saídas. Compras de meses anteriores entram como base de custo: "
+                              "sem compra no mês da venda, o custo vem da entrada mais recente do item.",
+                  foreground=TEXTO2, wraplength=760, justify="left").pack(anchor="w", pady=(4, 6))
+        quadro = ttk.Frame(frame)
+        quadro.pack(fill="both", expand=True)
+        cols = (("mes", "Mês", 80), ("vendas", "Vendas (linhas)", 110), ("receita", "Receita bruta", 130),
+                ("compras", "Compras (linhas)", 115), ("valor_c", "Compras (valor)", 130), ("situacao", "Situação", 300))
+        self.tv_per = ttk.Treeview(quadro, columns=[c for c, _, _ in cols], show="headings", height=16)
+        for c, t, w in cols:
+            self.tv_per.heading(c, text=t)
+            self.tv_per.column(c, width=w, anchor="w" if c in ("mes", "situacao") else "e", stretch=c == "situacao")
+        self.tv_per.tag_configure("trabalho", foreground=TEXTO)
+        self.tv_per.tag_configure("antes", foreground=TEXTO2)
+        self.tv_per.tag_configure("fora", foreground=TEXTO_FRACO)
+        self.tv_per.tag_configure("alerta", foreground=VERMELHO)
+        self.tv_per.tag_configure("total", font=("Segoe UI", 9, "bold"))
+        sb = ttk.Scrollbar(quadro, orient="vertical", command=self.tv_per.yview)
+        self.tv_per.configure(yscrollcommand=sb.set)
+        self.tv_per.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.lbl_per_status = ttk.Label(frame, text="", foreground=TEXTO2)
+        self.lbl_per_status.pack(anchor="w", pady=(4, 0))
+        self.meses = {}            # (índice, tipo, mapa) -> DataFrame periodo/linhas/valor
+        self._job_meses = None
+
+    def _chave_meses(self, i):
+        t = self.trab[i]
+        return (i, t["tipo"], tuple(sorted((k, v) for k, v in t["mapa"].items() if v)))
+
+    def _calcula_periodos(self):
+        """Lê os meses de cada documento em uso numa thread (arquivos grandes demoram); a tela acompanha pelo after()."""
+        import threading
+        from simulador.reconhecimento import meses_documento
+        alvo = [i for i, t in self.trab.items() if t["usar"] and t["tipo"] in ("entradas", "saidas") and not t["modelo"]
+                and not self._faltando(i) and self._chave_meses(i) not in self.meses]
+        if not alvo:
+            self._mostra_periodos()
+            return
+        if self._job_meses and self._job_meses.is_alive():
+            return
+        tarefas = [(i, self._chave_meses(i), self.itens[i]["path"], self.trab[i]["tipo"],
+                    {k: v for k, v in self.trab[i]["mapa"].items() if v}) for i in alvo]
+        self._prog_meses = [0, len(tarefas), ""]
+
+        def roda():
+            for n, (i, chave, path, tipo, mapa) in enumerate(tarefas, 1):
+                self._prog_meses[2] = os.path.basename(path)
+                try:
+                    self.meses[chave] = meses_documento(path, tipo, mapa)
+                except Exception as e:  # noqa: BLE001
+                    self.meses[chave] = e
+                self._prog_meses[0] = n
+        self._job_meses = threading.Thread(target=roda, daemon=True)
+        self._job_meses.start()
+        self._acompanha_periodos()
+
+    def _acompanha_periodos(self):
+        if not self.winfo_exists():
+            return
+        feitos, total, nome = self._prog_meses
+        self.lbl_per_status.config(text=f"Lendo os meses dos documentos: {feitos}/{total}  {nome}  (arquivos grandes podem levar alguns minutos)")
+        self._mostra_periodos(parcial=True)
+        if self._job_meses.is_alive():
+            self.after(700, self._acompanha_periodos)
+        else:
+            self.lbl_per_status.config(text="")
+            self._mostra_periodos()
+
+    @staticmethod
+    def _mes_txt(p):
+        meses = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
+        return f"{meses[int(p[5:7]) - 1]}/{p[:4]}" if len(p) == 7 and p[4] == "-" else (p or "sem data")
+
+    def _mostra_periodos(self, parcial=False):
+        import pandas as pd
+        tot = {"saidas": {}, "entradas": {}}
+        pendentes, erros = 0, []
+        for i, t in self.trab.items():
+            if not (t["usar"] and t["tipo"] in tot) or t["modelo"]:
+                continue
+            r = self.meses.get(self._chave_meses(i))
+            if r is None:
+                pendentes += 1
+                continue
+            if isinstance(r, Exception):
+                erros.append(os.path.basename(self.itens[i]["path"]))
+                continue
+            for x in r.itertuples():
+                a = tot[t["tipo"]].setdefault(x.periodo, [0, 0.0])
+                a[0] += int(x.linhas); a[1] += float(x.valor)
+        self.tv_per.delete(*self.tv_per.get_children())
+        validos = lambda d: sorted(p for p in d if len(p) == 7 and p[4] == "-")
+        ms, me = validos(tot["saidas"]), validos(tot["entradas"])
+        if not ms:
+            msg = "Sem meses nas Saídas ainda." if (parcial or pendentes) else "As Saídas não trazem período (coluna de data/mês) – confira as colunas."
+            self.lbl_periodo.config(text=msg)
+            return
+        num = lambda p: int(p[:4]) * 12 + int(p[5:7]) - 1
+        txt = lambda n: f"{n // 12:04d}-{n % 12 + 1:02d}"
+        ini, fim = num(ms[0]), num(ms[-1])
+        todos = range(min([ini] + [num(p) for p in me]), max([fim] + [num(p) for p in me]) + 1)
+        com_compra_ate = None
+        receitas = sorted(tot["saidas"][p][1] for p in ms)
+        mediana = receitas[len(receitas) // 2] if receitas else 0.0
+        baixos = []
+        fmt_n = lambda v: f"{v:,}".replace(",", ".") if v else ""
+        fmt_v = lambda v: fmt_rs(v) if v else ""
+        sem_venda = []
+        for n in todos:
+            p = txt(n)
+            v = tot["saidas"].get(p, [0, 0.0]); c = tot["entradas"].get(p, [0, 0.0])
+            if c[0]:
+                com_compra_ate = n
+            if n < ini:
+                sit, tag = ("compras anteriores – base de custo" if c[0] else ""), "antes"
+            elif n > fim:
+                sit, tag = "depois do período das Saídas – não usado", "fora"
+            elif not v[0]:
+                sit, tag = "⚠ sem vendas: mês faltando nas Saídas", "alerta"
+                sem_venda.append(self._mes_txt(p))
+            elif mediana > 0 and v[1] < 0.3 * mediana:
+                sit, tag = f"⚠ receita muito abaixo dos demais meses ({v[1] / mediana:.0%} da mediana) – arquivo incompleto?", "alerta"
+                baixos.append(self._mes_txt(p))
+            elif c[0]:
+                sit, tag = "✔ processado – custo com compras do mês", "trabalho"
+            elif com_compra_ate is not None:
+                sit, tag = f"✔ processado – custo da compra mais recente (até {self._mes_txt(txt(com_compra_ate))})", "trabalho"
+            else:
+                sit, tag = "⚠ processado, mas sem compras até este mês", "alerta"
+            self.tv_per.insert("", "end", values=(self._mes_txt(p), fmt_n(v[0]), fmt_v(v[1]), fmt_n(c[0]), fmt_v(c[1]), sit), tags=(tag,))
+        for chave_sd, rot in (("", "sem data"),):
+            v = tot["saidas"].get(chave_sd, [0, 0.0]); c = tot["entradas"].get(chave_sd, [0, 0.0])
+            if v[0] or c[0]:
+                self.tv_per.insert("", "end", values=(rot, fmt_n(v[0]), fmt_v(v[1]), fmt_n(c[0]), fmt_v(c[1]),
+                                                      "linhas sem data: vendas ficam fora do mês; compras entram na média geral"), tags=("alerta",))
+        rv = sum(x[0] for x in tot["saidas"].values()); rr = sum(x[1] for x in tot["saidas"].values())
+        cv = sum(x[0] for x in tot["entradas"].values()); cr = sum(x[1] for x in tot["entradas"].values())
+        self.tv_per.insert("", "end", values=("Total", fmt_n(rv), fmt_v(rr), fmt_n(cv), fmt_v(cr), ""), tags=("total",))
+        resumo = (f"Período do trabalho (pelas Saídas): {self._mes_txt(ms[0])} a {self._mes_txt(ms[-1])} – {fim - ini + 1} mês(es)")
+        if me:
+            resumo += f"   ·   compras de {self._mes_txt(me[0])} a {self._mes_txt(me[-1])}"
+        if pendentes:
+            resumo += f"   ·   lendo {pendentes} documento(s)…"
+        self.lbl_periodo.config(text=resumo)
+        avisos = []
+        if sem_venda:
+            avisos.append("meses sem vendas: " + ", ".join(sem_venda))
+        if baixos:
+            avisos.append("receita muito abaixo dos demais meses: " + ", ".join(baixos))
+        if erros:
+            avisos.append("não consegui ler: " + ", ".join(erros))
+        if not parcial:
+            self.lbl_per_status.config(text=("⚠ " + "   ·   ".join(avisos)) if avisos else "", foreground=VERMELHO if avisos else TEXTO2)
 
     # ---------------- saída
     def _confirma(self):
