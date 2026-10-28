@@ -25,6 +25,8 @@ As planilhas modelo prontas estão na pasta `modelos/`:
 - **Sugestão pelo nome** (`palavras` no `layouts.json`): sem nome exato, o sistema procura as partes do nome da coluna. Exemplos: `FISI_ITE` → item,
   `FISI_DCR` → descrição, `FISI_ICM_VAL` → ICMS, `FISI_CTB_VAL` → valor contábil, `FISI_QTD_UNI` → quantidade. A ordem dos grupos de palavras define a
   prioridade, e `excluir` descarta colunas parecidas (ex.: a base e a alíquota do ICMS não viram "Valor ICMS").
+- **Loja em relatórios com origem e destino da nota** (ex.: `FISC_ORG` / `FISC_DST`): nas **Entradas** a loja é o **destino**, porque a origem é o
+  fornecedor; nas **Saídas** a loja é a **origem**, porque o destino é o cliente.
 - **Conferência pelo conteúdo** das 100 primeiras linhas: a sugestão só vale se o conteúdo bater (`conteudo`: texto, ncm, cfop, uf, cnpj, data, numero).
   Sem nome nenhum, a **descrição** é a coluna de texto variado mais longo, e a **NCM** é a coluna de 8 dígitos (`descobrir`).
 - **Tipo do documento:** planilha com quantidade e valor é de movimento, nunca Cadastro. Entre Entradas e Saídas, decide o CFOP (1/2/3xxx = entrada,

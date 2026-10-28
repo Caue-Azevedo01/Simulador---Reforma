@@ -9,7 +9,7 @@
         "obrigatorio": true,
         "tipo": "texto",
         "exemplo": "10",
-        "descricao": "Código da loja/filial que recebeu a mercadoria (o mesmo código usado na planilha de Saídas). Pode ser substituída pela coluna \"CNPJ da Loja\" (use o mesmo identificador em Entradas e Saídas)",
+        "descricao": "Código da loja/filial que recebeu a mercadoria (o mesmo código usado na planilha de Saídas). Pode ser substituída pela coluna \"CNPJ da Loja\" (use o mesmo identificador em Entradas e Saídas). Em relatórios com origem/destino da nota (ex.: FISC_ORG / FISC_DST), a loja nas Entradas é o DESTINO (a origem é o fornecedor)",
         "aliases": [
           "NROEMPRESA",
           "LOJA",
@@ -38,13 +38,27 @@
           ],
           [
             "ESTABELECIMENTO"
+          ],
+          [
+            "DST"
+          ],
+          [
+            "DEST"
+          ],
+          [
+            "DESTINO"
           ]
         ],
         "excluir": [
           "CNPJ",
           "NOME",
           "DESC",
-          "DCR"
+          "DCR",
+          "ORG",
+          "ORIG",
+          "ORIGEM",
+          "UF",
+          "EST"
         ]
       },
       "cnpj": {
@@ -769,7 +783,7 @@
         "obrigatorio": true,
         "tipo": "texto",
         "exemplo": "10",
-        "descricao": "Código da loja/filial que vendeu (o mesmo da planilha de Entradas). Pode ser substituída pela coluna \"CNPJ da Loja\" (use o mesmo identificador em Entradas e Saídas)",
+        "descricao": "Código da loja/filial que vendeu (o mesmo da planilha de Entradas). Pode ser substituída pela coluna \"CNPJ da Loja\" (use o mesmo identificador em Entradas e Saídas). Em relatórios com origem/destino da nota (ex.: FISC_ORG / FISC_DST), a loja nas Saídas é a ORIGEM (o destino é o cliente)",
         "aliases": [
           "NFCC_LOJ",
           "LOJA",
@@ -798,13 +812,27 @@
           ],
           [
             "ESTABELECIMENTO"
+          ],
+          [
+            "ORG"
+          ],
+          [
+            "ORIG"
+          ],
+          [
+            "ORIGEM"
           ]
         ],
         "excluir": [
           "CNPJ",
           "NOME",
           "DESC",
-          "DCR"
+          "DCR",
+          "DST",
+          "DEST",
+          "DESTINO",
+          "UF",
+          "EST"
         ]
       },
       "cnpj": {

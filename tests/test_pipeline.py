@@ -256,3 +256,13 @@ def test_descricao_pelo_conteudo_e_cclasstrib_opcional():
     mapa, faltando, origem = mapear_detalhado(["CODIGO", "B", "C"], campos, am)
     assert mapa["descricao"] == "B" and origem["descricao"] == "conteúdo" and mapa["ncm"] == "C"
     assert "cclasstrib" not in faltando     # a ferramenta enquadra: cClassTrib não é obrigatório
+
+
+def test_loja_origem_destino_da_nota():
+    """Relatórios com origem/destino da nota: nas Entradas a loja é o destino (origem = fornecedor);
+    nas Saídas a loja é a origem (destino = cliente)."""
+    from simulador.leitura import mapear_detalhado
+    lay = Configuracao().layouts()
+    cab = ["FISC_ORG", "FISC_DST", "FISC_EST", "FISC_DATA", "NCM", "FISI_ITE", "FISI_DCR", "FISI_CFO"]
+    assert mapear_detalhado(cab, lay["entradas"]["campos"])[0]["loja"] == "FISC_DST"
+    assert mapear_detalhado(cab, lay["saidas"]["campos"])[0]["loja"] == "FISC_ORG"
