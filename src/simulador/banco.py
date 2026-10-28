@@ -14,12 +14,18 @@ import pandas as pd
 
 from .config import BANCO_PADRAO
 
-ESQUEMA = """
+ESQUEMA_CONTROLE = """
 CREATE TABLE IF NOT EXISTS importacoes (
     id INTEGER PRIMARY KEY AUTOINCREMENT, tipo TEXT, origem TEXT, arquivo TEXT, linhas INTEGER,
     mapeamento TEXT, avisos TEXT, data_hora TEXT DEFAULT (datetime('now','localtime')));
 CREATE TABLE IF NOT EXISTS etapas (
     etapa TEXT PRIMARY KEY, situacao TEXT, detalhe TEXT, data_hora TEXT DEFAULT (datetime('now','localtime')));
+"""
+# Dados importados. Num projeto do painel ficam no dados.db (persistente, um documento = um doc_id); o processamento lê daí.
+ESQUEMA_BASE = """
+CREATE TABLE IF NOT EXISTS documentos (
+    doc_id INTEGER PRIMARY KEY AUTOINCREMENT, tipo TEXT, nome TEXT, origem TEXT, tamanho INTEGER, modificado INTEGER,
+    mapeamento TEXT, situacao TEXT, linhas INTEGER DEFAULT 0, avisos TEXT, importado_em TEXT);
 CREATE TABLE IF NOT EXISTS entradas (
     loja TEXT, cnpj TEXT, periodo TEXT, item TEXT, descricao TEXT, cfop TEXT, cst_cofins TEXT, quantidade REAL,
     vl_liquido REAL, icms REAL, ipi REAL, pis_cofins REAL, arquivo TEXT,
@@ -31,14 +37,20 @@ CREATE TABLE IF NOT EXISTS cadastro (
     item TEXT PRIMARY KEY, descricao TEXT, ncm TEXT, cst TEXT, cclasstrib TEXT,
     reducao_informada TEXT, base_legal TEXT, ean TEXT);
 """
+ESQUEMA = ESQUEMA_CONTROLE + ESQUEMA_BASE
 INDICES = [
     "CREATE INDEX IF NOT EXISTS ix_entradas_item ON entradas(item)",
     "CREATE INDEX IF NOT EXISTS ix_entradas_loja_item ON entradas(loja, item)",
     "CREATE INDEX IF NOT EXISTS ix_saidas_item ON saidas(item)",
+    "CREATE INDEX IF NOT EXISTS ix_saidas_doc ON saidas(doc_id)",
+    "CREATE INDEX IF NOT EXISTS ix_saidas_periodo ON saidas(periodo)",
+    "CREATE INDEX IF NOT EXISTS ix_entradas_doc ON entradas(doc_id)",
 ]
+TABELAS_BASE = ("entradas", "saidas", "cadastro")
 
 
-def conectar(caminho: Path | str = BANCO_PADRAO) -> sqlite3.Connection:
+def conectar(caminho: Path | str = BANCO_PADRAO, base: bool = True) -> sqlite3.Connection:
+    """Abre (ou cria) o banco. base=False: banco só de resultados (os dados vêm de outro banco, ver anexar_dados)."""
     caminho = Path(caminho)
     caminho.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(caminho, check_same_thread=False)
@@ -47,11 +59,14 @@ def conectar(caminho: Path | str = BANCO_PADRAO) -> sqlite3.Connection:
     con.execute("PRAGMA synchronous=OFF")
     con.execute("PRAGMA temp_store=MEMORY")
     con.execute("PRAGMA cache_size=-200000")  # ~200 MB de cache
-    con.executescript(ESQUEMA)
+    con.executescript(ESQUEMA if base else ESQUEMA_CONTROLE)
+    if not base:
+        return con
     # bancos criados por versões anteriores: acrescenta as colunas novas
     novas = {"entradas": {"cnpj": "TEXT", "periodo": "TEXT", "uf": "TEXT", "vl_contabil": "REAL", "cst_icms": "TEXT",
-                          "aliq_icms": "REAL", "icms_st": "REAL"},
-             "saidas": {"cnpj": "TEXT", "periodo": "TEXT"}}
+                          "aliq_icms": "REAL", "icms_st": "REAL", "doc_id": "INTEGER"},
+             "saidas": {"cnpj": "TEXT", "periodo": "TEXT", "doc_id": "INTEGER"},
+             "cadastro": {"doc_id": "INTEGER"}}
     for tabela, colunas in novas.items():
         existentes = {r[1] for r in con.execute(f"PRAGMA table_info({tabela})")}
         for c, t in colunas.items():
@@ -103,4 +118,21 @@ def limpar(con: sqlite3.Connection, tipo: str) -> None:
 
 
 def existe(con: sqlite3.Connection, tabela: str) -> bool:
-    return con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tabela,)).fetchone() is not None
+    return con.execute("SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=? UNION ALL "
+                       "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name=?", (tabela, tabela)).fetchone() is not None
+
+
+def anexar_dados(con: sqlite3.Connection, dados: Path | str, doc_ids: list[int] | None = None, periodos: list[str] | None = None) -> None:
+    """Liga o banco de resultados ao dados.db do projeto: as tabelas entradas/saidas/cadastro passam a ser views (TEMP) sobre ele.
+
+    - doc_ids: só os documentos em uso (None = todos);
+    - periodos: meses das Saídas a simular (None = todos). As Entradas NÃO são filtradas por mês: qualquer compra até o mês
+      da venda serve de base de custo.
+    O código que lê "FROM saidas" funciona igual, sem saber de onde vêm os dados.
+    """
+    con.execute("ATTACH DATABASE ? AS d", (str(dados),))
+    docs = "" if doc_ids is None else f"doc_id IN ({','.join(str(int(x)) for x in doc_ids) or 'NULL'})"
+    meses = "" if not periodos else "periodo IN (" + ",".join("'" + p.replace("'", "") + "'" for p in periodos) + ")"
+    for t in TABELAS_BASE:
+        cond = [c for c in (docs, meses if t == "saidas" else "") if c]
+        con.execute(f"CREATE TEMP VIEW {t} AS SELECT * FROM d.{t}" + (" WHERE " + " AND ".join(cond) if cond else ""))

@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import banco
+from . import banco, documentos
 from .beneficios import processar_beneficios
 from .config import Configuracao
 from .exportacao import exportar_tudo
@@ -183,7 +183,7 @@ def _limpa_temporarios(pasta: Path) -> None:
             pass
 
 
-def processar(pasta: Path) -> int:
+def processar(pasta: Path, periodos: list[str] | None = None) -> int:
     outro = processamento_em_andamento(pasta)
     if outro:
         print(f"ERRO: OUTRO_PROCESSAMENTO – já há um processamento deste projeto rodando (processo {outro['pid']}, "
@@ -191,7 +191,7 @@ def processar(pasta: Path) -> int:
         return 6
     (pasta / TRAVA).write_text(json.dumps(dict(pid=os.getpid(), inicio=datetime.now().strftime("%d/%m %H:%M"))), encoding="utf-8")
     try:
-        return _processar(pasta)
+        return _processar(pasta, periodos)
     finally:
         try:
             t = json.loads((pasta / TRAVA).read_text(encoding="utf-8"))
@@ -201,37 +201,57 @@ def processar(pasta: Path) -> int:
             pass
 
 
-def _processar(pasta: Path) -> int:
+def _docs_em_uso(proj: dict, docs: pd.DataFrame) -> pd.DataFrame:
+    """Documentos importados no dados.db e marcados para usar no projeto."""
+    usar = set()
+    for it in proj.get("itens", []):
+        if it.get("usar"):
+            usar |= {int(d) for d in (it.get("doc_ids") or {}).values()}          # painel: um doc_id por tipo do arquivo
+            if it.get("doc_id") is not None:
+                usar.add(int(it["doc_id"]))
+    return docs[docs["doc_id"].isin(usar) & (docs["situacao"] == "importado")]
+
+
+def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
+    """Processa a simulação a partir do dados.db do projeto (os arquivos já foram importados, um a um, na entrada).
+
+    `periodos`: meses das Saídas a simular (AAAA-MM; None = todos). Todas as compras importadas servem de base de custo.
+    """
     t0 = time.time()
     proj = json.loads((pasta / "projeto.json").read_text(encoding="utf-8"))
-    arqs = _arquivos(pasta, proj)
-    faltam = [TIPOS[t] for t, l in arqs.items() if not l and t in OBRIGATORIOS]   # o Cadastro é opcional
+    dados = documentos.caminho_dados(pasta)
+    docs = documentos.listar(pasta)
+    uso = _docs_em_uso(proj, docs)
+    if uso.empty:
+        print("ERRO: nenhum documento importado para o banco do projeto. Adicione os arquivos (Entradas e Saídas) e confirme as colunas.")
+        return 7
+    faltam = [TIPOS[t] for t in OBRIGATORIOS if t not in set(uso["tipo"])]   # o Cadastro é opcional
     if faltam:
         print("ERRO: faltam documentos obrigatórios: " + "; ".join(faltam))
         return 2
-    # O banco é recriado a cada processamento (o projeto é a fonte, o banco é derivado). Grava num banco NOVO e só troca pelo
-    # atual no fim, com sucesso: se falhar no meio, o banco e o resumo anteriores continuam íntegros e coerentes entre si.
-    _limpa_temporarios(pasta)
-    novo = pasta / f"simulador.novo.{os.getpid()}.db"      # nome próprio: um temporário preso por outro processo não bloqueia
-    con = banco.conectar(novo); cfg = Configuracao()
-    importacao = {}
-    for i, (tipo, lista) in enumerate((t, l) for t, l in arqs.items() if l):
-        passo(3 + 12 * i, f"Importando {TIPOS[tipo]} ({len(lista)} arquivo(s))…")
-        res = importar(lista, tipo, con, mapas=_mapas(pasta, proj, tipo), progresso=lambda m: print(m, flush=True))
-        for r in res:
-            print(f"   {'OK ' if r['situacao'] == 'OK' else '!! '} {r['arquivo']} [{r['aba']}]: {r['linhas']:,} linhas".replace(",", ".")
-                  + ("" if r["situacao"] == "OK" else f" – {r['situacao']}"))
-            for a in r["avisos"]:
-                print(f"      aviso: {a}")
-        n = sum(r["linhas"] for r in res)
-        importacao[tipo] = dict(linhas=n, arquivos=[dict(arquivo=r["arquivo"], aba=r["aba"], linhas=r["linhas"], situacao=r["situacao"], avisos=r["avisos"])
-                                                    for r in res])
-        if not n:
-            print(f"ERRO: nenhuma linha de {TIPOS[tipo]} foi importada (confira as colunas na aba Manual).")
-            return 3
-    n_uf = completar_uf(con, cfg.gerais().get("uf_padrao", ""))
+    cfg = Configuracao()
+    passo(3, "Preparando os dados do banco do projeto…")
+    con_dados = documentos.conectar(pasta)
+    n_uf = completar_uf(con_dados, cfg.gerais().get("uf_padrao", ""))
+    con_dados.close()
     if n_uf:
         print(f"   UF da loja completada em {n_uf:,} linhas de Saídas (pela UF nas Entradas ou o parâmetro uf_padrao)".replace(",", "."))
+    # Resultados num banco NOVO, trocado pelo atual só no fim, com sucesso (o anterior e o resumo continuam íntegros se falhar)
+    _limpa_temporarios(pasta)
+    novo = pasta / f"simulador.novo.{os.getpid()}.db"      # nome próprio: um temporário preso por outro processo não bloqueia
+    con = banco.conectar(novo, base=False)
+    doc_ids = [int(x) for x in uso["doc_id"]]
+    banco.anexar_dados(con, dados, doc_ids, periodos)
+    banco.gravar(con, "selecao", pd.DataFrame([dict(doc_ids=json.dumps(doc_ids), periodos=json.dumps(periodos or []))]), substituir=True)
+    importacao = {t: dict(linhas=int(g["linhas"].sum()), arquivos=[dict(arquivo=r.nome, aba="", linhas=int(r.linhas), situacao="OK",
+                                                                       avisos=json.loads(r.avisos or "[]")) for r in g.itertuples()])
+                  for t, g in uso.groupby("tipo")}
+    n_vendas = con.execute("SELECT COUNT(*) FROM saidas").fetchone()[0]
+    print(f"   {len(uso)} documento(s) em uso · {n_vendas:,} linhas de venda".replace(",", ".")
+          + (f" nos meses {', '.join(periodos)}" if periodos else " (todos os meses)"))
+    if not n_vendas:
+        print("ERRO: nenhuma venda nos meses escolhidos.")
+        return 3
     avisos_base = conferir_base(con)
     for a in avisos_base:
         print(f"   ATENÇÃO: {a}")
@@ -249,6 +269,7 @@ def _processar(pasta: Path) -> int:
     passo(97, "Gravando o resumo…")
     resumo = montar_resumo(con, ben, importacao, politica, time.time() - t0)
     resumo["avisos_base"] = avisos_base
+    resumo["periodos_selecionados"] = periodos or []
     info = banco.ler(con, "SELECT * FROM base_info")
     resumo["base"] = _registros(info)[0] if len(info) else {}
     con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -273,6 +294,27 @@ def _processar(pasta: Path) -> int:
     return 0
 
 
+def abrir_resultado(pasta: Path):
+    """Banco de resultados do projeto, com entradas/saidas/cadastro vindos do dados.db (mesma seleção do processamento)."""
+    con = banco.conectar(pasta / "simulador.db", base=False)
+    dados = documentos.caminho_dados(pasta)
+    if dados.exists() and banco.existe(con, "selecao"):
+        sel = banco.ler(con, "SELECT * FROM selecao").iloc[0]
+        banco.anexar_dados(con, dados, json.loads(sel["doc_ids"]), json.loads(sel["periodos"]) or None)
+    return con
+
+
+def importar_doc(pasta: Path, doc_id: int) -> int:
+    """Importa um documento do projeto para o dados.db (linha de comando usada pelo painel)."""
+    t0 = time.time()
+    passo(5, "Lendo o arquivo…")
+    res = documentos.importar_documento(pasta, doc_id, progresso=lambda m: print(m, flush=True))
+    for a in res["avisos"]:
+        print(f"   aviso: {a}")
+    passo(100, f"{res['situacao']}: {res['linhas']:,} linhas em {time.time() - t0:,.0f} s".replace(",", "."))
+    return 0 if res["situacao"] == "OK" else 3
+
+
 def exportar(pasta: Path, destino: Path, csv: bool = False, pptx: bool = False) -> int:
     db = pasta / "simulador.db"
     if not db.exists():
@@ -280,7 +322,7 @@ def exportar(pasta: Path, destino: Path, csv: bool = False, pptx: bool = False) 
         return 2
     proj = json.loads((pasta / "projeto.json").read_text(encoding="utf-8"))
     resumo = json.loads((pasta / "resumo.json").read_text(encoding="utf-8")) if (pasta / "resumo.json").exists() else {}
-    con = banco.conectar(db); cfg = Configuracao()
+    con = abrir_resultado(pasta); cfg = Configuracao()
     passo(10, "Montando o Excel…")
     gerar_excel(con, destino, cfg, cliente=proj.get("nome", ""), politica=resumo.get("politica", ""))
     print(f"   {destino}")
@@ -307,14 +349,17 @@ def main() -> None:
         pass
     ap = argparse.ArgumentParser(prog="simulador.tarefas")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    p = sub.add_parser("processar"); p.add_argument("pasta")
+    p = sub.add_parser("processar"); p.add_argument("pasta"); p.add_argument("--periodos", default="", help="meses das Saídas, ex.: 2025-01,2025-02")
+    m = sub.add_parser("importar"); m.add_argument("pasta"); m.add_argument("doc_id", type=int)
     e = sub.add_parser("exportar"); e.add_argument("pasta"); e.add_argument("destino"); e.add_argument("--csv", action="store_true")
     k = sub.add_parser("encerrar"); k.add_argument("pasta")
     e.add_argument("--pptx", action="store_true", help="gera também a apresentação em PowerPoint (mesmo nome, .pptx)")
     a = ap.parse_args()
     try:
         if a.cmd == "processar":
-            rc = processar(Path(a.pasta))
+            rc = processar(Path(a.pasta), [p.strip() for p in a.periodos.split(",") if p.strip()] or None)
+        elif a.cmd == "importar":
+            rc = importar_doc(Path(a.pasta), a.doc_id)
         elif a.cmd == "encerrar":
             rc = encerrar(Path(a.pasta))
         else:

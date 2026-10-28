@@ -183,7 +183,7 @@ PADRONIZAR = {"entradas": padronizar_entradas, "saidas": padronizar_saidas, "cad
 
 
 def importar(caminhos: list[str | Path], tipo: str, con=None, substituir: bool = True, mapas: dict | None = None,
-             progresso=None) -> list[dict]:
+             progresso=None, doc_id: int | None = None) -> list[dict]:
     """Importa arquivos de um tipo. Devolve um resumo por arquivo/aba (linhas, mapeamento, campos faltando, avisos).
 
     `mapas` = {caminho: {campo: coluna}} confirmados na conferência dos documentos (painel).
@@ -197,7 +197,7 @@ def importar(caminhos: list[str | Path], tipo: str, con=None, substituir: bool =
     algum = False
     for n_arq, leituras in enumerate(iter_leituras(caminhos, tipo, mapas=mapas), 1):
         algum = algum or bool(leituras)
-        base_id = _grava_leituras(con, tipo, leituras, resumo, base_id)
+        base_id = _grava_leituras(con, tipo, leituras, resumo, base_id, doc_id)
         del leituras
         con.commit()
         if progresso:
@@ -213,7 +213,7 @@ def importar(caminhos: list[str | Path], tipo: str, con=None, substituir: bool =
     return resumo
 
 
-def _grava_leituras(con, tipo: str, leituras: list[ResultadoLeitura], resumo: list, base_id: int) -> int:
+def _grava_leituras(con, tipo: str, leituras: list[ResultadoLeitura], resumo: list, base_id: int, doc_id: int | None = None) -> int:
     """Padroniza e grava as abas de um arquivo; devolve o último id de Saídas usado."""
     validas = {r.arquivo for r in leituras if not r.faltando}
     for r in leituras:
@@ -240,6 +240,8 @@ def _grava_leituras(con, tipo: str, leituras: list[ResultadoLeitura], resumo: li
             con.execute("DELETE FROM cadastro WHERE item IN (SELECT value FROM json_each(?))", (json.dumps(df["item"].tolist()),))
         else:
             df["arquivo"] = Path(r.arquivo).name
+        if doc_id is not None:
+            df["doc_id"] = doc_id
         banco.gravar(con, tipo, df)
         con.execute("INSERT INTO importacoes(tipo, origem, arquivo, linhas, mapeamento, avisos) VALUES (?,?,?,?,?,?)",
                     (tipo, r.aba, Path(r.arquivo).name, len(df), json.dumps(r.mapeamento, ensure_ascii=False), json.dumps(av, ensure_ascii=False)))

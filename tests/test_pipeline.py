@@ -102,6 +102,22 @@ def test_reconhecimento(tmp_path):
     assert reconhecer(RAIZ / "README.md")["tipos"] == []
 
 
+def _projeto_importado(pasta, arqs, politica="cadastro"):
+    """Como o painel: cada arquivo tem as colunas conferidas (reconhecimento automático), é registrado e importado no dados.db."""
+    import json
+    from simulador import documentos
+    from simulador.reconhecimento import detalhar
+    itens = []
+    for t, lista in arqs.items():
+        for a in lista:
+            mapa = detalhar(a, t)["mapa"]
+            doc = documentos.registrar(pasta, a, t, mapa)
+            assert documentos.importar_documento(pasta, doc)["situacao"] == "OK"
+            itens.append(dict(arquivo=Path(a).name, origem=str(a), tipos=[t], usar=True, doc_id=doc, mapeamento={t: mapa}))
+    (pasta / "projeto.json").write_text(json.dumps(dict(nome="Teste", itens=itens, politica=politica)), encoding="utf-8")
+    return itens
+
+
 def test_tarefas_painel(tmp_path):
     """Fluxo do painel: projeto.json -> processar (banco + resumo.json) -> exportar Excel."""
     import json
@@ -109,9 +125,10 @@ def test_tarefas_painel(tmp_path):
     from gerar_exemplo import gerar as gerar_ex
     from simulador import tarefas
     pasta = tmp_path / "proj"
-    arqs = gerar_ex(pasta / "arquivos")
-    itens = [dict(arquivo=Path(a).name, tipos=[t], usar=True) for t, l in arqs.items() for a in l]
-    (pasta / "projeto.json").write_text(json.dumps(dict(nome="Teste", itens=itens, politica="cadastro")), encoding="utf-8")
+    pasta.mkdir()
+    arqs = gerar_ex(tmp_path / "originais")
+    itens = _projeto_importado(pasta, arqs)
+    assert not (pasta / "arquivos").exists()          # o original não é copiado para o projeto: os dados ficam no dados.db
     assert tarefas.processar(pasta) == 0
     r = json.loads((pasta / "resumo.json").read_text(encoding="utf-8"))
     assert [a["ano"] for a in r["anos"]] == list(range(2025, 2034))
@@ -131,6 +148,16 @@ def test_tarefas_painel(tmp_path):
     sem_saidas = dict(nome="Teste", itens=[i for i in itens if i["tipos"] != ["saidas"]])
     (pasta / "projeto.json").write_text(json.dumps(sem_saidas), encoding="utf-8")
     assert tarefas.processar(pasta) == 2
+    # meses selecionados: só as vendas desses meses; mês sem venda -> erro
+    (pasta / "projeto.json").write_text(json.dumps(dict(nome="Teste", itens=itens)), encoding="utf-8")
+    assert tarefas.processar(pasta, ["2025-12"]) == 0
+    assert json.loads((pasta / "resumo.json").read_text(encoding="utf-8"))["periodos_selecionados"] == ["2025-12"]
+    assert tarefas.processar(pasta, ["2019-01"]) == 3
+    # remover o documento apaga as linhas dele do banco
+    from simulador import documentos
+    doc_saidas = next(i["doc_id"] for i in itens if i["tipos"] == ["saidas"])
+    documentos.remover(pasta, doc_saidas)
+    assert not documentos.resumo_meses(pasta).query("tipo == 'saidas'").shape[0]
 
 
 def test_cnpj_periodo_csv_utf8(tmp_path):
@@ -165,9 +192,8 @@ def test_processar_falha_preserva_resultado_anterior(tmp_path, monkeypatch):
     from gerar_exemplo import gerar as gerar_ex
     from simulador import tarefas
     pasta = tmp_path / "proj"
-    arqs = gerar_ex(pasta / "arquivos")
-    itens = [dict(arquivo=Path(a).name, tipos=[t], usar=True) for t, l in arqs.items() for a in l]
-    (pasta / "projeto.json").write_text(json.dumps(dict(nome="T", itens=itens, politica="cadastro")), encoding="utf-8")
+    pasta.mkdir()
+    _projeto_importado(pasta, gerar_ex(tmp_path / "originais"))
     assert tarefas.processar(pasta) == 0
     antes = (pasta / "resumo.json").read_text(encoding="utf-8"); tam = (pasta / "simulador.db").stat().st_size
     assert json.loads(antes)["base"]["meses"] == 1

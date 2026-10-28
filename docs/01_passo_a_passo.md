@@ -11,6 +11,22 @@
    saídas e cadastro                   cClassTrib final + IS               agregações + DRE
 ```
 
+## Fluxo do painel (importação na entrada)
+
+1. **Adicionar arquivos ou pasta:** o painel reconhece o tipo de cada arquivo (nome, colunas e CFOP) e abre a **conferência das
+   colunas**: para cada campo, a coluna da planilha e os primeiros valores. Confirme ou troque.
+2. **Importar (uma vez por arquivo):** confirmado, o arquivo entra na fila e é lido **uma única vez**. Só as colunas escolhidas, já
+   tratadas, vão para o banco do projeto (`dados.db`): CFOP de saída nas Saídas, loja sem dígito verificador e período (data ou
+   nome do arquivo). As demais colunas não são guardadas. O arquivo original **não é copiado** e nunca é apagado pelo painel.
+   Para usar outra coluna, remova o documento e adicione de novo (ou "Conferir colunas…": o documento é reimportado).
+3. **Processar:** escolha os **meses de vendas** a simular (lista instantânea, lida do banco). As compras servem só para o custo
+   das mercadorias vendidas: todas as que estão no banco, até o mês de cada venda, valem (compra do mês ou a mais recente antes).
+   O processamento lê direto do banco, sem abrir os arquivos de novo; reprocessar (outros parâmetros, política ou meses) não
+   reimporta nada.
+4. **Exportar:** Excel e apresentação em PowerPoint.
+
+Projetos de versões anteriores (arquivos copiados, ainda não importados): botão **Importar pendentes**, com as colunas já conferidas.
+
 A barra lateral mostra a situação de cada passo, que fica gravada na tabela `etapas`. Cada passo pode ser refeito: por exemplo, mudar um parâmetro e reprocessar o Passo 3 sem importar de novo.
 
 ## Passo 1 – Importar documentos

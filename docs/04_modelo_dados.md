@@ -22,3 +22,14 @@ Para usar outro banco (PostgreSQL, SQL Server), basta trocar `banco.conectar()`.
 | `base_info` | Passo 3 | — | Meses da base, período inicial e final, fator aplicado na DRE |
 
 O tabelão linha a linha **não** é gravado no banco, para não inflar o arquivo (seriam cerca de 4,3 milhões de linhas para 474 mil vendas × 9 anos). Ele é gerado sob demanda em CSV no Passo 4.
+
+## Banco do projeto no painel: `dados.db` + `simulador.db`
+
+| Arquivo | Conteúdo |
+|---|---|
+| `dados.db` | Dados importados, um documento por `doc_id` (tabela `documentos`: tipo, arquivo de origem, colunas escolhidas, situação, linhas). As tabelas `entradas`, `saidas` e `cadastro` guardam só as colunas usadas, com a coluna `doc_id`. Remover um documento apaga as linhas dele. |
+| `simulador.db` | Resultados do último processamento (benefícios, custos, projeção, DRE) e a tabela `selecao` (documentos e meses usados). |
+
+No processamento e na exportação, o `simulador.db` liga o `dados.db` (`ATTACH`) e cria views temporárias `entradas`, `saidas` e
+`cadastro`, filtradas pelos documentos em uso e, nas Saídas, pelos meses escolhidos (`banco.anexar_dados`). As Entradas não são
+filtradas por mês: qualquer compra até o mês da venda serve de base de custo.

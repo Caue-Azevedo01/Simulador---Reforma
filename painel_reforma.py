@@ -281,7 +281,7 @@ def cria_projeto(nome="Novo projeto"):
         pid, n = f"{base}-{n}", n + 1
     proj = dict(id=pid, nome=nome, criado=_agora(), atualizado=_agora(), itens=[], politica="sistema",
                 pasta_saida="", nome_arquivo="", ultimo_relatorio="")
-    os.makedirs(pasta_arquivos(proj), exist_ok=True)
+    os.makedirs(pasta_projeto(proj), exist_ok=True)   # os arquivos não são copiados: os dados vão para o dados.db do projeto
     grava_projeto(proj)
     return proj
 
@@ -297,26 +297,27 @@ def grava_projeto(proj):
 
 
 def itens_do_projeto(proj):
-    """Itens com o caminho absoluto da cópia; devolve (itens, nomes de arquivos que sumiram)."""
+    """Itens com o caminho do arquivo (o original; projetos antigos: a cópia na pasta do projeto).
+
+    Documento já importado continua no projeto mesmo que o arquivo tenha mudado de lugar (os dados estão no dados.db).
+    Devolve (itens, nomes que sumiram)."""
     itens, sumiram = [], []
     for it in proj.get("itens", []):
-        p = os.path.join(pasta_arquivos(proj), it["arquivo"])
-        if os.path.exists(p):
+        copia = os.path.join(pasta_arquivos(proj), it.get("arquivo", "")) if it.get("arquivo") else ""
+        p = copia if copia and os.path.exists(copia) else it.get("origem", "")
+        if p and (os.path.exists(p) or it.get("doc_ids")):
             itens.append(dict(it, path=p))
         else:
-            sumiram.append(it["arquivo"])
+            sumiram.append(it.get("arquivo") or p)
     return itens, sumiram
 
 
-def copia_para_projeto(proj, origem):
-    os.makedirs(pasta_arquivos(proj), exist_ok=True)
-    raiz, ext = os.path.splitext(os.path.basename(origem))
-    raiz = raiz[:110].rstrip(" .-")   # limite de 260 caracteres do Windows
-    destino, n = os.path.join(pasta_arquivos(proj), raiz + ext), 2
-    while os.path.exists(destino):
-        destino, n = os.path.join(pasta_arquivos(proj), f"{raiz} ({n}){ext}"), n + 1
-    shutil.copy2(origem, destino)
-    return destino
+def dentro_do_projeto(proj, caminho):
+    """O arquivo é uma cópia na pasta do projeto (projetos antigos)? Só essas podem ser apagadas ao remover o documento."""
+    try:
+        return os.path.commonpath([os.path.abspath(caminho), os.path.abspath(pasta_arquivos(proj))]) == os.path.abspath(pasta_arquivos(proj))
+    except ValueError:
+        return False
 
 
 def classifica(path):
@@ -390,7 +391,7 @@ class Conferencia(tk.Toplevel):
     def __init__(self, painel, itens, foco=None, ao_confirmar=None):
         super().__init__(painel)
         self.painel, self.itens, self.ao_confirmar = painel, itens, ao_confirmar
-        self.title("Conferência dos documentos antes de importar")
+        self.title("Conferência das colunas antes de importar")
         self.configure(bg=FUNDO)
         self.geometry("1320x680")
         self.transient(painel)
@@ -415,7 +416,8 @@ class Conferencia(tk.Toplevel):
     def _monta(self):
         topo = ttk.Frame(self, padding=(12, 10, 12, 4))
         topo.pack(fill="x")
-        ttk.Label(topo, text="Confira o tipo de cada documento e as colunas que serão importadas", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Label(topo, text="Confira o tipo de cada documento e as colunas que serão importadas – só elas vão para o banco do projeto",
+                  font=("Segoe UI", 12, "bold")).pack(anchor="w")
         ttk.Label(topo, text="✔ nome = coluna com o nome do modelo   ·   ≈ sugestão / conteúdo = identificada pelo sistema, confira   ·   "
                              "✎ escolhida por você   ·   * obrigatória", foreground=TEXTO2).pack(anchor="w", pady=(2, 0))
         corpo = ttk.Frame(self, padding=(12, 6))
@@ -436,11 +438,8 @@ class Conferencia(tk.Toplevel):
         caderno = ttk.Notebook(corpo)
         caderno.pack(side="left", fill="both", expand=True, padx=(14, 0))
         dir_ = ttk.Frame(caderno, padding=(8, 8, 0, 0))
-        aba_per = ttk.Frame(caderno, padding=(8, 8, 0, 0))
         caderno.add(dir_, text="  Colunas do documento  ")
-        caderno.add(aba_per, text="  Períodos (mês a mês)  ")
         self.caderno = caderno
-        self._monta_periodos(aba_per)
         cab = ttk.Frame(dir_)
         cab.pack(fill="x")
         ttk.Label(cab, text="Tipo do documento:", font=("Segoe UI", 10, "bold")).pack(side="left")
@@ -469,7 +468,7 @@ class Conferencia(tk.Toplevel):
         self.lbl_resumo = ttk.Label(rod, text="", foreground=TEXTO2)
         self.lbl_resumo.pack(side="left")
         ttk.Button(rod, text="Cancelar", command=self._fecha).pack(side="right")
-        texto = "✔  Confirmar e processar" if self.ao_confirmar else "✔  Confirmar"
+        texto = "✔  Confirmar e importar" if self.ao_confirmar else "✔  Confirmar"
         self.btn_ok = tk.Button(rod, text=texto, command=self._confirma, bg=AZUL, fg="white", activebackground=AZUL_2,
                                 activeforeground="white", disabledforeground="#8A9BB8", bd=0, relief="flat",
                                 font=("Segoe UI", 10, "bold"), padx=16, pady=4, cursor="hand2")
@@ -522,8 +521,6 @@ class Conferencia(tk.Toplevel):
             return "✖ falta: " + nomes, "falta"
         if i in getattr(self, "copias", {}):
             return "⚠ igual a " + os.path.basename(self.itens[self.copias[i]]["path"])[:28], "falta"
-        if i in getattr(self, "divergencia_nome", set()):
-            return "⚠ datas fora do período do nome", "falta"
         sug = sum(1 for c, o in t.get("origem", {}).items() if o in ("sugestão", "conteúdo") and t["mapa"].get(c))
         return (f"≈ {sug} sugestão(ões) – confira" if sug else "✔ ok"), ""
 
@@ -546,7 +543,6 @@ class Conferencia(tk.Toplevel):
             self._atualiza_linha(i)
         self._marca_copias()
         self._atualiza_resumo()
-        self.after(100, self._calcula_periodos)
 
     def _marca_copias(self):
         """Documentos do mesmo tipo com as mesmas primeiras linhas: possível arquivo repetido (importação em dobro)."""
@@ -583,7 +579,7 @@ class Conferencia(tk.Toplevel):
         if copias:
             txt += f"   ·   {len(copias)} possível(is) arquivo(s) repetido(s): marque 'Não usar' se for cópia"
         self.lbl_resumo.config(text=txt, foreground=VERMELHO if (pend or faltam) else TEXTO2)
-        ok = not pend and (not faltam or not self.ao_confirmar)
+        ok = not pend
         self.btn_ok.config(state="normal" if ok else "disabled", bg=AZUL if ok else CINZA, cursor="hand2" if ok else "arrow")
 
     # ---------------- painel de colunas
@@ -635,7 +631,6 @@ class Conferencia(tk.Toplevel):
         self._atualiza_linha(i)
         self._atualiza_resumo()
         self._desenha_campos()
-        self._calcula_periodos()
 
     def _desenha_campos(self):
         for w in self.grade.winfo_children():
@@ -706,182 +701,11 @@ class Conferencia(tk.Toplevel):
         self._atualiza_linha(self.atual)
         self._atualiza_resumo()
         self._desenha_campos()
-        if campo in ("periodo", "vl_item", "vl_contabil", "vl_liquido"):
-            self._calcula_periodos()
-
-    # ---------------- períodos
-    def _monta_periodos(self, frame):
-        topo = ttk.Frame(frame)
-        topo.pack(fill="x")
-        self.lbl_periodo = ttk.Label(topo, text="Lendo os períodos dos documentos…", font=("Segoe UI", 10, "bold"), foreground=AZUL_TXT)
-        self.lbl_periodo.pack(side="left")
-        ttk.Button(topo, text="Recalcular", command=self._calcula_periodos).pack(side="right")
-        ttk.Label(frame, text="O período do trabalho é sempre o das Saídas. Compras de meses anteriores entram como base de custo: "
-                              "sem compra no mês da venda, o custo vem da entrada mais recente do item.",
-                  foreground=TEXTO2, wraplength=760, justify="left").pack(anchor="w", pady=(4, 6))
-        quadro = ttk.Frame(frame)
-        quadro.pack(fill="both", expand=True)
-        cols = (("mes", "Mês", 80), ("vendas", "Vendas (linhas)", 110), ("receita", "Receita bruta", 130),
-                ("compras", "Compras (linhas)", 115), ("valor_c", "Compras (valor)", 130), ("situacao", "Situação", 300))
-        self.tv_per = ttk.Treeview(quadro, columns=[c for c, _, _ in cols], show="headings", height=16)
-        for c, t, w in cols:
-            self.tv_per.heading(c, text=t)
-            self.tv_per.column(c, width=w, anchor="w" if c in ("mes", "situacao") else "e", stretch=c == "situacao")
-        self.tv_per.tag_configure("trabalho", foreground=TEXTO)
-        self.tv_per.tag_configure("antes", foreground=TEXTO2)
-        self.tv_per.tag_configure("fora", foreground=TEXTO_FRACO)
-        self.tv_per.tag_configure("alerta", foreground=VERMELHO)
-        self.tv_per.tag_configure("total", font=("Segoe UI", 9, "bold"))
-        sb = ttk.Scrollbar(quadro, orient="vertical", command=self.tv_per.yview)
-        self.tv_per.configure(yscrollcommand=sb.set)
-        self.tv_per.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
-        self.lbl_per_status = ttk.Label(frame, text="", foreground=TEXTO2)
-        self.lbl_per_status.pack(anchor="w", pady=(4, 0))
-        self.meses = {}            # (índice, tipo, mapa) -> DataFrame periodo/linhas/valor
-        self._job_meses = None
-
-    def _chave_meses(self, i):
-        t = self.trab[i]
-        return (i, t["tipo"], tuple(sorted((k, v) for k, v in t["mapa"].items() if v)))
-
-    def _calcula_periodos(self):
-        """Lê os meses de cada documento em uso numa thread (arquivos grandes demoram); a tela acompanha pelo after()."""
-        import threading
-        from simulador.reconhecimento import meses_documento
-        alvo = [i for i, t in self.trab.items() if t["usar"] and t["tipo"] in ("entradas", "saidas") and not t["modelo"]
-                and not self._faltando(i) and self._chave_meses(i) not in self.meses]
-        if not alvo:
-            self._mostra_periodos()
-            return
-        if self._job_meses and self._job_meses.is_alive():
-            return
-        tarefas = [(i, self._chave_meses(i), self.itens[i]["path"], self.trab[i]["tipo"],
-                    {k: v for k, v in self.trab[i]["mapa"].items() if v}) for i in alvo]
-        self._prog_meses = [0, len(tarefas), ""]
-
-        def roda():
-            for n, (i, chave, path, tipo, mapa) in enumerate(tarefas, 1):
-                self._prog_meses[2] = os.path.basename(path)
-                try:
-                    self.meses[chave] = meses_documento(path, tipo, mapa)
-                except Exception as e:  # noqa: BLE001
-                    self.meses[chave] = e
-                self._prog_meses[0] = n
-        self._job_meses = threading.Thread(target=roda, daemon=True)
-        self._job_meses.start()
-        self._acompanha_periodos()
-
-    def _acompanha_periodos(self):
-        if not self.winfo_exists():
-            return
-        feitos, total, nome = self._prog_meses
-        self.lbl_per_status.config(text=f"Lendo os meses dos documentos: {feitos}/{total}  {nome}  (arquivos grandes podem levar alguns minutos)")
-        self._mostra_periodos(parcial=True)
-        if self._job_meses.is_alive():
-            self.after(700, self._acompanha_periodos)
-        else:
-            self.lbl_per_status.config(text="")
-            self._mostra_periodos()
 
     @staticmethod
     def _mes_txt(p):
         meses = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
         return f"{meses[int(p[5:7]) - 1]}/{p[:4]}" if len(p) == 7 and p[4] == "-" else (p or "sem data")
-
-    def _mostra_periodos(self, parcial=False):
-        import pandas as pd
-        tot = {"saidas": {}, "entradas": {}}
-        pendentes, erros = 0, []
-        for i, t in self.trab.items():
-            if not (t["usar"] and t["tipo"] in tot) or t["modelo"]:
-                continue
-            r = self.meses.get(self._chave_meses(i))
-            if r is None:
-                pendentes += 1
-                continue
-            if isinstance(r, Exception):
-                erros.append(os.path.basename(self.itens[i]["path"]))
-                continue
-            for x in r.itertuples():
-                a = tot[t["tipo"]].setdefault(x.periodo, [0, 0.0])
-                a[0] += int(x.linhas); a[1] += float(x.valor)
-        self.tv_per.delete(*self.tv_per.get_children())
-        validos = lambda d: sorted(p for p in d if len(p) == 7 and p[4] == "-")
-        ms, me = validos(tot["saidas"]), validos(tot["entradas"])
-        if not ms:
-            msg = "Sem meses nas Saídas ainda." if (parcial or pendentes) else "As Saídas não trazem período (coluna de data/mês) – confira as colunas."
-            self.lbl_periodo.config(text=msg)
-            return
-        num = lambda p: int(p[:4]) * 12 + int(p[5:7]) - 1
-        txt = lambda n: f"{n // 12:04d}-{n % 12 + 1:02d}"
-        ini, fim = num(ms[0]), num(ms[-1])
-        todos = range(min([ini] + [num(p) for p in me]), max([fim] + [num(p) for p in me]) + 1)
-        com_compra_ate = None
-        receitas = sorted(tot["saidas"][p][1] for p in ms)
-        mediana = receitas[len(receitas) // 2] if receitas else 0.0
-        baixos = []
-        fmt_n = lambda v: f"{v:,}".replace(",", ".") if v else ""
-        fmt_v = lambda v: fmt_rs(v) if v else ""
-        sem_venda = []
-        for n in todos:
-            p = txt(n)
-            v = tot["saidas"].get(p, [0, 0.0]); c = tot["entradas"].get(p, [0, 0.0])
-            if c[0]:
-                com_compra_ate = n
-            if n < ini:
-                sit, tag = ("compras anteriores – base de custo" if c[0] else ""), "antes"
-            elif n > fim:
-                sit, tag = "depois do período das Saídas – não usado", "fora"
-            elif not v[0]:
-                sit, tag = "⚠ sem vendas: mês faltando nas Saídas", "alerta"
-                sem_venda.append(self._mes_txt(p))
-            elif mediana > 0 and v[1] < 0.3 * mediana:
-                sit, tag = f"⚠ receita muito abaixo dos demais meses ({v[1] / mediana:.0%} da mediana) – arquivo incompleto?", "alerta"
-                baixos.append(self._mes_txt(p))
-            elif c[0]:
-                sit, tag = "✔ processado – custo com compras do mês", "trabalho"
-            elif com_compra_ate is not None:
-                sit, tag = f"✔ processado – custo da compra mais recente (até {self._mes_txt(txt(com_compra_ate))})", "trabalho"
-            else:
-                sit, tag = "⚠ processado, mas sem compras até este mês", "alerta"
-            self.tv_per.insert("", "end", values=(self._mes_txt(p), fmt_n(v[0]), fmt_v(v[1]), fmt_n(c[0]), fmt_v(c[1]), sit), tags=(tag,))
-        for chave_sd, rot in (("", "sem data"),):
-            v = tot["saidas"].get(chave_sd, [0, 0.0]); c = tot["entradas"].get(chave_sd, [0, 0.0])
-            if v[0] or c[0]:
-                self.tv_per.insert("", "end", values=(rot, fmt_n(v[0]), fmt_v(v[1]), fmt_n(c[0]), fmt_v(c[1]),
-                                                      "linhas sem data: vendas ficam fora do mês; compras entram na média geral"), tags=("alerta",))
-        rv = sum(x[0] for x in tot["saidas"].values()); rr = sum(x[1] for x in tot["saidas"].values())
-        cv = sum(x[0] for x in tot["entradas"].values()); cr = sum(x[1] for x in tot["entradas"].values())
-        self.tv_per.insert("", "end", values=("Total", fmt_n(rv), fmt_v(rr), fmt_n(cv), fmt_v(cr), ""), tags=("total",))
-        resumo = (f"Período do trabalho (pelas Saídas): {self._mes_txt(ms[0])} a {self._mes_txt(ms[-1])} – {fim - ini + 1} mês(es)")
-        if me:
-            resumo += f"   ·   compras de {self._mes_txt(me[0])} a {self._mes_txt(me[-1])}"
-        if pendentes:
-            resumo += f"   ·   lendo {pendentes} documento(s)…"
-        self.lbl_periodo.config(text=resumo)
-        avisos = []
-        for i, t in self.trab.items():
-            r = self.meses.get(self._chave_meses(i)) if t["usar"] and not t["modelo"] else None
-            pn = (self.det.get((i, t["tipo"])) or {}).get("periodo_arquivo")
-            if r is None or isinstance(r, Exception) or not pn or r.empty:
-                continue
-            dentro = [p for p in r["periodo"] if len(p) == 7 and p[4] == "-"]
-            fora = [p for p in dentro if not (pn["ini"] <= p <= pn["fim"])]
-            if dentro and fora:
-                nome = os.path.basename(self.itens[i]["path"])
-                faixa = self._mes_txt(pn["ini"]) + (f" a {self._mes_txt(pn['fim'])}" if pn["fim"] != pn["ini"] else "")
-                avisos.append(f"{nome}: o nome indica {faixa}, mas há dados de {self._mes_txt(min(fora))} a {self._mes_txt(max(fora))}")
-                self.divergencia_nome = getattr(self, "divergencia_nome", set()) | {i}
-                self._atualiza_linha(i)
-        if sem_venda:
-            avisos.append("meses sem vendas: " + ", ".join(sem_venda))
-        if baixos:
-            avisos.append("receita muito abaixo dos demais meses: " + ", ".join(baixos))
-        if erros:
-            avisos.append("não consegui ler: " + ", ".join(erros))
-        if not parcial:
-            self.lbl_per_status.config(text=("⚠ " + "   ·   ".join(avisos)) if avisos else "", foreground=VERMELHO if avisos else TEXTO2)
 
     # ---------------- saída
     def _confirma(self):
@@ -909,9 +733,97 @@ class Conferencia(tk.Toplevel):
         self.destroy()
 
 
+class SelecaoPeriodos(tk.Toplevel):
+    """Meses das Saídas a simular (do banco do projeto, consulta instantânea). As compras só servem de base de custo:
+    todas as que estão no banco, até o mês de cada venda, entram no custo, qualquer que seja o mês escolhido."""
+
+    def __init__(self, painel, doc_ids, ao_confirmar):
+        super().__init__(painel)
+        self.painel, self.ao_confirmar = painel, ao_confirmar
+        self.title("Meses a processar")
+        self.configure(bg=FUNDO)
+        self.geometry("900x560")
+        self.transient(painel)
+        from simulador import documentos
+        r = documentos.resumo_meses(pasta_projeto(painel.proj), doc_ids)
+        sai = r[r["tipo"] == "saidas"].set_index("periodo")
+        ent = r[r["tipo"] == "entradas"].set_index("periodo")
+        meses_e = sorted(p for p in ent.index if len(p) == 7)
+        topo = ttk.Frame(self, padding=(12, 10, 12, 4))
+        topo.pack(fill="x")
+        ttk.Label(topo, text="Escolha os meses de VENDAS a simular", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        cobre = (f"Compras no banco: {Conferencia._mes_txt(meses_e[0])} a {Conferencia._mes_txt(meses_e[-1])}"
+                 f" ({int(ent['linhas'].sum()):,} linhas)".replace(",", ".")) if meses_e else "Nenhuma compra no banco"
+        ttk.Label(topo, text=cobre + " – todas servem só para levantar o custo das mercadorias vendidas: o custo de cada venda vem da "
+                         "compra do mesmo mês ou da mais recente antes dela.", foreground=TEXTO2, wraplength=860, justify="left").pack(anchor="w", pady=(4, 0))
+        quadro = ttk.Frame(self, padding=(12, 6))
+        quadro.pack(fill="both", expand=True)
+        cols = (("marca", "", 40), ("mes", "Mês", 90), ("linhas", "Vendas (linhas)", 130), ("receita", "Receita bruta", 160),
+                ("compras", "Compras no mês (linhas)", 170), ("custo", "Custo a partir de", 230))
+        self.tv = ttk.Treeview(quadro, columns=[c for c, _, _ in cols], show="headings", height=16)
+        for c, t, w in cols:
+            self.tv.heading(c, text=t)
+            self.tv.column(c, width=w, anchor="center" if c == "marca" else ("w" if c in ("mes", "custo") else "e"))
+        sb = ttk.Scrollbar(quadro, orient="vertical", command=self.tv.yview)
+        self.tv.configure(yscrollcommand=sb.set)
+        self.tv.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.marcados = {}
+        for p in sorted(sai.index, key=lambda x: (x == "", x)):
+            antes = [m for m in meses_e if m <= p] if p else []
+            origem_custo = ("compras do próprio mês" if p in ent.index else
+                            (f"compra mais recente (até {Conferencia._mes_txt(antes[-1])})" if antes else "⚠ sem compra até este mês"))
+            self.marcados[p] = True
+            self.tv.insert("", "end", iid=p or "_sem_data", values=(
+                "☑", Conferencia._mes_txt(p), f"{int(sai.loc[p, 'linhas']):,}".replace(",", "."), fmt_rs(float(sai.loc[p, "valor"] or 0)),
+                f"{int(ent.loc[p, 'linhas']):,}".replace(",", ".") if p in ent.index else "", origem_custo if p else "linhas sem data"))
+        self.tv.bind("<Button-1>", self._clique)
+        rod = ttk.Frame(self, padding=(12, 6, 12, 12))
+        rod.pack(fill="x")
+        ttk.Button(rod, text="Marcar todos", command=lambda: self._todos(True)).pack(side="left")
+        ttk.Button(rod, text="Desmarcar todos", command=lambda: self._todos(False)).pack(side="left", padx=6)
+        self.lbl = ttk.Label(rod, text="", foreground=TEXTO2)
+        self.lbl.pack(side="left", padx=12)
+        ttk.Button(rod, text="Cancelar", command=self.destroy).pack(side="right")
+        self.btn = tk.Button(rod, text="▶  Processar meses marcados", command=self._ok, bg=AZUL, fg="white", activebackground=AZUL_2,
+                             activeforeground="white", bd=0, relief="flat", font=("Segoe UI", 10, "bold"), padx=16, pady=4, cursor="hand2")
+        self.btn.pack(side="right", padx=8)
+        self._resumo()
+        self.grab_set()
+
+    def _clique(self, ev):
+        iid = self.tv.identify_row(ev.y)
+        if not iid:
+            return
+        p = "" if iid == "_sem_data" else iid
+        self.marcados[p] = not self.marcados[p]
+        self.tv.set(iid, "marca", "☑" if self.marcados[p] else "☐")
+        self._resumo()
+
+    def _todos(self, v):
+        for p in self.marcados:
+            self.marcados[p] = v
+            self.tv.set(p or "_sem_data", "marca", "☑" if v else "☐")
+        self._resumo()
+
+    def _resumo(self):
+        n = sum(self.marcados.values())
+        self.lbl.config(text=f"{n} de {len(self.marcados)} mês(es) marcados")
+        self.btn.config(state="normal" if n else "disabled", bg=AZUL if n else CINZA)
+
+    def _ok(self):
+        escolhidos = [p for p, v in self.marcados.items() if v]
+        todos = len(escolhidos) == len(self.marcados)
+        self.destroy()
+        self.ao_confirmar(None if todos else [p for p in escolhidos if p])
+
+
 class Painel(tk.Tk):
     def __init__(self):
         aplica_paleta(self._le_cfg().get("tema", "claro"))      # claro/escuro: antes de criar qualquer widget
+        from collections import deque
+        self._fila_imp = deque()            # documentos a importar para o dados.db, um por vez
+        self._doc_importando = None
         super().__init__()
         aplica_tema(self)
         self.title("BMS — Simulador da Reforma Tributária")
@@ -1016,6 +928,7 @@ class Painel(tk.Tk):
         ttk.Button(bar, text="Limpar todos os documentos", command=self.limpar).pack(side="right")
         ttk.Button(bar, text="Remover selecionados", command=self.remover).pack(side="right", padx=6)
         ttk.Button(bar, text="Conferir colunas…", command=self.conferir).pack(side="right", padx=(0, 6))
+        ttk.Button(bar, text="Importar pendentes", command=self.importar_pendentes).pack(side="right", padx=(0, 6))
         ttk.Label(bar, text="duplo clique: usar / ignorar (não reconhecido: indicar colunas)   ·   Delete: remover",
                   foreground=TEXTO2).pack(side="right", padx=10)
 
@@ -1286,6 +1199,7 @@ class Painel(tk.Tk):
         self._carrega(ps)
 
     def _carrega(self, paths):
+        """Novos arquivos: reconhece o tipo, abre a conferência das colunas e, confirmado, importa para o banco do projeto."""
         if self._ocupado():
             return
         if not self.proj:
@@ -1294,42 +1208,130 @@ class Painel(tk.Tk):
                 return
             self.abre_projeto(cria_projeto(nome.strip() or "Novo projeto"))
         ja_origem = {os.path.normcase(it.get("origem", "")) for it in self.itens}
-        ja_conteudo = {(os.path.basename(it.get("origem") or it["path"]).lower(), os.path.getsize(it["path"])) for it in self.itens}
-        novos = [p for p in paths if os.path.normcase(p) not in ja_origem
-                 and (os.path.basename(p).lower(), os.path.getsize(p)) not in ja_conteudo]
+        novos = [p for p in paths if os.path.normcase(p) not in ja_origem]
         repetidos = len(paths) - len(novos)
+        novos_itens = []
         self.config(cursor="watch")
         try:
             for i, p in enumerate(novos, 1):
-                self.status.config(text=f"Importando {i}/{len(novos)}: {os.path.basename(p)[:50]}")
+                self.status.config(text=f"Reconhecendo {i}/{len(novos)}: {os.path.basename(p)[:50]}")
                 self.update()
-                try:
-                    copia = copia_para_projeto(self.proj, p)
-                except Exception as e:
-                    self._log(f"  ! não consegui copiar {os.path.basename(p)}: {e}\n")
-                    continue
-                it = classifica(copia)
+                it = classifica(p)
                 it["origem"] = p
+                it["usar"] = bool(it["tipos"]) or bool(it.get("provavel"))
                 self.itens.append(it)
+                novos_itens.append(it)
                 self._log(f"  {os.path.basename(p)}: {self._rotulo_tipo(it)}{'  ·  ' + it['obs'] if it['obs'] else ''}\n")
         finally:
             self.config(cursor="")
+            self.status.config(text="")
         if repetidos:
-            self._log(f"{repetidos} arquivo(s) já estavam no projeto e não foram importados de novo.\n")
+            self._log(f"{repetidos} arquivo(s) já estavam no projeto.\n")
         self._atualiza()
         self._salva()
         self._recarrega_lista()
+        if novos_itens:
+            Conferencia(self, novos_itens, foco=novos_itens[0], ao_confirmar=lambda: self._importa_itens(novos_itens))
+
+    # ---------------- importação para o banco do projeto (dados.db), um documento por vez
+    def _importa_itens(self, itens, forcar=False):
+        """Registra no dados.db e põe na fila de importação cada documento conferido (só o que mudou, salvo forcar=True)."""
+        from simulador import documentos
+        pasta = pasta_projeto(self.proj)
+        for it in itens:
+            if not it.get("usar") or not it.get("tipos"):
+                continue
+            for tipo in it["tipos"]:
+                mapa = (it.get("mapeamento") or {}).get(tipo, {})
+                ja = (it.get("doc_ids") or {}).get(tipo)
+                if ja is not None and not forcar and (it.get("importado_com") or {}).get(tipo) == mapa:
+                    continue                                  # já importado com estas colunas
+                if ja is not None:
+                    documentos.remover(pasta, ja)
+                if not os.path.exists(it["path"]):
+                    self._log(f"  ! arquivo não encontrado: {it['path']}\n")
+                    continue
+                doc = documentos.registrar(pasta, it["path"], tipo, mapa)
+                it.setdefault("doc_ids", {})[tipo] = doc
+                it.setdefault("importado_com", {})[tipo] = mapa
+                self._fila_imp.append((doc, os.path.basename(it["path"]), tipo))
+        self._salva()
+        self._atualiza()
+        self._importa_proximo()
+
+    def importar_pendentes(self):
+        """Documentos com tipo e colunas definidos, mas ainda não importados (ex.: projetos de versões anteriores)."""
+        pend = [it for it in self.itens if it.get("tipos") and it.get("usar") and not it.get("doc_ids")]
+        if not pend:
+            messagebox.showinfo("Importar", "Não há documentos pendentes de importação.")
+            return
+        self._importa_itens(pend)
+
+    def _importa_proximo(self):
+        if self._ocupado() or not self._fila_imp:
+            return
+        doc, nome, tipo = self._fila_imp.popleft()
+        self._doc_importando = doc
+        self._log(f"Importando {nome} ({TIPOS_DOC.get(tipo, tipo)}) para o banco do projeto…\n")
+        self._inicia("importar", [python_console(), "-m", "simulador.tarefas", "importar", pasta_projeto(self.proj), str(doc)])
+
+    def _fim_importar(self, rc):
+        self._doc_importando = None
+        self.barra.config(value=0)
+        self.status.config(text="Importado." if rc == 0 else "A importação falhou — veja o log.")
+        self._atualiza()
+        if self._fila_imp:
+            self._importa_proximo()
+        elif rc != 0:
+            messagebox.showerror("Importar", "".join(self._buffer[-3:]).strip() or "A importação falhou.")
+
+    def _situacao_docs(self):
+        """{doc_id: (situacao, linhas)} do dados.db (consulta rápida)."""
+        try:
+            from simulador import documentos
+            d = documentos.listar(pasta_projeto(self.proj))
+            return {int(r.doc_id): (r.situacao, int(r.linhas or 0)) for r in d.itertuples()}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _obs_item(self, it, sit):
+        if not it.get("tipos"):
+            return it.get("obs") or "Não reconhecido – duplo clique para indicar o tipo e as colunas"
+        ids = list((it.get("doc_ids") or {}).values())
+        if not ids:
+            return "não importado – duplo clique para conferir as colunas e importar"
+        partes = []
+        for d in ids:
+            st, n = sit.get(d, ("?", 0))
+            if d == getattr(self, "_doc_importando", None):
+                partes.append("importando…")
+            elif any(x[0] == d for x in self._fila_imp):
+                partes.append("na fila de importação")
+            elif st == "importado":
+                partes.append(f"importado – {n:,} linhas".replace(",", "."))
+            else:
+                partes.append(st)
+        return "  ·  ".join(partes)
 
     @staticmethod
     def _rotulo_tipo(it):
         return " + ".join(TIPOS_DOC[t] for t in it["tipos"]) if it["tipos"] else "Não reconhecido"
 
     def _apaga_itens(self, alvo):
+        """Tira os documentos do projeto e as linhas deles do banco. O arquivo original NUNCA é apagado
+        (só a cópia que projetos antigos guardavam na pasta do projeto)."""
+        from simulador import documentos
         for it in alvo:
-            try:
-                os.remove(it["path"])
-            except OSError:
-                pass
+            for d in (it.get("doc_ids") or {}).values():
+                try:
+                    documentos.remover(pasta_projeto(self.proj), d)
+                except Exception as e:  # noqa: BLE001
+                    self._log(f"  ! não consegui tirar o documento {d} do banco: {e}\n")
+            if dentro_do_projeto(self.proj, it["path"]):
+                try:
+                    os.remove(it["path"])
+                except OSError:
+                    pass
         ids = {id(x) for x in alvo}
         self.itens = [it for it in self.itens if id(it) not in ids]
         self._atualiza()
@@ -1359,8 +1361,8 @@ class Painel(tk.Tk):
         if not iid or self._ocupado():
             return
         it = self.itens[int(iid)]
-        if not it["tipos"]:   # não reconhecido: abre a conferência para indicar o tipo e as colunas
-            Conferencia(self, self.itens, foco=it)
+        if not it["tipos"] or not it.get("doc_ids"):   # não reconhecido ou não importado: conferir as colunas e importar
+            Conferencia(self, [it], foco=it, ao_confirmar=lambda: self._importa_itens([it]))
             return
         it["usar"] = not it["usar"]
         self._atualiza()
@@ -1370,8 +1372,8 @@ class Painel(tk.Tk):
         """Abre a conferência (tipo e colunas) para os documentos selecionados ou, sem seleção, todos."""
         if not self.itens or self._ocupado():
             return
-        sel = [self.itens[int(i)] for i in self.tree.selection()]
-        Conferencia(self, self.itens, foco=sel[0] if sel else None)
+        sel = [self.itens[int(i)] for i in self.tree.selection()] or list(self.itens)
+        Conferencia(self, sel, foco=sel[0], ao_confirmar=lambda: self._importa_itens(sel))
 
     def gerar_modelos(self):
         p = filedialog.askdirectory(title="Onde salvar as planilhas modelo (vazias) para o cliente",
@@ -1391,12 +1393,13 @@ class Painel(tk.Tk):
 
     def _atualiza(self):
         self.tree.delete(*self.tree.get_children())
+        sit = self._situacao_docs() if self.proj else {}
         ordem = {t: i for i, t in enumerate(TIPOS_DOC)}
         idx = sorted(range(len(self.itens)), key=lambda i: (ordem.get((self.itens[i]["tipos"] or ["z"])[0], 9), self.itens[i]["path"]))
         for i in idx:
             it = self.itens[i]
             self.tree.insert("", "end", iid=str(i), tags=() if it["usar"] else ("off",),
-                             values=("✔" if it["usar"] else "—", self._rotulo_tipo(it), os.path.basename(it["path"]), it["obs"]))
+                             values=("✔" if it["usar"] else "—", self._rotulo_tipo(it), os.path.basename(it["path"]), self._obs_item(it, sit)))
         if self.proj:
             self.lbl_projeto.config(text="PROJETO")
             self.lbl_cliente.config(text=self.proj["nome"])
@@ -1437,9 +1440,10 @@ class Painel(tk.Tk):
                 return [st.st_size, int(st.st_mtime)]
             except OSError:
                 return [0, 0]
-        docs = sorted([os.path.basename(it["path"]), bool(it["usar"]), list(it["tipos"])] + marca(it["path"])
-                      + [json.dumps(it.get("mapeamento") or {}, sort_keys=True)] for it in self.itens)
-        return dict(docs=docs, politica=self._politica(), parametros=assinatura_parametros())
+        docs = sorted([os.path.basename(it["path"]), bool(it["usar"]), list(it["tipos"])]
+                      + [json.dumps(it.get("doc_ids") or {}, sort_keys=True), json.dumps(it.get("mapeamento") or {}, sort_keys=True)]
+                      for it in self.itens)
+        return dict(docs=docs, politica=self._politica(), parametros=assinatura_parametros(), periodos=(self.proj or {}).get("periodos", []))
 
     def _processado_atual(self):
         pr = (self.proj or {}).get("processado")
@@ -1482,11 +1486,17 @@ class Painel(tk.Tk):
         if not self.itens:
             messagebox.showinfo("Processar", "Adicione as planilhas do cliente (Entradas e Saídas).")
             return
-        Conferencia(self, [it for it in self.itens if it["usar"]] + [it for it in self.itens if not it["usar"]],
-                    ao_confirmar=self._processar_confirmado)
+        pend = [os.path.basename(it["path"]) for it in self.itens if it.get("usar") and it.get("tipos") and not it.get("doc_ids")]
+        if self._fila_imp or pend:
+            messagebox.showinfo("Processar", "Há documentos ainda não importados para o banco do projeto"
+                                + (":\n\n" + "\n".join("• " + n for n in pend[:8]) if pend else " (importação em andamento).")
+                                + "\n\nConclua a importação (botão 'Importar pendentes') antes de processar.")
+            return
+        ids = [d for it in self.itens if it.get("usar") for d in (it.get("doc_ids") or {}).values()]
+        SelecaoPeriodos(self, ids, ao_confirmar=self._processar_confirmado)
 
-    def _processar_confirmado(self):
-        """Depois da conferência dos documentos: importa e processa (antes, confere se há processamento anterior rodando)."""
+    def _processar_confirmado(self, periodos=None):
+        """Meses escolhidos: processa a partir do banco (antes, confere se há processamento anterior rodando)."""
         try:
             from pathlib import Path as _P
             from simulador.tarefas import encerrar, processamento_em_andamento
@@ -1513,8 +1523,13 @@ class Painel(tk.Tk):
         self._salva()
         self._assin_proc = self._assinatura()
         self._log_limpa()
-        self._log(f"Processando {self.proj['nome']}…\n")
-        self._inicia("processar", [python_console(), "-m", "simulador.tarefas", "processar", pasta_projeto(self.proj)])
+        self.proj["periodos"] = periodos or []
+        self._assin_proc = self._assinatura()
+        self._log(f"Processando {self.proj['nome']}" + (f" – meses: {', '.join(periodos)}" if periodos else " – todos os meses") + "…\n")
+        cmd = [python_console(), "-m", "simulador.tarefas", "processar", pasta_projeto(self.proj)]
+        if periodos:
+            cmd += ["--periodos", ",".join(periodos)]
+        self._inicia("processar", cmd)
 
     def _fim_processar(self, rc):
         if rc == 0:
@@ -1581,8 +1596,8 @@ class Painel(tk.Tk):
         for b in (self.btn_processar, self.btn_exportar):
             b.config(state="disabled")
         self.barra.config(value=0)
-        (self.status if job == "processar" else self.status_exp).config(
-            text="Processando…" if job == "processar" else "Exportando…")
+        (self.status_exp if job == "exportar" else self.status).config(
+            text={"processar": "Processando…", "exportar": "Exportando…", "importar": "Importando…"}[job])
         threading.Thread(target=self._roda, args=(cmd,), daemon=True).start()
 
     def _roda(self, cmd):
@@ -1607,7 +1622,7 @@ class Painel(tk.Tk):
                     if v.startswith("## "):   # progresso: "## <0-100> <texto>"
                         _, pct, texto = (v.rstrip() + "  ").split(" ", 2)
                         self.barra.config(value=float(pct))
-                        (self.status if self._job == "processar" else self.status_exp).config(text=texto.strip())
+                        (self.status_exp if self._job == "exportar" else self.status).config(text=texto.strip())
                         self._log(f"{texto.strip()}\n")
                     else:
                         self._buffer.append(v)
@@ -1616,7 +1631,7 @@ class Painel(tk.Tk):
                     self.processo = None
                     for b in (self.btn_processar, self.btn_exportar):
                         b.config(state="normal")
-                    (self._fim_processar if self._job == "processar" else self._fim_exportar)(v)
+                    {"processar": self._fim_processar, "exportar": self._fim_exportar, "importar": self._fim_importar}[self._job](v)
         except queue.Empty:
             pass
         self.after(150, self._le_fila)
