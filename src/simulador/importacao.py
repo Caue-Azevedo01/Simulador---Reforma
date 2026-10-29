@@ -254,8 +254,13 @@ def completar_uf(con, uf_padrao: str = "") -> int:
     antes = con.execute("SELECT COUNT(*) FROM saidas WHERE COALESCE(uf, '') = ''").fetchone()[0]
     if not antes:
         return 0
-    con.execute("""UPDATE saidas SET uf = (SELECT MAX(e.uf) FROM entradas e WHERE e.loja = saidas.loja AND COALESCE(e.uf, '') <> '')
-                   WHERE COALESCE(uf, '') = ''""")
+    # UF de cada loja calculada UMA vez (antes: subconsulta por linha de venda, quadrática em milhões de linhas)
+    con.execute("DROP TABLE IF EXISTS temp.uf_loja")
+    con.execute("""CREATE TEMP TABLE uf_loja AS SELECT loja, MAX(uf) AS uf FROM entradas WHERE COALESCE(uf, '') <> '' GROUP BY loja""")
+    con.execute("CREATE INDEX temp.ix_uf_loja ON uf_loja(loja)")
+    con.execute("""UPDATE saidas SET uf = (SELECT u.uf FROM temp.uf_loja u WHERE u.loja = saidas.loja)
+                   WHERE COALESCE(uf, '') = '' AND loja IN (SELECT loja FROM temp.uf_loja)""")
+    con.execute("DROP TABLE IF EXISTS temp.uf_loja")
     if uf_padrao:
         con.execute("UPDATE saidas SET uf = ? WHERE COALESCE(uf, '') = ''", (uf_padrao.strip().upper(),))
     con.execute("UPDATE saidas SET uf = '' WHERE uf IS NULL")
