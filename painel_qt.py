@@ -572,6 +572,87 @@ class SelecaoMeses(QDialog):
 
 
 # ====================================================================================================================
+def grupos_cclasstrib() -> dict[str, dict]:
+    """cClassTrib -> {grupo, descricao, anexo} (config/grupos_cclasstrib.csv)."""
+    from simulador.config import Configuracao
+    g = Configuracao().grupos().fillna("")
+    return {r["cclasstrib"]: dict(grupo=r["grupo"], descricao=r["descricao"], anexo=r["anexo"]) for _, r in g.iterrows()}
+
+
+def rotulo_cclasstrib(ct: str, grupos: dict) -> str:
+    if not ct:
+        return "—"
+    g = grupos.get(ct)
+    if not g:
+        return f"{ct} (desconhecido)"
+    anexo = f", {g['anexo']}" if g["anexo"] and g["anexo"] != "—" else ""
+    return f"{ct} – {g['grupo']}{anexo}"
+
+
+class RevisaoItem(QDialog):
+    """Revisão do enquadramento de um item: o cClassTrib escolhido prevalece na atualização das análises e nos próximos processamentos."""
+
+    def __init__(self, pai, linha: dict, revisao: dict | None, grupos: dict):
+        super().__init__(pai)
+        self.setWindowTitle("Revisar item")
+        self.resize(760, 470)
+        self.acao = None
+        self.linha, self.grupos = linha, grupos
+        lay = QVBoxLayout(self); lay.setSpacing(10)
+        t = QLabel(f"{linha['item']} – {linha.get('descricao') or ''}"); t.setObjectName("secao"); t.setWordWrap(True); lay.addWidget(t)
+        s = QLabel(f"NCM {linha.get('ncm') or '—'}   ·   faturamento {fmt_rs(float(linha.get('faturamento') or 0))}   ·   "
+                   f"{linha.get('descricao_situacao') or ''}")
+        s.setObjectName("subtitulo"); s.setWordWrap(True); lay.addWidget(s)
+        msg = linha.get("mensagem") or ""
+        if msg and linha.get("situacao") != "REVISADO":
+            a = QLabel("O que revisar: " + msg); a.setObjectName("aviso"); a.setWordWrap(True); lay.addWidget(a)
+        sistema = linha.get("cclasstrib_sistema") or linha.get("cclasstrib_regra") or "000001"
+        self.sistema = sistema if sistema in grupos else "000001"
+        info = QGridLayout(); info.setHorizontalSpacing(16)
+        for i, (rot, ct) in enumerate((("Previsto para a NCM (sistema)", self.sistema), ("Informado no cadastro", linha.get("cclasstrib_informado") or ""),
+                                       ("Usado na simulação atual", linha.get("cclasstrib_final") or ""))):
+            r = QLabel(rot); r.setObjectName("subtitulo")
+            info.addWidget(r, i, 0); info.addWidget(QLabel(rotulo_cclasstrib(ct, grupos)), i, 1)
+        info.setColumnStretch(1, 1)
+        lay.addLayout(info)
+        lay.addWidget(QLabel("cClassTrib a usar para este item"))
+        self.cb = QComboBox()
+        for ct, g in grupos.items():
+            self.cb.addItem(f"{rotulo_cclasstrib(ct, grupos)} – {g['descricao']}", ct)
+        atual = (revisao or {}).get("cclasstrib") or linha.get("cclasstrib_final") or self.sistema
+        self.cb.setCurrentIndex(max(0, self.cb.findData(atual)))
+        lay.addWidget(self.cb)
+        rap = QHBoxLayout()
+        b1 = QPushButton("Confirmar o do sistema"); b1.clicked.connect(lambda: self.cb.setCurrentIndex(self.cb.findData(self.sistema)))
+        b2 = QPushButton("Alíquota padrão (000001)"); b2.clicked.connect(lambda: self.cb.setCurrentIndex(self.cb.findData("000001")))
+        rap.addWidget(b1); rap.addWidget(b2); rap.addStretch(1)
+        lay.addLayout(rap)
+        lay.addWidget(QLabel("Fundamento da revisão (vai para o Excel, coluna 'Revisão do usuário')"))
+        self.obs = QLineEdit((revisao or {}).get("observacao") or "")
+        self.obs.setPlaceholderText("ex.: conferido – fruta congelada sem adição de açúcar")
+        lay.addWidget(self.obs)
+        lay.addStretch(1)
+        rod = QHBoxLayout()
+        if revisao and revisao.get("cclasstrib"):
+            bd = QPushButton("Desfazer revisão"); bd.clicked.connect(lambda: self._fecha("desfazer")); rod.addWidget(bd)
+        rod.addStretch(1)
+        bs = QPushButton("Salvar revisão"); bs.setObjectName("primario"); bs.clicked.connect(lambda: self._fecha("salvar"))
+        bc = QPushButton("Cancelar"); bc.clicked.connect(self.reject)
+        rod.addWidget(bs); rod.addWidget(bc)
+        lay.addLayout(rod)
+
+    def _fecha(self, acao):
+        self.acao = acao
+        self.accept()
+
+    def cclasstrib(self) -> str:
+        return self.cb.currentData()
+
+    def observacao(self) -> str:
+        return self.obs.text().strip()
+
+
+# ====================================================================================================================
 class Painel(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -1210,7 +1291,7 @@ class Painel(QMainWindow):
         self.btn_processar.setEnabled(False); self.btn_exportar.setEnabled(False)
         self.barra.setValue(0)
         (self.status_exp if job == "exportar" else self.status).setText({"processar": "Processando…", "exportar": "Exportando…",
-                                                                         "importar": "Importando…"}[job])
+                                                                         "importar": "Importando…", "revisar": "Atualizando as análises…"}[job])
         self.proc = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONIOENCODING", "utf-8")
@@ -1263,6 +1344,20 @@ class Painel(QMainWindow):
             else:
                 self.status.setText("O processamento parou — veja o log.")
                 QMessageBox.critical(self, "Processar", "O processamento não terminou. Veja o motivo no log.\n\n" + "\n".join(self.buffer[-3:]))
+        elif job == "revisar":
+            if rc == 0:
+                from painel_reforma import _agora
+                self.proj["processado"]["em"] = _agora()        # resultado mudou: o relatório exportado antes fica desatualizado
+                self._salva(); self._le_resumo()
+                self.status.setText("Análises atualizadas com as revisões.")
+                self.barra.setValue(100)
+                self._mostrado = None
+                self._atualiza()
+            else:
+                self.status.setText("A atualização parou — veja o log.")
+                self._mostrado = None
+                self._atualiza()
+                QMessageBox.critical(self, "Atualizar análises", "\n".join(self.buffer[-3:]) or "A atualização falhou.")
         elif job == "exportar":
             if rc == 0 and os.path.exists(self._destino):
                 from painel_reforma import _agora
@@ -1316,14 +1411,144 @@ class Painel(QMainWindow):
                            direita={1, 2, 3}))
         lay.addWidget(f)
         d = B["destaques"]
-        f, l = secao("Itens para revisar", f"Os {len(d)} itens fora de 'OK' com maior faturamento (lista completa no Excel, aba Benefícios).")
+        rev = self._revisoes()
+        pend = {r["item"]: r for r in rev if not r.get("aplicado_em")}
+        f, l = secao("Itens para revisar", f"Os {len(d)} itens fora de 'OK' com maior faturamento (lista completa no Excel, aba Benefícios). "
+                     "Dê dois cliques num item para revisar o enquadramento; depois clique em 'Atualizar análises' – só os itens "
+                     "revisados são recalculados.")
+        barra = QHBoxLayout()
+        b_rev = QPushButton("✎  Revisar item selecionado"); b_rev.clicked.connect(lambda: self.revisar_item())
+        b_cod = QPushButton("Revisar outro item (código)…"); b_cod.clicked.connect(lambda: self.revisar_item(pedir_codigo=True))
+        self.lbl_pend = QLabel(f"{len(pend)} revisão(ões) ainda não aplicada(s)" if pend else "Nenhuma revisão pendente")
+        self.lbl_pend.setStyleSheet(f"color: {AMBAR if pend else TEXTO2}; font-weight: {700 if pend else 400};")
+        b_atu = QPushButton("⟳  Atualizar análises"); b_atu.setObjectName("primario"); b_atu.clicked.connect(self.atualizar_revisoes)
+        b_atu.setEnabled(bool(pend) and self._processado_atual() and not self._ocupado())
+        for w in (b_rev, b_cod):
+            barra.addWidget(w)
+        barra.addStretch(1); barra.addWidget(self.lbl_pend); barra.addWidget(b_atu)
+        l.addLayout(barra)
+        self._destaques = d
         if d:
-            l.addWidget(tabela([("Item", 80), ("Descrição", 260), ("NCM", 90), ("Faturamento", 130), ("Situação", 280), ("O que revisar", 300)],
-                               [[x["item"], x["descricao"], x["ncm"], fmt_rs(x["faturamento"]), x["descricao_situacao"], x["mensagem"]] for x in d],
-                               direita={3}, altura_max=520))
+            self.tab_rev = tabela([("Item", 80), ("Descrição", 250), ("NCM", 90), ("Faturamento", 130), ("Situação", 260), ("Revisão", 150),
+                                   ("O que revisar", 280)],
+                                  [[x["item"], x["descricao"], x["ncm"], fmt_rs(x["faturamento"]), x["descricao_situacao"],
+                                    (f"pendente: {pend[x['item']]['cclasstrib'] or 'desfeita'}" if x["item"] in pend else ""), x["mensagem"]]
+                                   for x in d], direita={3}, altura_max=520)
+            for i, x in enumerate(d):
+                if x["item"] in pend:
+                    self.tab_rev.item(i, 5).setForeground(QBrush(QColor(AMBAR)))
+            self.tab_rev.cellDoubleClicked.connect(lambda r, _c: self.revisar_item(self._destaques[r]["item"]))
+            l.addWidget(self.tab_rev)
         else:
+            self.tab_rev = None
             l.addWidget(QLabel("Nenhum item fora de 'OK'."))
-        lay.addWidget(f); lay.addStretch(1)
+        lay.addWidget(f)
+        if rev:
+            g = self._grupos()
+            f, l = secao("Itens revisados", "Revisões salvas neste projeto. Valem também nos próximos processamentos. "
+                         "Dois cliques para alterar ou desfazer.")
+            linhas, cores = [], []
+            for r in rev:
+                if not r.get("cclasstrib"):
+                    est = "desfeita – clique em Atualizar"
+                elif r.get("aplicado_em"):
+                    est = f"aplicada em {data_iso_br(r['aplicado_em'])}"
+                else:
+                    est = "pendente – clique em Atualizar"
+                linhas.append([r["item"], r.get("descricao") or "", r.get("ncm") or "", fmt_rs(float(r.get("faturamento") or 0)),
+                               rotulo_cclasstrib(r.get("cclasstrib_anterior") or "", g), rotulo_cclasstrib(r.get("cclasstrib") or "", g),
+                               r.get("observacao") or "", est])
+            t = tabela([("Item", 80), ("Descrição", 230), ("NCM", 90), ("Faturamento", 120), ("Antes", 190), ("Revisado", 190),
+                        ("Fundamento", 220), ("Situação", 200)], linhas, direita={3}, altura_max=360)
+            for i, r in enumerate(rev):
+                if not r.get("aplicado_em"):
+                    t.item(i, 7).setForeground(QBrush(QColor(AMBAR)))
+            t.cellDoubleClicked.connect(lambda i, _c: self.revisar_item(rev[i]["item"]))
+            l.addWidget(t)
+            lay.addWidget(f)
+        lay.addStretch(1)
+
+    # ---------------- revisão de itens (aba Benefícios)
+    def _grupos(self):
+        if getattr(self, "_cache_grupos", None) is None:
+            self._cache_grupos = grupos_cclasstrib()
+        return self._cache_grupos
+
+    def _revisoes(self) -> list[dict]:
+        if not self.proj:
+            return []
+        try:
+            from simulador import documentos
+            return documentos.revisoes(pasta_projeto(self.proj)).fillna("").to_dict("records")
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _beneficio_item(self, item: str) -> dict | None:
+        """Linha do item na tabela de benefícios do último processamento (simulador.db, só leitura)."""
+        import sqlite3
+        from pathlib import Path
+        db = Path(pasta_projeto(self.proj)) / "simulador.db"
+        if not db.exists():
+            return None
+        con = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
+        try:
+            con.row_factory = sqlite3.Row
+            r = con.execute("SELECT * FROM beneficios WHERE item = ?", (str(item),)).fetchone()
+            return {k: ("" if r[k] is None else r[k]) for k in r.keys()} if r else None
+        finally:
+            con.close()
+
+    def revisar_item(self, item: str | None = None, pedir_codigo: bool = False):
+        if not self.proj or not self.resumo:
+            return
+        if item is None and not pedir_codigo:
+            sel = self.tab_rev.selectionModel().selectedRows() if getattr(self, "tab_rev", None) else []
+            if not sel:
+                QMessageBox.information(self, "Revisar item", "Selecione um item na lista (ou dê dois cliques nele).")
+                return
+            item = self._destaques[sel[0].row()]["item"]
+        if item is None:
+            item, ok = QInputDialog.getText(self, "Revisar item", "Código do item:")
+            item = (item or "").strip()
+            if not ok or not item:
+                return
+        try:
+            linha = self._beneficio_item(item)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Revisar item", f"Não foi possível ler o resultado do projeto:\n{e}")
+            return
+        if not linha:
+            QMessageBox.information(self, "Revisar item", f"O item {item} não está no resultado processado deste projeto.")
+            return
+        atual = next((r for r in self._revisoes() if r["item"] == str(item)), None)
+        dlg = RevisaoItem(self, linha, atual, self._grupos())
+        if dlg.exec() != QDialog.Accepted:
+            return
+        from simulador import documentos
+        try:
+            if dlg.acao == "desfazer":
+                documentos.desfazer_revisao(pasta_projeto(self.proj), item)
+                self._log(f"Revisão do item {item} desfeita (aplique com 'Atualizar análises').")
+            else:
+                anterior = (atual or {}).get("cclasstrib_anterior") or linha.get("cclasstrib_final") or ""
+                sit_ant = (atual or {}).get("situacao_anterior") or linha.get("descricao_situacao") or ""
+                documentos.gravar_revisao(pasta_projeto(self.proj), item, dlg.cclasstrib(), dlg.observacao(), linha.get("descricao") or "",
+                                          linha.get("ncm") or "", float(linha.get("faturamento") or 0), anterior, sit_ant)
+                self._log(f"Item {item}: revisado para cClassTrib {dlg.cclasstrib()} (aplique com 'Atualizar análises').")
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Revisar item", f"Não foi possível gravar a revisão (o banco pode estar em uso por um processamento):\n{e}")
+            return
+        self._mostra_beneficios()
+
+    def atualizar_revisoes(self):
+        if not self.proj or self._ocupado():
+            return
+        if not self._processado_atual():
+            QMessageBox.information(self, "Atualizar análises", "O resultado está desatualizado (documentos, meses, política ou parâmetros mudaram). "
+                                    "Clique em Processar: as revisões salvas são aplicadas no processamento.")
+            return
+        self._log("Aplicando as revisões de itens…")
+        self._inicia("revisar", ["-m", "simulador.tarefas", "revisar", pasta_projeto(self.proj)])
 
     def _mostra_resultado(self):
         lay = self._area(self.aba_res)

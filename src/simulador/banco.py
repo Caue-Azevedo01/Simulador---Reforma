@@ -36,6 +36,9 @@ CREATE TABLE IF NOT EXISTS saidas (
 CREATE TABLE IF NOT EXISTS cadastro (
     item TEXT PRIMARY KEY, descricao TEXT, ncm TEXT, cst TEXT, cclasstrib TEXT,
     reducao_informada TEXT, base_legal TEXT, ean TEXT);
+CREATE TABLE IF NOT EXISTS revisoes (
+    item TEXT PRIMARY KEY, cclasstrib TEXT, observacao TEXT, descricao TEXT, ncm TEXT, faturamento REAL,
+    cclasstrib_anterior TEXT, situacao_anterior TEXT, revisado_em TEXT, aplicado_em TEXT);
 """
 ESQUEMA = ESQUEMA_CONTROLE + ESQUEMA_BASE
 INDICES = [
@@ -137,3 +140,5 @@ def anexar_dados(con: sqlite3.Connection, dados: Path | str, doc_ids: list[int] 
     for t in TABELAS_BASE:
         cond = [c for c in (docs, meses if t == "saidas" else "") if c]
         con.execute(f"CREATE TEMP VIEW {t} AS SELECT * FROM d.{t}" + (" WHERE " + " AND ".join(cond) if cond else ""))
+    if con.execute("SELECT 1 FROM d.sqlite_master WHERE type = 'table' AND name = 'revisoes'").fetchone():
+        con.execute("CREATE TEMP VIEW revisoes AS SELECT * FROM d.revisoes")   # revisões do usuário (aba Benefícios do painel)

@@ -23,19 +23,18 @@ import numpy as np
 import pandas as pd
 
 from . import banco, documentos
-from .beneficios import processar_beneficios
+from .beneficios import SITUACOES_OK, processar_beneficios
 from .config import Configuracao
 from .exportacao import exportar_tudo
 from .importacao import TIPOS, completar_uf, conferir_base, importar
 from .relatorio import gerar_excel
-from .simulacao import processar_resultado
+from .simulacao import atualizar_itens, processar_resultado
 
 OBRIGATORIOS = ("entradas", "saidas")
-SITUACOES_OK = ("OK_PADRAO", "OK_BENEFICIO", "SISTEMA_BENEFICIO", "SISTEMA_PADRAO")
 GRUPOS_SITUACAO = {"oportunidades": ["BENEFICIO_NAO_APROVEITADO"], "riscos": ["BENEFICIO_SEM_LASTRO", "DIVERGENCIA_CCLASSTRIB"],
                    "inconsistencias": ["REDUCAO_INCOERENTE", "CCLASSTRIB_DESCONHECIDO", "NCM_INVALIDA", "NCM_COM_CONFLITO", "NCM_DIVERGENTE_VENDAS"],
                    "enquadrados_sistema": ["SISTEMA_BENEFICIO", "SISTEMA_CONDICIONAL"],
-                   "pendencias": ["SEM_CADASTRO", "SISTEMA_CONDICIONAL"]}
+                   "pendencias": ["SEM_CADASTRO", "SISTEMA_CONDICIONAL"], "revisados": ["REVISADO"]}
 
 
 def passo(pct: float, texto: str) -> None:
@@ -87,7 +86,8 @@ def montar_resumo(con, ben: pd.DataFrame, importacao: dict, politica: str, segun
         gerado_em=datetime.now().isoformat(timespec="seconds"), politica=politica, segundos=round(segundos, 1), ano_base=a0, ano_final=a1,
         importacao=importacao,
         beneficios=dict(itens=len(ben), faturamento=fat, kpis=kpis, situacoes=_registros(sit),
-                        destaques=_registros(destaques[["item", "descricao", "ncm", "faturamento", "descricao_situacao", "mensagem"]].fillna(""))),
+                        destaques=_registros(destaques[["item", "descricao", "ncm", "faturamento", "situacao", "descricao_situacao", "mensagem",
+                                                        "cclasstrib_final", "cclasstrib_regra", "cclasstrib_informado"]].fillna(""))),
         anos=_registros(tot[["ano", "receita_bruta", "receita_liquida", "cmv", "lucro_bruto", "margem_bruta", "tributo_recolher", "imposto_seletivo",
                              "carga_com_is", "variacao_lucro_vs_base", "variacao_teorica_preco"]]),
         dimensoes=dims, custo=_registros(custo), dre=dict(anos=sorted(int(a) for a in dre["ano"].unique()), linhas=linhas_dre))
@@ -134,7 +134,7 @@ def _processos_do_projeto(pasta: Path) -> list[dict]:
     achados = []
     for d in dados:
         linha = os.path.normcase(str(d.get("CommandLine") or ""))
-        if "simulador.tarefas" in linha and " processar " in linha and alvo in linha and d.get("ProcessId") != os.getpid():
+        if "simulador.tarefas" in linha and (" processar " in linha or " revisar " in linha) and alvo in linha and d.get("ProcessId") != os.getpid():
             m = re.search(r"\d{10,}", str(d.get("CreationDate") or ""))      # /Date(1793203481876)/ = ms desde 1970
             inicio = datetime.fromtimestamp(int(m.group()) / 1000).strftime("%d/%m %H:%M") if m else "?"
             achados.append(dict(pid=d["ProcessId"], inicio=inicio))
@@ -184,6 +184,10 @@ def _limpa_temporarios(pasta: Path) -> None:
 
 
 def processar(pasta: Path, periodos: list[str] | None = None) -> int:
+    return _com_trava(pasta, lambda: _processar(pasta, periodos))
+
+
+def _com_trava(pasta: Path, tarefa) -> int:
     outro = processamento_em_andamento(pasta)
     if outro:
         print(f"ERRO: OUTRO_PROCESSAMENTO – já há um processamento deste projeto rodando (processo {outro['pid']}, "
@@ -191,7 +195,7 @@ def processar(pasta: Path, periodos: list[str] | None = None) -> int:
         return 6
     (pasta / TRAVA).write_text(json.dumps(dict(pid=os.getpid(), inicio=datetime.now().strftime("%d/%m %H:%M"))), encoding="utf-8")
     try:
-        return _processar(pasta, periodos)
+        return tarefa()
     finally:
         try:
             t = json.loads((pasta / TRAVA).read_text(encoding="utf-8"))
@@ -218,6 +222,7 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
     `periodos`: meses das Saídas a simular (AAAA-MM; None = todos). Todas as compras importadas servem de base de custo.
     """
     t0 = time.time()
+    inicio = datetime.now().isoformat(timespec="seconds")
     proj = json.loads((pasta / "projeto.json").read_text(encoding="utf-8"))
     dados = documentos.caminho_dados(pasta)
     docs = documentos.listar(pasta)
@@ -290,7 +295,51 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
     tmp = pasta / "resumo.json.tmp"
     tmp.write_text(json.dumps(resumo, ensure_ascii=False), encoding="utf-8")
     tmp.replace(pasta / "resumo.json")
+    documentos.marcar_revisoes_aplicadas(pasta, inicio)
     passo(100, f"Concluído em {time.time() - t0:,.1f} s".replace(",", "X").replace(".", ",").replace("X", "."))
+    return 0
+
+
+def revisar(pasta: Path) -> int:
+    return _com_trava(pasta, lambda: _revisar(pasta))
+
+
+def _revisar(pasta: Path) -> int:
+    """Aplica as revisões de itens feitas no painel ao resultado já processado, recalculando só os itens que mudaram."""
+    t0 = time.time()
+    inicio = datetime.now().isoformat(timespec="seconds")
+    if not (pasta / "simulador.db").exists() or not (pasta / "resumo.json").exists():
+        print("ERRO: o projeto ainda não foi processado – clique em Processar (as revisões já salvas serão aplicadas).")
+        return 2
+    resumo = json.loads((pasta / "resumo.json").read_text(encoding="utf-8"))
+    cfg = Configuracao()
+    con = abrir_resultado(pasta)
+    try:
+        passo(5, "Reaplicando o enquadramento dos itens…")
+        antes = banco.ler(con, "SELECT * FROM beneficios")
+        ben = processar_beneficios(con, cfg, resumo.get("politica"))
+        chave = ["cclasstrib_final", "reducao_final", "grupo", "aliquota_is", "categoria_is"]
+        a = antes.drop_duplicates("item").set_index("item")[chave].fillna("").astype(str)
+        d = ben.drop_duplicates("item").set_index("item")[chave].fillna("").astype(str).reindex(a.index).fillna("")
+        mudou = a.index[(a != d).any(axis=1)].tolist()
+        print(f"   {len(mudou):,} item(ns) com enquadramento alterado".replace(",", "."))
+        passo(20, f"Recalculando {len(mudou)} item(ns) em todos os anos…")
+        info = atualizar_itens(con, cfg, antes, ben, mudou, progresso=lambda p, m: passo(20 + 70 * p, m))
+        print(f"   {info['linhas']:,} linhas de venda recalculadas".replace(",", "."))
+        passo(95, "Gravando o resumo…")
+        novo = montar_resumo(con, ben, resumo.get("importacao", {}), resumo.get("politica", ""), resumo.get("segundos", 0))
+        for k in ("avisos_base", "periodos_selecionados", "base", "gerado_em"):
+            if k in resumo:
+                novo[k] = resumo[k]
+        novo["revisado_em"] = datetime.now().isoformat(timespec="seconds")
+        con.commit()
+    finally:
+        con.close()
+    tmp = pasta / "resumo.json.tmp"
+    tmp.write_text(json.dumps(novo, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(pasta / "resumo.json")
+    documentos.marcar_revisoes_aplicadas(pasta, inicio)
+    passo(100, f"Análises atualizadas em {time.time() - t0:,.1f} s".replace(",", "X").replace(".", ",").replace("X", "."))
     return 0
 
 
@@ -353,6 +402,7 @@ def main() -> None:
     m = sub.add_parser("importar"); m.add_argument("pasta"); m.add_argument("doc_id", type=int)
     e = sub.add_parser("exportar"); e.add_argument("pasta"); e.add_argument("destino"); e.add_argument("--csv", action="store_true")
     k = sub.add_parser("encerrar"); k.add_argument("pasta")
+    v = sub.add_parser("revisar"); v.add_argument("pasta")
     e.add_argument("--pptx", action="store_true", help="gera também a apresentação em PowerPoint (mesmo nome, .pptx)")
     a = ap.parse_args()
     try:
@@ -360,6 +410,8 @@ def main() -> None:
             rc = processar(Path(a.pasta), [p.strip() for p in a.periodos.split(",") if p.strip()] or None)
         elif a.cmd == "importar":
             rc = importar_doc(Path(a.pasta), a.doc_id)
+        elif a.cmd == "revisar":
+            rc = revisar(Path(a.pasta))
         elif a.cmd == "encerrar":
             rc = encerrar(Path(a.pasta))
         else:

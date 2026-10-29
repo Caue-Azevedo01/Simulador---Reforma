@@ -20,6 +20,7 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Pt
 
 from . import banco
+from .beneficios import SITUACOES_OK
 from .config import Configuracao
 
 ASSETS = Path(__file__).resolve().parents[2] / "assets"
@@ -491,7 +492,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         lin = [[x.descricao_situacao, br(x.itens, 0), mi(x.fat * fator), pp(x.fat / max(fat, 1e-9))] for x in r.itertuples()]
         d.tabela(s, 0.6, 1.95, 7.6, min(4.8, 0.42 * (len(lin) + 1)), ["Situação", "Itens", "Faturamento", "%"], lin, [4.3, 0.9, 1.4, 1.0], size=11,
                  cores=lambda i, j: RED if lin[i][0].startswith(("Risco", "Inconsist")) else (GOLD if lin[i][0].startswith(("Atenção", "Enquadrado pelo sistema – conferir", "Oportunidade")) else None))
-        rev = ben[~ben["situacao"].isin(["OK_PADRAO", "OK_BENEFICIO", "SISTEMA_BENEFICIO", "SISTEMA_PADRAO"])].sort_values("faturamento", ascending=False).head(8)
+        rev = ben[~ben["situacao"].isin(SITUACOES_OK)].sort_values("faturamento", ascending=False).head(8)
         d.tb(s, 8.5, 1.95, 4.3, 0.4, "Maiores itens a revisar", size=14, bold=True, color=NAVY)
         d.tb(s, 8.5, 2.4, 4.3, 4.4, [[(f"{str(x.descricao)[:30]} – ", {"bold": True, "color": NAVY}), (str(x.mensagem)[:70] or str(x.situacao), {})]
                                      for x in rev.itertuples()] or "Nenhum item pendente de revisão.", size=10)

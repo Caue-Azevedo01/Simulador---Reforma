@@ -29,13 +29,20 @@ SOMAS = ["receita_bruta", "icms_debito", "pis_cofins_debito", "ipi_debito", "cbs
          "receita_req_preco", "cbs_ibs_teste"]
 
 
+COLS_VENDA = """s.id, s.loja, s.periodo, s.uf, s.item, s.descricao, s.ncm AS ncm_venda, s.quantidade, s.receita_bruta AS rb, s.icms AS di,
+               s.ipi AS dp, s.pis_cofins AS dpc, s.valor_liquido AS rl, c.status_custo, c.com_custo, c.cliq, c.ci, c.ipi, c.pcnc, c.cpc"""
+COLS_BENEFICIO = {"ncm": "ncm", "capitulo": "capitulo", "cclasstrib_final": "cclasstrib", "grupo": "grupo", "reducao_final": "red",
+                  "categoria_is": "categoria_is", "aliquota_is": "aliquota_is", "situacao": "situacao"}
+
+
 def montar_base(con, cfg: Configuracao) -> pd.DataFrame:
     calcular_custos(con, cfg)
-    b = banco.ler(con, """
-        SELECT s.id, s.loja, s.periodo, s.uf, s.item, s.descricao, s.ncm AS ncm_venda, s.quantidade, s.receita_bruta AS rb, s.icms AS di, s.ipi AS dp,
-               s.pis_cofins AS dpc, s.valor_liquido AS rl, c.status_custo, c.com_custo, c.cliq, c.ci, c.ipi, c.pcnc, c.cpc,
-               b.ncm, b.capitulo, b.cclasstrib_final AS cclasstrib, b.grupo, b.reducao_final AS red, b.categoria_is, b.aliquota_is, b.situacao
-        FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id LEFT JOIN beneficios b ON b.item = s.item""")
+    ben = ", ".join(f"b.{c} AS {a}" if c != a else f"b.{c}" for c, a in COLS_BENEFICIO.items())
+    b = banco.ler(con, f"SELECT {COLS_VENDA}, {ben} FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id LEFT JOIN beneficios b ON b.item = s.item")
+    return _prepara_base(b)
+
+
+def _prepara_base(b: pd.DataFrame) -> pd.DataFrame:
     if b["grupo"].isna().any():
         raise RuntimeError("Há itens sem benefício processado. Execute o Passo 2 (Processar benefícios) antes do Passo 3.")
     b["ncm"] = b["ncm"].where(b["ncm"].fillna("") != "", b["ncm_venda"])
@@ -84,6 +91,23 @@ def _agrega(b: pd.DataFrame, r: dict, ano: int, dims: dict[str, pd.Series]) -> p
     return pd.concat(partes, ignore_index=True)
 
 
+def _dimensoes(b: pd.DataFrame) -> dict[str, pd.Series]:
+    return {"total": pd.Series("TOTAL", index=b.index), "grupo": b["grupo"], "capitulo": b["capitulo"], "uf": b["uf"].replace("", "N/I"),
+            "categoria_is": b["categoria_is"].replace("", "Fora do IS"), "item": b["item"],
+            "periodo": b["periodo"].fillna("").replace({"": "Não informado", "INVALIDO": "Não informado"})}
+
+
+def _indicadores(agg: pd.DataFrame, ano_base: int) -> pd.DataFrame:
+    """Margem, carga e variações, a partir das somas do agregado."""
+    agg["margem_bruta"] = agg["lucro_bruto"] / agg["receita_bruta"].replace(0, np.nan)
+    agg["carga_liquida"] = agg["tributo_recolher"] / agg["receita_bruta"].replace(0, np.nan)
+    agg["carga_com_is"] = (agg["tributo_recolher"] + agg["imposto_seletivo"]) / agg["receita_bruta"].replace(0, np.nan)
+    agg["variacao_teorica_preco"] = agg["receita_req_preco"] / agg["receita_bruta"].replace(0, np.nan) - 1
+    base25 = agg[agg["ano"] == ano_base].set_index(["dimensao", "chave"])["lucro_bruto"]
+    agg["variacao_lucro_vs_base"] = agg["lucro_bruto"] - pd.MultiIndex.from_frame(agg[["dimensao", "chave"]]).map(base25).values
+    return agg
+
+
 def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=None) -> dict:
     t0 = time.time()
     fechar = con is None
@@ -94,21 +118,14 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
     banco.gravar(con, "resumo_custo", resumo_custo, substituir=True)
     b = b[b["com_custo"] == 1].reset_index(drop=True)
     tipi = cfg.tipi()
-    dims = {"total": pd.Series("TOTAL", index=b.index), "grupo": b["grupo"], "capitulo": b["capitulo"], "uf": b["uf"].replace("", "N/I"),
-            "categoria_is": b["categoria_is"].replace("", "Fora do IS"), "item": b["item"],
-            "periodo": b["periodo"].fillna("").replace({"": "Não informado", "INVALIDO": "Não informado"})}
+    dims = _dimensoes(b)
     params = cfg.parametros_anos()
     partes = []
     for i, (_, p) in enumerate(params.iterrows()):
         if progresso: progresso(0.1 + 0.8 * i / len(params), f"Projetando {int(p['ano'])}…")
         partes.append(_agrega(b, calcular_ano(b, p), int(p["ano"]), dims))
     agg = pd.concat(partes, ignore_index=True)
-    agg["margem_bruta"] = agg["lucro_bruto"] / agg["receita_bruta"].replace(0, np.nan)
-    agg["carga_liquida"] = agg["tributo_recolher"] / agg["receita_bruta"].replace(0, np.nan)
-    agg["carga_com_is"] = (agg["tributo_recolher"] + agg["imposto_seletivo"]) / agg["receita_bruta"].replace(0, np.nan)
-    agg["variacao_teorica_preco"] = agg["receita_req_preco"] / agg["receita_bruta"].replace(0, np.nan) - 1
-    base25 = agg[agg["ano"] == params["ano"].min()].set_index(["dimensao", "chave"])["lucro_bruto"]
-    agg["variacao_lucro_vs_base"] = agg["lucro_bruto"] - pd.MultiIndex.from_frame(agg[["dimensao", "chave"]]).map(base25).values
+    agg = _indicadores(agg, int(params["ano"].min()))
     desc_item = b.drop_duplicates("item").set_index("item")["descricao"]
     agg["descricao"] = np.where(agg["dimensao"] == "capitulo", agg["chave"].map(tipi), np.where(agg["dimensao"] == "item", agg["chave"].map(desc_item), ""))
     banco.gravar(con, "resultado_agregado", agg, substituir=True)
@@ -126,6 +143,51 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
     if fechar:
         con.close()
     return dict(linhas=len(b), anos=len(params), segundos=time.time() - t0)
+
+
+def atualizar_itens(con, cfg: Configuracao, antes: pd.DataFrame, depois: pd.DataFrame, itens: list[str], progresso=None) -> dict:
+    """Recalcula o resultado só dos itens cujo enquadramento mudou (revisão do usuário), sem refazer o custo nem a base toda.
+
+    O agregado é somável: tira-se a contribuição das vendas desses itens com o enquadramento anterior (`antes`, tabela beneficios
+    antiga) e soma-se a do novo (`depois`). Custo, meses e demais itens ficam como estavam.
+    """
+    t0 = time.time()
+    if not itens:
+        return dict(itens=0, linhas=0, segundos=0.0)
+    con.execute("DROP TABLE IF EXISTS temp.itens_revisao")
+    con.execute("CREATE TEMP TABLE itens_revisao (item TEXT PRIMARY KEY)")
+    con.executemany("INSERT OR IGNORE INTO temp.itens_revisao VALUES (?)", [(str(i),) for i in itens])
+    vendas = banco.ler(con, f"""SELECT {COLS_VENDA} FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id
+                                WHERE s.item IN (SELECT item FROM temp.itens_revisao) AND c.com_custo = 1""")
+    params = cfg.parametros_anos()
+    somas = ["linhas"] + SOMAS
+    agg = banco.ler(con, "SELECT * FROM resultado_agregado")
+    partes = [agg[["dimensao", "chave", "ano"] + somas]]
+    for k, (sinal, ben) in enumerate(((-1, antes), (1, depois))):
+        cols = ben[["item"] + list(COLS_BENEFICIO)].drop_duplicates("item").rename(columns=COLS_BENEFICIO)
+        b = _prepara_base(vendas.merge(cols, on="item", how="left"))
+        dims = _dimensoes(b)
+        for i, (_, p) in enumerate(params.iterrows()):
+            if progresso: progresso(0.1 + 0.4 * k + 0.4 * i / len(params), f"Recalculando {int(p['ano'])}…")
+            g = _agrega(b, calcular_ano(b, p), int(p["ano"]), dims)
+            g[somas] = g[somas] * sinal
+            partes.append(g)
+    novo = pd.concat(partes, ignore_index=True).groupby(["dimensao", "chave", "ano"], sort=False)[somas].sum().reset_index()
+    novo = novo[novo["linhas"].round() > 0].copy()          # grupo que ficou sem vendas sai do agregado
+    novo["linhas"] = novo["linhas"].round().astype(int)
+    novo = _indicadores(novo, int(params["ano"].min()))
+    desc = agg.drop_duplicates(["dimensao", "chave"]).set_index(["dimensao", "chave"])["descricao"]
+    novo["descricao"] = pd.MultiIndex.from_frame(novo[["dimensao", "chave"]]).map(desc).values
+    tipi = novo["chave"].map(cfg.tipi())
+    novo["descricao"] = novo["descricao"].where(novo["descricao"].notna(), tipi.where(novo["dimensao"] == "capitulo")).fillna("")
+    banco.gravar(con, "resultado_agregado", novo[agg.columns], substituir=True)
+    con.execute("CREATE INDEX IF NOT EXISTS ix_res_dim ON resultado_agregado(dimensao, ano)")
+    fator = float(banco.ler(con, "SELECT fator_dre FROM base_info")["fator_dre"].iloc[0])
+    banco.gravar(con, "dre", montar_dre(novo[novo["dimensao"] == "total"], fator), substituir=True)
+    banco.marcar_etapa(con, "3_resultado", "concluída",
+                       f"atualizado para {len(itens)} item(ns) revisado(s) ({len(vendas):,} linhas)".replace(",", "."))
+    if progresso: progresso(1.0, "Concluído")
+    return dict(itens=len(itens), linhas=len(vendas), segundos=time.time() - t0)
 
 
 def fator_dre(cfg: Configuracao, meses: int) -> float:

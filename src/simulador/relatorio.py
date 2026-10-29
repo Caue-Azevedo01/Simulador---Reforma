@@ -23,7 +23,7 @@ COLUNAS_BENEFICIOS = {"item": "Código do Item", "descricao": "Descrição", "nc
                       "descricao_situacao": "Situação", "mensagem": "O que revisar", "cclasstrib_informado": "cClassTrib do cadastro",
                       "cclasstrib_regra": "cClassTrib previsto p/ NCM", "cclasstrib_final": "cClassTrib simulado", "grupo": "Grupo",
                       "reducao_final": "Redução", "anexo": "Anexo", "artigo_lc214": "Artigo LC 214", "categoria_is": "Categoria do IS",
-                      "aliquota_is": "Alíquota IS", "cst": "CST", "base_legal": "Base legal informada"}
+                      "aliquota_is": "Alíquota IS", "cst": "CST", "base_legal": "Base legal informada", "revisao": "Revisão do usuário"}
 PERCENTUAIS = ("Margem", "Carga", "Variação de preço", "Redução", "Alíquota", "% ", "CBS", "IBS", "Fator ICMS")
 
 

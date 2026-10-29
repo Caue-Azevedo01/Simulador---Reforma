@@ -140,6 +140,57 @@ def listar(pasta: Path | str) -> pd.DataFrame:
         con.close()
 
 
+# ---------------- revisões do usuário (aba Benefícios): ficam no dados.db e valem em todo processamento
+def revisoes(pasta: Path | str) -> pd.DataFrame:
+    """Revisões salvas. aplicado_em vazio = ainda não refletida no resultado; cclasstrib vazio = revisão desfeita (a reaplicar)."""
+    if not caminho_dados(pasta).exists():
+        return pd.DataFrame(columns=["item", "cclasstrib", "observacao", "descricao", "ncm", "faturamento", "cclasstrib_anterior",
+                                     "situacao_anterior", "revisado_em", "aplicado_em"])
+    con = conectar(pasta)
+    try:
+        return banco.ler(con, "SELECT * FROM revisoes ORDER BY revisado_em DESC")
+    finally:
+        con.close()
+
+
+def gravar_revisao(pasta: Path | str, item: str, cclasstrib: str, observacao: str = "", descricao: str = "", ncm: str = "",
+                   faturamento: float = 0.0, cclasstrib_anterior: str = "", situacao_anterior: str = "") -> None:
+    con = conectar(pasta)
+    try:
+        con.execute("""INSERT INTO revisoes(item, cclasstrib, observacao, descricao, ncm, faturamento, cclasstrib_anterior, situacao_anterior,
+                                            revisado_em, aplicado_em) VALUES (?,?,?,?,?,?,?,?,?,NULL)
+                       ON CONFLICT(item) DO UPDATE SET cclasstrib = excluded.cclasstrib, observacao = excluded.observacao,
+                                                       revisado_em = excluded.revisado_em, aplicado_em = NULL""",
+                    (str(item), str(cclasstrib).zfill(6), observacao, descricao, ncm, float(faturamento or 0), cclasstrib_anterior,
+                     situacao_anterior, datetime.now().isoformat(timespec="seconds")))
+        con.commit()
+    finally:
+        con.close()
+
+
+def desfazer_revisao(pasta: Path | str, item: str) -> None:
+    """Marca a revisão como desfeita (cClassTrib vazio): a próxima atualização volta o item ao enquadramento do sistema."""
+    con = conectar(pasta)
+    try:
+        con.execute("UPDATE revisoes SET cclasstrib = '', revisado_em = ?, aplicado_em = NULL WHERE item = ?",
+                    (datetime.now().isoformat(timespec="seconds"), str(item)))
+        con.commit()
+    finally:
+        con.close()
+
+
+def marcar_revisoes_aplicadas(pasta: Path | str, ate: str) -> None:
+    """Revisões salvas até `ate` (início do processamento) já estão no resultado; as desfeitas saem da tabela."""
+    con = conectar(pasta)
+    try:
+        con.execute("DELETE FROM revisoes WHERE COALESCE(cclasstrib, '') = '' AND revisado_em <= ?", (ate,))
+        con.execute("UPDATE revisoes SET aplicado_em = ? WHERE aplicado_em IS NULL AND revisado_em <= ?",
+                    (datetime.now().isoformat(timespec="seconds"), ate))
+        con.commit()
+    finally:
+        con.close()
+
+
 def resumo_meses(pasta: Path | str, doc_ids: list[int] | None = None) -> pd.DataFrame:
     """Linhas e valor por mês, de Saídas (receita bruta) e Entradas (valor contábil ou líquido), direto do banco (SQL)."""
     if not caminho_dados(pasta).exists():

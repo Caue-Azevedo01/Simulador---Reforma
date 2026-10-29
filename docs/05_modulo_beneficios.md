@@ -70,9 +70,20 @@ Situações próprias do enquadramento automático:
 | `SISTEMA_PADRAO` | Sem cClassTrib informado; NCM sem regra de benefício: alíquota padrão |
 | `SISTEMA_CONDICIONAL` | Sem cClassTrib informado; benefício aplicado por regra com condição a conferir (ex.: suco sem açúcar) |
 | `NCM_DIVERGENTE_VENDAS` | O mesmo item foi vendido com mais de uma NCM: o sistema usa a de maior faturamento; revisar |
+| `REVISADO` | O usuário revisou o item no painel: o cClassTrib escolhido prevalece sobre a política (coluna "Revisão do usuário" no Excel) |
+
+## Revisão de itens no painel (aba Benefícios)
+
+1. Em "Itens para revisar", dê dois cliques no item (ou use "Revisar outro item (código)…").
+2. Escolha o cClassTrib (atalhos: "Confirmar o do sistema" e "Alíquota padrão") e escreva o fundamento.
+3. Clique em **Atualizar análises**. Só os itens revisados são recalculados (`tarefas revisar`): o agregado é somável, então o
+   motor tira a contribuição das vendas desses itens com o enquadramento anterior e soma a do novo. O custo e os demais itens não
+   são refeitos. No Cliente (3,9 milhões de vendas), isso leva cerca de 15 s.
+4. As revisões ficam na tabela `revisoes` do `dados.db`. Valem também em todo novo **Processar**, e podem ser desfeitas no mesmo
+   diálogo. O teste `test_revisao_itens` confere que a atualização parcial dá o mesmo resultado que processar tudo de novo.
 
 ## Próximas evoluções sugeridas
 
 - Regras dos Anexos IV, V, VI e IX por destinação (hoje via Cadastro).
 - Importar a tabela oficial de cClassTrib (CST/cClassTrib do IBS/CBS) da RFB/CGIBS.
-- Trilha de auditoria da decisão por item (quem alterou, quando, base legal).
+- Trilha de auditoria completa (quem alterou); hoje a revisão guarda data, cClassTrib anterior e fundamento.

@@ -160,6 +160,51 @@ def test_tarefas_painel(tmp_path):
     assert not documentos.resumo_meses(pasta).query("tipo == 'saidas'").shape[0]
 
 
+def test_revisao_itens(tmp_path):
+    """Revisão de itens no painel: a atualização parcial (só os itens revisados) dá o mesmo resultado que processar tudo de novo."""
+    import json
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador import documentos, tarefas
+    pasta = tmp_path / "proj"
+    pasta.mkdir()
+    _projeto_importado(pasta, gerar_ex(tmp_path / "originais"))
+    assert tarefas.processar(pasta) == 0
+    con = banco.conectar(pasta / "simulador.db", base=False)
+    ben = banco.ler(con, "SELECT item, descricao, ncm, faturamento, cclasstrib_final, situacao FROM beneficios WHERE faturamento > 0 ORDER BY faturamento DESC")
+    con.close()
+    x, y = ben.iloc[0], ben.iloc[1]
+    novo_x = "200003" if x["cclasstrib_final"] == "000001" else "000001"
+    documentos.gravar_revisao(pasta, x["item"], novo_x, "teste", x["descricao"], x["ncm"], x["faturamento"], x["cclasstrib_final"], x["situacao"])
+    documentos.gravar_revisao(pasta, y["item"], y["cclasstrib_final"], "confirmado")      # confirma o do sistema: não muda o número
+    assert documentos.revisoes(pasta)["aplicado_em"].isna().all()
+    assert tarefas.revisar(pasta) == 0
+    assert documentos.revisoes(pasta)["aplicado_em"].notna().all()
+
+    def numeros():
+        c = tarefas.abrir_resultado(pasta)
+        agg = banco.ler(c, "SELECT dimensao, chave, ano, linhas, receita_bruta, lucro_bruto, tributo_recolher, margem_bruta FROM resultado_agregado")
+        b = banco.ler(c, "SELECT item, cclasstrib_final, situacao FROM beneficios").set_index("item")
+        dre = banco.ler(c, "SELECT linha, ano, valor FROM dre")
+        c.close()
+        return agg.sort_values(["dimensao", "chave", "ano"]).reset_index(drop=True), b, dre.sort_values(["linha", "ano"]).reset_index(drop=True)
+
+    parcial, b, dre_p = numeros()
+    assert b.loc[x["item"], "cclasstrib_final"] == novo_x and b.loc[x["item"], "situacao"] == "REVISADO"
+    assert b.loc[y["item"], "situacao"] == "REVISADO"
+    r = json.loads((pasta / "resumo.json").read_text(encoding="utf-8"))
+    assert r["beneficios"]["kpis"]["revisados"]["itens"] == 2 and "revisado_em" in r
+    assert tarefas.processar(pasta) == 0                  # processar tudo de novo aplica as mesmas revisões
+    completo, _, dre_c = numeros()
+    pd.testing.assert_frame_equal(parcial, completo, check_dtype=False, atol=1e-6)
+    pd.testing.assert_frame_equal(dre_p, dre_c, check_dtype=False, atol=1e-6)
+    # desfazer a revisão volta o item ao enquadramento do sistema
+    documentos.desfazer_revisao(pasta, x["item"])
+    assert tarefas.revisar(pasta) == 0
+    _, b, _ = numeros()
+    assert b.loc[x["item"], "cclasstrib_final"] == x["cclasstrib_final"]
+    assert x["item"] not in set(documentos.revisoes(pasta)["item"])
+
+
 def test_cnpj_periodo_csv_utf8(tmp_path):
     """CNPJ no lugar de Loja, CSV UTF-8 com acentos no cabeçalho, períodos em formatos variados e conferência da base."""
     import pandas as pd

@@ -18,6 +18,7 @@ Situações (coluna `situacao`):
   NCM_COM_CONFLITO            a regra da NCM tem condição a conferir (coluna `conflito`): analisar pela descrição
   SISTEMA_CONDICIONAL         enquadrado pelo sistema por regra com condição a conferir (ex.: "sem adição de açúcar")
   SEM_CADASTRO                item vendido que não está no cadastro (simulado na alíquota padrão)
+  REVISADO                    item revisado pelo usuário no painel (tabela `revisoes`): o cClassTrib escolhido prevalece
 """
 from __future__ import annotations
 
@@ -37,7 +38,9 @@ ROTULOS = {
     "SISTEMA_BENEFICIO": "Enquadrado pelo sistema – benefício do Anexo", "SISTEMA_PADRAO": "Enquadrado pelo sistema – alíquota padrão",
     "NCM_DIVERGENTE_VENDAS": "Atenção – item vendido com mais de uma NCM",
     "SISTEMA_CONDICIONAL": "Enquadrado pelo sistema – conferir condição do Anexo",
+    "REVISADO": "OK – revisado pelo usuário",
 }
+SITUACOES_OK = ("OK_PADRAO", "OK_BENEFICIO", "SISTEMA_BENEFICIO", "SISTEMA_PADRAO", "REVISADO")
 PADRAO = "000001"
 POLITICA_LEGADA = {"regra": "sistema", "cadastro": "informado", "cadastro_validado": "informado_validado"}
 
@@ -91,6 +94,15 @@ def classificar_is(ncm: pd.Series, descricao: pd.Series, regras: pd.DataFrame) -
         m &= cat == ""
         cat[m] = r["categoria"]; aliq[m] = r["aliquota"]
     return cat, aliq
+
+
+def ler_revisoes(con) -> pd.DataFrame:
+    """Revisões do usuário (item -> cClassTrib); cClassTrib vazio = revisão desfeita, ainda não reaplicada."""
+    if not banco.existe(con, "revisoes"):
+        return pd.DataFrame(columns=["item", "cclasstrib", "observacao", "revisado_em"])
+    rev = banco.ler(con, "SELECT item, cclasstrib, observacao, revisado_em FROM revisoes WHERE COALESCE(cclasstrib, '') <> ''")
+    rev["cclasstrib"] = rev["cclasstrib"].astype(str).str.zfill(6)
+    return rev
 
 
 def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: str | None = None) -> pd.DataFrame:
@@ -147,6 +159,13 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
         final = np.where(sit.isin(["BENEFICIO_SEM_LASTRO", "CCLASSTRIB_DESCONHECIDO"]), "000001", np.where(inf.isin(gi.index), inf, sistema))
     else:                                   # sistema (padrão)
         final = sistema
+    # revisão do usuário: o cClassTrib escolhido prevalece sobre a política
+    rev = ler_revisoes(con).drop_duplicates("item").set_index("item")
+    ct_rev = df["item"].astype(str).map(rev["cclasstrib"])
+    revisado = ct_rev.notna() & ct_rev.isin(gi.index)
+    final = np.where(revisado, ct_rev, final)
+    sit[revisado] = "REVISADO"
+    df["situacao"] = sit; df["descricao_situacao"] = sit.map(ROTULOS)
     df["cclasstrib_sistema"] = sistema
     df["cclasstrib_final"] = final
     df["grupo"] = df["cclasstrib_final"].map(gi["grupo"]); df["reducao_final"] = df["cclasstrib_final"].map(gi["reducao"])
@@ -160,11 +179,16 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
          "Condição do anexo a conferir: " + df["conflito_regra"]], default="")
     cond_sis = sit == "SISTEMA_CONDICIONAL"
     df.loc[cond_sis, "mensagem"] = "Conferir: " + df.loc[cond_sis, "conflito_regra"]
+    obs = df["item"].astype(str).map(rev["observacao"]).fillna("").astype(str).str.strip()
+    data = df["item"].astype(str).map(rev["revisado_em"]).fillna("").astype(str)
+    df["revisao"] = np.where(revisado, "Revisado em " + data.str[8:10] + "/" + data.str[5:7] + "/" + data.str[:4] + ": cClassTrib "
+                             + df["cclasstrib_final"].astype(str) + np.where(obs != "", " – " + obs, ""), "")
+    df.loc[revisado, "mensagem"] = df.loc[revisado, "revisao"]
     # Imposto Seletivo
     df["categoria_is"], df["aliquota_is"] = classificar_is(df["ncm"], df["descricao"], cfg.imposto_seletivo())
     df["capitulo"] = df["ncm"].str[:2]
     cols = ["item", "descricao", "ncm", "capitulo", "linhas", "faturamento", "ncms_vendas", "cst", "cclasstrib_informado", "reducao_informada", "cclasstrib_regra", "cclasstrib_sistema",
-            "cclasstrib_final", "grupo", "reducao_final", "anexo", "artigo_lc214", "situacao", "descricao_situacao", "mensagem", "categoria_is", "aliquota_is", "base_legal"]
+            "cclasstrib_final", "grupo", "reducao_final", "anexo", "artigo_lc214", "situacao", "descricao_situacao", "mensagem", "revisao", "categoria_is", "aliquota_is", "base_legal"]
     out = df[cols].sort_values(["situacao", "faturamento"], ascending=[True, False])
     banco.gravar(con, "beneficios", out, substituir=True)
     con.execute("CREATE INDEX IF NOT EXISTS ix_benef_item ON beneficios(item)")

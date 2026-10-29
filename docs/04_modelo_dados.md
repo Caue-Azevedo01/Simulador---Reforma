@@ -27,7 +27,7 @@ O tabelão linha a linha **não** é gravado no banco, para não inflar o arquiv
 
 | Arquivo | Conteúdo |
 |---|---|
-| `dados.db` | Dados importados, um documento por `doc_id` (tabela `documentos`: tipo, arquivo de origem, colunas escolhidas, situação, linhas). As tabelas `entradas`, `saidas` e `cadastro` guardam só as colunas usadas, com a coluna `doc_id`. Remover um documento apaga as linhas dele. |
+| `dados.db` | Dados importados, um documento por `doc_id` (tabela `documentos`: tipo, arquivo de origem, colunas escolhidas, situação, linhas). As tabelas `entradas`, `saidas` e `cadastro` guardam só as colunas usadas, com a coluna `doc_id`. Remover um documento apaga as linhas dele. A tabela `revisoes` guarda o cClassTrib que o usuário escolheu para cada item revisado no painel. |
 | `simulador.db` | Resultados do último processamento (benefícios, custos, projeção, DRE) e a tabela `selecao` (documentos e meses usados). |
 
 No processamento e na exportação, o `simulador.db` liga o `dados.db` (`ATTACH`) e cria views temporárias `entradas`, `saidas` e
