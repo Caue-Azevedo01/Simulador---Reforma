@@ -10,6 +10,7 @@ Para trocar uma coluna, remove-se o documento e importa-se de novo. O arquivo or
 from __future__ import annotations
 
 import json
+import shutil
 from datetime import datetime
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from . import banco
 from .importacao import importar
 
 DADOS = "dados.db"
+ESPACO_MINIMO = int(1.5e9)   # bytes livres exigidos para importar (o SQLite precisa de espaço para a transação)
 
 
 def caminho_dados(pasta: Path | str) -> Path:
@@ -60,6 +62,14 @@ def importar_documento(pasta: Path | str, doc_id: int, progresso=None) -> dict:
             con.execute("UPDATE documentos SET situacao = ? WHERE doc_id = ?", ("erro: arquivo não encontrado", doc_id))
             con.commit()
             return dict(situacao="ERRO – arquivo não encontrado: " + origem, linhas=0, avisos=[])
+        livre = shutil.disk_usage(Path(pasta).resolve()).free
+        precisa = max(ESPACO_MINIMO, Path(origem).stat().st_size // 2)   # banco + transação: ~metade do arquivo, no mínimo 1,5 GB
+        if livre < precisa:
+            msg = (f"erro: pouco espaço em disco ({livre / 1e9:.1f} GB livres; são necessários cerca de {precisa / 1e9:.1f} GB). "
+                   "Libere espaço no disco do projeto e importe de novo")
+            con.execute("UPDATE documentos SET situacao = ? WHERE doc_id = ?", (msg, doc_id))
+            con.commit()
+            return dict(situacao="ERRO – " + msg[6:], linhas=0, avisos=[])
         con.execute("UPDATE documentos SET situacao = 'importando' WHERE doc_id = ?", (doc_id,))
         _apaga_linhas(con, doc_id)
         con.commit()

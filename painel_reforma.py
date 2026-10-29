@@ -1238,14 +1238,16 @@ class Painel(tk.Tk):
         """Registra no dados.db e põe na fila de importação cada documento conferido (só o que mudou, salvo forcar=True)."""
         from simulador import documentos
         pasta = pasta_projeto(self.proj)
+        situacao = self._situacao_docs()
         for it in itens:
             if not it.get("usar") or not it.get("tipos"):
                 continue
             for tipo in it["tipos"]:
                 mapa = (it.get("mapeamento") or {}).get(tipo, {})
                 ja = (it.get("doc_ids") or {}).get(tipo)
-                if ja is not None and not forcar and (it.get("importado_com") or {}).get(tipo) == mapa:
-                    continue                                  # já importado com estas colunas
+                if (ja is not None and not forcar and (it.get("importado_com") or {}).get(tipo) == mapa
+                        and situacao.get(ja, ("",))[0] == "importado"):
+                    continue                                  # já importado com estas colunas (com erro: importa de novo)
                 if ja is not None:
                     documentos.remover(pasta, ja)
                 if not os.path.exists(it["path"]):
@@ -1261,7 +1263,9 @@ class Painel(tk.Tk):
 
     def importar_pendentes(self):
         """Documentos com tipo e colunas definidos, mas ainda não importados (ex.: projetos de versões anteriores)."""
-        pend = [it for it in self.itens if it.get("tipos") and it.get("usar") and not it.get("doc_ids")]
+        situacao = self._situacao_docs()
+        pend = [it for it in self.itens if it.get("tipos") and it.get("usar")
+                and (not it.get("doc_ids") or any(situacao.get(d, ("",))[0] != "importado" for d in it["doc_ids"].values()))]
         if not pend:
             messagebox.showinfo("Importar", "Não há documentos pendentes de importação.")
             return
