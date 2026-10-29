@@ -47,7 +47,8 @@ def premissas_entradas(e: pd.DataFrame, uf_loja: dict[str, str], aliq_uf: dict[s
     for c in ("vl_contabil", "aliq_icms", "icms_st", "icms", "ipi", "pis_cofins"):
         e[c] = pd.to_numeric(e[c], errors="coerce")
     ret = e["icms_st"].fillna(0.0)
-    uf = e["uf"].fillna("").where(e["uf"].fillna("") != "", e["loja"].map(uf_loja).fillna(""))
+    uf = e["loja"].map(uf_loja).fillna("")                       # UF da LOJA (a de e["uf"] é a do fornecedor)
+    uf = uf.where(uf != "", e["uf"].fillna(""))
     a_uf = uf.map(aliq_uf)
     aliq = e["aliq_icms"].fillna(0.0)
     aliq = aliq.where(aliq <= 1, aliq / 100)                      # aceita 20,5 ou 0,205
@@ -122,10 +123,13 @@ def custo_por_mes(s: pd.DataFrame, e: pd.DataFrame, janela: int = 0) -> pd.DataF
 def calcular_custos(con, cfg: Configuracao) -> pd.DataFrame:
     e = banco.ler(con, "SELECT loja, item, periodo, cfop, cst_cofins, quantidade, vl_liquido, icms, ipi, pis_cofins, "
                        "uf, vl_contabil, cst_icms, aliq_icms, icms_st FROM entradas")
-    uf_loja = dict(con.execute("SELECT loja, MAX(uf) FROM saidas WHERE uf <> '' GROUP BY loja").fetchall())
+    if banco.existe(con, "lojas_uf"):         # UF de cada loja (operações internas ou informada no painel)
+        uf_loja = dict(con.execute("SELECT loja, uf FROM lojas_uf WHERE COALESCE(uf, '') <> ''").fetchall())
+    else:
+        uf_loja = dict(con.execute("SELECT loja, MAX(uf) FROM saidas WHERE uf <> '' GROUP BY loja").fetchall())
     uf_padrao = str(cfg.gerais().get("uf_padrao", "") or "").strip().upper()
     if uf_padrao:
-        e["uf"] = e["uf"].fillna("").where(e["uf"].fillna("") != "", e["loja"].map(uf_loja).fillna(uf_padrao))
+        uf_loja = {**{l: uf_padrao for l in e["loja"].dropna().unique()}, **uf_loja}
     e = premissas_entradas(e, uf_loja, cfg.aliquota_icms_uf(), bool(cfg.gerais_num("icms_st_retido_credita", 0)))
     janela = int(cfg.gerais_num("custo_janela_meses", 0))
     cfops = set(cfg.cfop_compras()["cfop"].map(lambda x: str(int(x))))

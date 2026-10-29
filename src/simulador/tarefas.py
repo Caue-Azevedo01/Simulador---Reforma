@@ -238,9 +238,12 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
     passo(3, "Preparando os dados do banco do projeto…")
     con_dados = documentos.conectar(pasta)
     n_uf = completar_uf(con_dados, cfg.gerais().get("uf_padrao", ""))
+    sem_uf = con_dados.execute("SELECT loja, SUM(receita_bruta) FROM saidas WHERE COALESCE(uf, '') = '' GROUP BY loja ORDER BY 2 DESC").fetchall()
     con_dados.close()
     if n_uf:
-        print(f"   UF da loja completada em {n_uf:,} linhas de Saídas (pela UF nas Entradas ou o parâmetro uf_padrao)".replace(",", "."))
+        print(f"   UF da loja atribuída a {n_uf:,} linhas de Saídas (UF da loja pelas operações internas ou informada no painel)".replace(",", "."))
+    if sem_uf:
+        print(f"   ATENÇÃO: {len(sem_uf)} loja(s) sem UF ({', '.join(str(l) for l, _ in sem_uf[:20])}) – informe em 'UF das lojas…' (aba Documentos)")
     # Resultados num banco NOVO, trocado pelo atual só no fim, com sucesso (o anterior e o resumo continuam íntegros se falhar)
     _limpa_temporarios(pasta)
     novo = pasta / f"simulador.novo.{os.getpid()}.db"      # nome próprio: um temporário preso por outro processo não bloqueia

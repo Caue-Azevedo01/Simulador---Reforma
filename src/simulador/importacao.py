@@ -1,6 +1,8 @@
 """PASSO 1 – Importação: lê as planilhas no layout padrão (config/layouts.json), padroniza e grava no banco (SQLite)."""
 from __future__ import annotations
 
+from datetime import datetime
+
 import json
 import re
 from pathlib import Path
@@ -249,23 +251,47 @@ def _grava_leituras(con, tipo: str, leituras: list[ResultadoLeitura], resumo: li
     return base_id
 
 
-def completar_uf(con, uf_padrao: str = "") -> int:
-    """Saídas sem UF da loja: usa a UF da loja nas Entradas e, sem ela, o parâmetro uf_padrao. Devolve as linhas completadas."""
-    antes = con.execute("SELECT COUNT(*) FROM saidas WHERE COALESCE(uf, '') = ''").fetchone()[0]
-    if not antes:
-        return 0
-    # UF de cada loja calculada UMA vez (antes: subconsulta por linha de venda, quadrática em milhões de linhas)
-    con.execute("DROP TABLE IF EXISTS temp.uf_loja")
-    con.execute("""CREATE TEMP TABLE uf_loja AS SELECT loja, MAX(uf) AS uf FROM entradas WHERE COALESCE(uf, '') <> '' GROUP BY loja""")
-    con.execute("CREATE INDEX temp.ix_uf_loja ON uf_loja(loja)")
-    con.execute("""UPDATE saidas SET uf = (SELECT u.uf FROM temp.uf_loja u WHERE u.loja = saidas.loja)
-                   WHERE COALESCE(uf, '') = '' AND loja IN (SELECT loja FROM temp.uf_loja)""")
-    con.execute("DROP TABLE IF EXISTS temp.uf_loja")
-    if uf_padrao:
-        con.execute("UPDATE saidas SET uf = ? WHERE COALESCE(uf, '') = ''", (uf_padrao.strip().upper(),))
-    con.execute("UPDATE saidas SET uf = '' WHERE uf IS NULL")
+def atualizar_lojas_uf(con) -> dict[str, str]:
+    """UF de cada loja (estabelecimento da empresa), gravada na tabela lojas_uf do banco de dados.
+
+    A UF que vem nas planilhas é a do PARTICIPANTE: nas Entradas, a do fornecedor; nas Saídas (ex.: FISC_EST do RMS), a do cliente.
+    Nas operações INTERNAS ela coincide com a da loja: compras com CFOP 1xxx e vendas com CFOP 5xxx. A UF da loja é a mais
+    frequente nessas operações. UF informada pelo usuário no painel (origem 'informada') prevalece e não é recalculada.
+    """
+    # nas Saídas, só os documentos com coluna de UF no arquivo (a UF das demais linhas é preenchida aqui mesmo, não vem do arquivo)
+    docs_uf = ""
+    if banco.existe(con, "documentos"):
+        ids = [i for i, m in con.execute("SELECT doc_id, mapeamento FROM documentos WHERE tipo = 'saidas'").fetchall()
+               if (json.loads(m or "{}").get("uf") or "").strip()]
+        docs_uf = f" AND doc_id IN ({','.join(str(int(i)) for i in ids) or 'NULL'})"
+    d = pd.read_sql_query(f"""
+        SELECT loja, uf, SUM(n) AS n FROM (
+            SELECT loja, uf, COUNT(*) AS n FROM entradas WHERE substr(cfop, 1, 1) = '1' AND COALESCE(uf, '') <> '' GROUP BY loja, uf
+            UNION ALL
+            SELECT loja, uf, COUNT(*) FROM saidas WHERE substr(cfop, 1, 1) = '5' AND COALESCE(uf, '') <> ''{docs_uf} GROUP BY loja, uf)
+        GROUP BY loja, uf""", con)
+    agora = datetime.now().isoformat(timespec="seconds")
+    if len(d):
+        d["uf"] = d["uf"].str.strip().str.upper()
+        der = d.sort_values("n", ascending=False).drop_duplicates("loja")
+        con.execute("DELETE FROM lojas_uf WHERE origem <> 'informada'")
+        con.executemany("INSERT OR IGNORE INTO lojas_uf(loja, uf, origem, atualizado_em) VALUES (?, ?, 'operações internas', ?)",
+                        [(r.loja, r.uf, agora) for r in der.itertuples()])
     con.commit()
-    return antes - con.execute("SELECT COUNT(*) FROM saidas WHERE COALESCE(uf, '') = ''").fetchone()[0]
+    return dict(con.execute("SELECT loja, uf FROM lojas_uf WHERE COALESCE(uf, '') <> ''").fetchall())
+
+
+def completar_uf(con, uf_padrao: str = "") -> int:
+    """Todas as Saídas passam a ter a UF da LOJA que vendeu (lojas_uf; sem ela, o parâmetro uf_padrao; sem ele, fica em branco).
+
+    Substitui a UF que veio no arquivo, que é a do cliente. Devolve as linhas alteradas.
+    """
+    atualizar_lojas_uf(con)
+    padrao = (uf_padrao or "").strip().upper()
+    nova = "COALESCE((SELECT u.uf FROM lojas_uf u WHERE u.loja = saidas.loja AND COALESCE(u.uf, '') <> ''), ?)"
+    cur = con.execute(f"UPDATE saidas SET uf = {nova} WHERE COALESCE(uf, '') <> {nova}", (padrao, padrao))
+    con.commit()
+    return cur.rowcount
 
 
 def _mes_num(p: str) -> int:

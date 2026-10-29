@@ -209,6 +209,49 @@ def marcar_revisoes_aplicadas(pasta: Path | str, ate: str) -> None:
         con.close()
 
 
+# ---------------- UF de cada loja (estabelecimento da empresa)
+def lojas_uf(pasta: Path | str) -> pd.DataFrame:
+    """Lojas com venda, receita e UF (calculada pelas operações internas ou informada pelo usuário)."""
+    from .importacao import atualizar_lojas_uf
+    if not caminho_dados(pasta).exists():
+        return pd.DataFrame(columns=["loja", "linhas", "receita", "uf", "origem"])
+    con = conectar(pasta)
+    try:
+        atualizar_lojas_uf(con)
+        return banco.ler(con, """SELECT s.loja, s.linhas, s.receita, COALESCE(u.uf, '') AS uf, COALESCE(u.origem, '') AS origem
+                                 FROM (SELECT loja, COUNT(*) AS linhas, SUM(receita_bruta) AS receita FROM saidas GROUP BY loja) s
+                                 LEFT JOIN lojas_uf u ON u.loja = s.loja ORDER BY s.receita DESC""")
+    finally:
+        con.close()
+
+
+def lojas_uf_informadas(pasta: Path | str) -> dict[str, str]:
+    if not caminho_dados(pasta).exists():
+        return {}
+    con = conectar(pasta)
+    try:
+        return dict(con.execute("SELECT loja, uf FROM lojas_uf WHERE origem = 'informada' ORDER BY loja").fetchall())
+    finally:
+        con.close()
+
+
+def informar_lojas_uf(pasta: Path | str, ufs: dict[str, str]) -> None:
+    """UF informada pelo usuário por loja; UF vazia apaga a informada (volta a valer a das operações internas)."""
+    from .importacao import atualizar_lojas_uf
+    agora = datetime.now().isoformat(timespec="seconds")
+    con = conectar(pasta)
+    try:
+        for loja, uf in ufs.items():
+            con.execute("DELETE FROM lojas_uf WHERE loja = ?", (str(loja),))
+            if (uf or "").strip():
+                con.execute("INSERT INTO lojas_uf(loja, uf, origem, atualizado_em) VALUES (?, ?, 'informada', ?)",
+                            (str(loja), uf.strip().upper(), agora))
+        con.commit()
+        atualizar_lojas_uf(con)
+    finally:
+        con.close()
+
+
 def resumo_meses(pasta: Path | str, doc_ids: list[int] | None = None) -> pd.DataFrame:
     """Linhas e valor por mês, de Saídas (receita bruta) e Entradas (valor contábil ou líquido), direto do banco (SQL)."""
     if not caminho_dados(pasta).exists():

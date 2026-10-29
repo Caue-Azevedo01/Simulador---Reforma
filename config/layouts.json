@@ -938,7 +938,7 @@
         "obrigatorio": false,
         "tipo": "texto",
         "exemplo": "BA",
-        "descricao": "UF do estabelecimento que vendeu (não a do cliente). Opcional: sem ela, vale a UF da loja nas Entradas ou o parâmetro uf_padrao",
+        "descricao": "UF do participante no arquivo. No processamento, a UF de cada venda passa a ser a da LOJA: calculada pelas operações internas (compras CFOP 1xxx, vendas CFOP 5xxx) ou informada no painel (UF das lojas), senão o parâmetro uf_padrao",
         "aliases": [
           "Estado",
           "UF"

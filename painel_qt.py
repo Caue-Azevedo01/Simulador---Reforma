@@ -572,6 +572,67 @@ class SelecaoMeses(QDialog):
 
 
 # ====================================================================================================================
+UFS = ("", "AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA", "PB", "PE", "PI", "PR", "RJ", "RN", "RO",
+       "RR", "RS", "SC", "SE", "SP", "TO")
+
+
+class UFLojas(QDialog):
+    """UF de cada loja que vendeu. Calculada pelas operações internas (compras CFOP 1xxx, vendas CFOP 5xxx); o usuário completa ou corrige."""
+
+    def __init__(self, pai, pasta: str):
+        super().__init__(pai)
+        self.setWindowTitle("UF das lojas")
+        self.resize(820, 620)
+        from simulador import documentos
+        self.d = documentos.lojas_uf(pasta).fillna("")
+        lay = QVBoxLayout(self)
+        t = QLabel("UF de cada loja (estabelecimento que vendeu)"); t.setObjectName("secao"); lay.addWidget(t)
+        s = QLabel("A UF das planilhas é a do participante (fornecedor nas compras, cliente nas vendas). A da loja sai das operações "
+                   "internas: compras com CFOP 1xxx e vendas com CFOP 5xxx. Complete as lojas sem UF ou corrija; a UF vale para todas as "
+                   "vendas da loja (aba 'Por UF') e para a alíquota interna do ICMS-ST no custo. Depois, processe de novo.")
+        s.setObjectName("subtitulo"); s.setWordWrap(True); lay.addWidget(s)
+        self.tab = QTableWidget(len(self.d), 5)
+        self.tab.setHorizontalHeaderLabels(["Loja", "Vendas (linhas)", "Receita bruta", "UF", "Origem"])
+        self.tab.verticalHeader().setVisible(False)
+        for j, w in enumerate((80, 130, 170, 90)):
+            self.tab.setColumnWidth(j, w)
+        self.tab.horizontalHeader().setStretchLastSection(True)
+        self.combos = []
+        for i, r in enumerate(self.d.itertuples()):
+            self.tab.setItem(i, 0, item_tab(r.loja, negrito=True))
+            self.tab.setItem(i, 1, item_tab(fmt_int(r.linhas), Qt.AlignRight))
+            self.tab.setItem(i, 2, item_tab(fmt_rs(float(r.receita or 0)), Qt.AlignRight))
+            cb = QComboBox(); cb.addItems(UFS); cb.setCurrentText(r.uf or "")
+            self.tab.setCellWidget(i, 3, cb); self.combos.append(cb)
+            origem = {"informada": "informada pelo usuário", "operações internas": "operações internas (CFOP 1xxx/5xxx)"}.get(r.origem, "⚠ sem UF")
+            self.tab.setItem(i, 4, item_tab(origem, cor=VERMELHO if origem.startswith("⚠") else (NAVY if r.origem == "informada" else TEXTO2)))
+        lay.addWidget(self.tab, 1)
+        rod = QHBoxLayout()
+        self.cb_todas = QComboBox(); self.cb_todas.addItems(UFS[1:]); self.cb_todas.setCurrentText("BA")
+        b_sem = QPushButton("Aplicar às lojas sem UF"); b_sem.clicked.connect(self._preenche_sem)
+        sem = int((self.d["uf"] == "").sum())
+        self.lbl = QLabel(f"{sem} loja(s) sem UF · {fmt_rs(float(self.d.loc[self.d['uf'] == '', 'receita'].sum() or 0))}" if sem else "Todas as lojas com UF")
+        self.lbl.setStyleSheet(f"color: {VERMELHO if sem else VERDE}; font-weight: 700;")
+        bs = QPushButton("Salvar"); bs.setObjectName("primario"); bs.clicked.connect(self.accept)
+        bc = QPushButton("Cancelar"); bc.clicked.connect(self.reject)
+        rod.addWidget(self.lbl); rod.addStretch(1); rod.addWidget(self.cb_todas); rod.addWidget(b_sem); rod.addWidget(bs); rod.addWidget(bc)
+        lay.addLayout(rod)
+
+    def _preenche_sem(self):
+        for i, cb in enumerate(self.combos):
+            if not cb.currentText():
+                cb.setCurrentText(self.cb_todas.currentText())
+
+    def alteracoes(self) -> dict[str, str]:
+        """{loja: UF} só das lojas cuja UF mudou (UF vazia numa informada = volta à das operações internas)."""
+        alt = {}
+        for i, r in enumerate(self.d.itertuples()):
+            nova = self.combos[i].currentText()
+            if nova != (r.uf or ""):
+                alt[str(r.loja)] = nova
+        return alt
+
+
 def grupos_cclasstrib() -> dict[str, dict]:
     """cClassTrib -> {grupo, descricao, anexo} (config/grupos_cclasstrib.csv)."""
     from simulador.config import Configuracao
@@ -723,7 +784,8 @@ class Painel(QMainWindow):
         bar = QHBoxLayout()
         for txt, fn, prim in (("📄  Adicionar arquivos…", self.add_arquivos, True), ("📁  Adicionar pasta…", self.add_pasta, False),
                               ("Conferir colunas…", self.conferir, False), ("Importar pendentes", self.importar_pendentes, False),
-                              ("Remover selecionados", self.remover, False), ("📋  Planilhas modelo…", self.gerar_modelos, False)):
+                              ("Remover selecionados", self.remover, False), ("UF das lojas…", self.uf_lojas, False),
+                              ("📋  Planilhas modelo…", self.gerar_modelos, False)):
             b = QPushButton(txt); b.clicked.connect(fn)
             if prim:
                 b.setObjectName("primario")
@@ -866,6 +928,7 @@ class Painel(QMainWindow):
         self.ed_pasta.setText(proj.get("pasta_saida") or self.cfg.get("pasta_saida", PASTA))
         self.ed_nome.setText(proj.get("nome_arquivo") or nome_relatorio(proj["nome"]))
         self._le_resumo()
+        self._le_ufs_informadas()
         try:
             from simulador import documentos
             n = documentos.completar_totais(pasta_projeto(proj))   # documentos importados antes desta versão (uma vez)
@@ -1133,7 +1196,41 @@ class Painel(QMainWindow):
         docs = sorted([os.path.basename(it["path"]), bool(it.get("usar")), list(it.get("tipos") or [])]
                       + [json.dumps(it.get("doc_ids") or {}, sort_keys=True), json.dumps(it.get("mapeamento") or {}, sort_keys=True)]
                       for it in self.itens)
-        return dict(docs=docs, politica=self._politica(), parametros=assinatura_parametros(), periodos=(self.proj or {}).get("periodos", []))
+        a = dict(docs=docs, politica=self._politica(), parametros=assinatura_parametros(), periodos=(self.proj or {}).get("periodos", []))
+        a["regra_uf"] = "loja-operacoes-internas"            # UF da loja (não a do cliente/fornecedor): resultados anteriores ficam desatualizados
+        if getattr(self, "_ufs_inf", None):                  # UF das lojas informada pelo usuário muda o resultado
+            a["lojas_uf"] = sorted(self._ufs_inf.items())
+        return a
+
+    def _le_ufs_informadas(self):
+        try:
+            from simulador import documentos
+            self._ufs_inf = documentos.lojas_uf_informadas(pasta_projeto(self.proj)) if self.proj else {}
+        except Exception:  # noqa: BLE001
+            self._ufs_inf = {}
+
+    def uf_lojas(self):
+        if not self.proj:
+            return
+        if self._ocupado():
+            QMessageBox.information(self, "UF das lojas", "Aguarde o processamento ou a importação em andamento terminar.")
+            return
+        try:
+            dlg = UFLojas(self, pasta_projeto(self.proj))
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "UF das lojas", f"Não foi possível ler as lojas do banco do projeto:\n{e}")
+            return
+        if dlg.exec() != QDialog.Accepted:
+            return
+        alt = dlg.alteracoes()
+        if not alt:
+            return
+        from simulador import documentos
+        documentos.informar_lojas_uf(pasta_projeto(self.proj), alt)
+        self._le_ufs_informadas()
+        self._log("UF das lojas: " + ", ".join(f"{l}={u or 'automática'}" for l, u in alt.items()) + " – processe de novo para refletir.")
+        self._mostrado = None
+        self._atualiza()
 
     def _processado_atual(self):
         pr = (self.proj or {}).get("processado")

@@ -160,6 +160,25 @@ def test_tarefas_painel(tmp_path):
     assert not documentos.resumo_meses(pasta).query("tipo == 'saidas'").shape[0]
 
 
+def test_uf_da_loja(tmp_path):
+    """UF da loja pelas operações internas (compra CFOP 1xxx); a UF do fornecedor de fora (2xxx) e a do cliente não contam."""
+    from simulador import documentos
+    from simulador.importacao import completar_uf
+    con = documentos.conectar(tmp_path)
+    con.executemany("INSERT INTO entradas(loja, cfop, uf) VALUES (?, ?, ?)",
+                    [("1", "1102", "BA")] * 3 + [("1", "2102", "SP")] * 10 + [("2", "1403", "SE")] + [("2", "2403", "PE")] * 5)
+    con.executemany("INSERT INTO saidas(loja, cfop, uf, receita_bruta) VALUES (?, ?, ?, ?)",
+                    [("1", "5102", "", 10.0), ("1", "6102", "ES", 5.0), ("2", "5405", "", 7.0), ("3", "5102", "", 1.0)])
+    con.commit()
+    completar_uf(con, "")
+    assert dict(con.execute("SELECT loja || '-' || cfop, uf FROM saidas").fetchall()) == {"1-5102": "BA", "1-6102": "BA", "2-5405": "SE", "3-5102": ""}
+    con.close()
+    documentos.informar_lojas_uf(tmp_path, {"3": "BA", "2": "BA"})            # informada pelo usuário prevalece
+    assert documentos.lojas_uf_informadas(tmp_path) == {"2": "BA", "3": "BA"}
+    documentos.informar_lojas_uf(tmp_path, {"2": ""})                         # vazia: volta à das operações internas
+    assert documentos.lojas_uf(tmp_path).set_index("loja")["uf"].to_dict() == {"1": "BA", "2": "SE", "3": "BA"}
+
+
 def test_revisao_itens(tmp_path):
     """Revisão de itens no painel: a atualização parcial (só os itens revisados) dá o mesmo resultado que processar tudo de novo."""
     import json
