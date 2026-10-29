@@ -572,6 +572,51 @@ class SelecaoMeses(QDialog):
 
 
 # ====================================================================================================================
+def apagar_projeto(pasta: str) -> list[str]:
+    """Apaga a pasta do projeto, com o banco (dados.db e simulador.db). Encerra antes o processamento que estiver rodando.
+
+    O projeto.json sai primeiro: mesmo que algum arquivo esteja preso, o projeto já não aparece e a sobra é apagada na próxima
+    abertura do painel (limpar_projetos_orfaos). Devolve os arquivos que não puderam ser apagados agora.
+    """
+    import shutil
+    import time
+    from pathlib import Path
+    p = Path(pasta)
+    if not p.is_dir():
+        return []
+    try:
+        from simulador.tarefas import encerrar
+        encerrar(p)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        (p / "projeto.json").unlink(missing_ok=True)
+    except OSError:
+        pass
+    for _ in range(5):
+        shutil.rmtree(p, ignore_errors=True)
+        if not p.exists():
+            return []
+        time.sleep(0.5)
+    return [f.name for f in p.rglob("*") if f.is_file()]
+
+
+def limpar_projetos_orfaos() -> list[str]:
+    """Pastas em 'Projetos do painel' sem projeto.json (projeto excluído com arquivo preso): apaga, para o disco ter só os projetos do sistema."""
+    import shutil
+    from painel_reforma import PROJETOS
+    apagadas = []
+    if not os.path.isdir(PROJETOS):
+        return apagadas
+    for d in os.listdir(PROJETOS):
+        p = os.path.join(PROJETOS, d)
+        if os.path.isdir(p) and not os.path.exists(os.path.join(p, "projeto.json")):
+            shutil.rmtree(p, ignore_errors=True)
+            if not os.path.exists(p):
+                apagadas.append(d)
+    return apagadas
+
+
 UFS = ("", "AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA", "PB", "PE", "PI", "PR", "RJ", "RN", "RO",
        "RR", "RS", "SC", "SE", "SP", "TO")
 
@@ -728,6 +773,7 @@ class Painel(QMainWindow):
         self.proc: QProcess | None = None
         self.job, self.buffer = None, []
         self._monta()
+        orfaos = limpar_projetos_orfaos()         # sobras de projetos excluídos (banco preso na hora da exclusão)
         self._recarrega_projetos()
         ultimo = self.cfg.get("ultimo_projeto")
         alvo = next((p for p in self.projetos if p["id"] == ultimo), self.projetos[0] if self.projetos else None)
@@ -735,6 +781,8 @@ class Painel(QMainWindow):
             self.abre_projeto(alvo)
         else:
             self._atualiza()
+        if orfaos:
+            self._log(f"Limpeza: apagado(s) o(s) banco(s) de {len(orfaos)} projeto(s) já excluído(s).")
 
     # ---------------- montagem
     def _monta(self):
@@ -966,8 +1014,9 @@ class Painel(QMainWindow):
         if QMessageBox.question(self, "Excluir projeto", f"Excluir o projeto \"{self.proj['nome']}\" e o banco com os dados importados?\n\n"
                                 "Os arquivos originais e os relatórios exportados NÃO são apagados.") != QMessageBox.Yes:
             return
-        import shutil
-        shutil.rmtree(pasta_projeto(self.proj), ignore_errors=True)
+        restou = apagar_projeto(pasta_projeto(self.proj))
+        if restou:
+            self._log(f"Projeto excluído; {len(restou)} arquivo(s) em uso serão apagados na próxima abertura do painel: " + ", ".join(restou[:5]))
         self.proj, self.itens, self.resumo = None, [], None
         self._recarrega_projetos()
         if self.projetos:
