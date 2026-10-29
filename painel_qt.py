@@ -37,7 +37,9 @@ from painel_reforma import (CHECKLIST, EXTENSOES, MANUAL_DICAS, MANUAL_DOCS, MAN
 
 # ------------------------------------------------------------------ identidade visual BMS
 NAVY, NAVY_2, GOLD = "#002366", "#0B3A8C", "#E59A19"
-TEXTO, TEXTO2, FUNDO, CARTAO, BORDA = "#1F2937", "#6B7280", "#F4F6FA", "#FFFFFF", "#DDE3EC"
+TEXTO, TEXTO2, BORDA = "#1F2937", "#5F6B7D", "#D6DFEB"
+# visual moderno: fundo azul-acinzentado, cartões e tabelas em azul bem claro (sem branco puro)
+FUNDO, CARTAO, CARTAO_2, AZUL_CLARO, AZUL_LINHA = "#E9EEF5", "#F5F8FC", "#EEF3FA", "#E3ECF8", "#E8EEF7"
 VERDE, VERMELHO, AMBAR = "#2E7D5B", "#BF4F4D", "#B7791F"
 LOGO_BRANCO = os.path.join(PASTA, "assets", "logo_bms_branco.png")
 ICONE = os.path.join(PASTA, "icone_simulador_bms.ico")
@@ -51,41 +53,69 @@ MESES = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "
 QSS = f"""
 QMainWindow, QDialog {{ background: {FUNDO}; }}
 QWidget {{ font-family: 'Segoe UI'; font-size: 10pt; color: {TEXTO}; }}
-#lateral {{ background: {NAVY}; }}
+QScrollArea {{ background: {FUNDO}; border: none; }}
+QScrollArea > QWidget > QWidget {{ background: {FUNDO}; }}
+QTabWidget > QStackedWidget > QWidget {{ background: {FUNDO}; }}
+#lateral {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {NAVY}, stop:1 #031A4A); }}
 #lateral QLabel {{ color: white; }}
-#lateral QListWidget {{ background: {NAVY}; border: none; color: white; font-size: 10pt; }}
-#lateral QListWidget::item {{ padding: 8px 10px; border-radius: 4px; }}
+#lateral QListWidget {{ background: transparent; border: none; color: white; font-size: 10pt; }}
+#lateral QListWidget::item {{ padding: 8px 10px; border-radius: 6px; }}
 #lateral QListWidget::item:selected {{ background: {NAVY_2}; color: white; border-left: 3px solid {GOLD}; }}
-#lateral QPushButton {{ background: transparent; color: white; border: 1px solid #3B5BA0; padding: 6px; border-radius: 4px; }}
+#lateral QListWidget::item:hover {{ background: rgba(255, 255, 255, 0.08); }}
+#lateral QPushButton {{ background: rgba(255, 255, 255, 0.06); color: white; border: 1px solid #3B5BA0; padding: 6px; border-radius: 6px; }}
 #lateral QPushButton:hover {{ background: {NAVY_2}; }}
-#cabecalho {{ background: {CARTAO}; border-bottom: 3px solid {GOLD}; }}
+#cabecalho {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {CARTAO}, stop:1 {AZUL_CLARO}); border-bottom: 3px solid {GOLD}; }}
 #titulo {{ font-size: 17pt; font-weight: 700; color: {NAVY}; }}
-#subtitulo {{ color: {TEXTO2}; }}
+#subtitulo {{ color: {TEXTO2}; background: transparent; }}
 QTabWidget::pane {{ border: none; background: {FUNDO}; }}
-QTabBar::tab {{ background: transparent; padding: 9px 18px; color: {TEXTO2}; font-weight: 600; border-bottom: 3px solid transparent; }}
-QTabBar::tab:selected {{ color: {NAVY}; border-bottom: 3px solid {GOLD}; }}
-QPushButton {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 4px; padding: 6px 14px; }}
-QPushButton:hover {{ border-color: {NAVY}; }}
-QPushButton:disabled {{ color: #A0A7B4; }}
-QPushButton#primario {{ background: {NAVY}; color: white; border: none; font-weight: 700; padding: 8px 20px; }}
+QTabBar {{ background: transparent; }}
+QTabBar::tab {{ background: transparent; padding: 8px 18px; margin: 6px 2px 4px 2px; color: {TEXTO2}; font-weight: 600;
+               border-radius: 14px; }}
+QTabBar::tab:hover {{ background: {AZUL_CLARO}; color: {NAVY}; }}
+QTabBar::tab:selected {{ background: {NAVY}; color: white; }}
+QPushButton {{ background: {CARTAO_2}; border: 1px solid {BORDA}; border-radius: 6px; padding: 6px 14px; }}
+QPushButton:hover {{ background: {AZUL_CLARO}; border-color: {NAVY_2}; }}
+QPushButton:pressed {{ background: #D5E2F4; }}
+QPushButton:disabled {{ color: #A0A7B4; background: {AZUL_LINHA}; }}
+QPushButton#primario {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {NAVY_2}, stop:1 {NAVY}); color: white; border: none;
+                        font-weight: 700; padding: 8px 20px; border-radius: 6px; }}
 QPushButton#primario:hover {{ background: {NAVY_2}; }}
 QPushButton#primario:disabled {{ background: #9AA6BD; }}
-QTableWidget {{ background: {CARTAO}; border: 1px solid {BORDA}; gridline-color: #EEF1F6; selection-background-color: #DCE6F7;
-               selection-color: {TEXTO}; alternate-background-color: #F8FAFD; }}
+QTableWidget {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 8px; gridline-color: {AZUL_LINHA};
+               selection-background-color: #CFDDF3; selection-color: {TEXTO}; alternate-background-color: {CARTAO_2}; }}
 QHeaderView::section {{ background: {NAVY}; color: white; padding: 6px; border: none; font-weight: 600; }}
-QProgressBar {{ border: 1px solid {BORDA}; border-radius: 4px; background: {CARTAO}; text-align: center; height: 16px; }}
-QProgressBar::chunk {{ background: {GOLD}; border-radius: 3px; }}
-QPlainTextEdit {{ background: #FBFCFE; border: 1px solid {BORDA}; font-family: Consolas; font-size: 9pt; }}
-#cartao {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 6px; }}
-#secao {{ font-size: 12pt; font-weight: 700; color: {NAVY}; }}
-#kpi {{ background: {CARTAO}; border: 1px solid {BORDA}; border-left: 4px solid {NAVY}; border-radius: 6px; }}
-#kpi_alerta {{ background: {CARTAO}; border: 1px solid {BORDA}; border-left: 4px solid {VERMELHO}; border-radius: 6px; }}
+QTableCornerButton::section {{ background: {NAVY}; border: none; }}
+QProgressBar {{ border: 1px solid {BORDA}; border-radius: 7px; background: {AZUL_LINHA}; text-align: center; height: 14px; }}
+QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {GOLD}, stop:1 #F2B655); border-radius: 6px; }}
+QPlainTextEdit {{ background: {CARTAO_2}; border: 1px solid {BORDA}; border-radius: 8px; font-family: Consolas; font-size: 9pt; }}
+QTextBrowser {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 8px; }}
+QLineEdit {{ background: #FAFCFF; border: 1px solid {BORDA}; border-radius: 6px; padding: 5px 8px; }}
+QLineEdit:focus {{ border-color: {NAVY_2}; }}
+QListWidget {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 8px; }}
+#cartao {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 10px; }}
+#secao {{ font-size: 12pt; font-weight: 700; color: {NAVY}; background: transparent; }}
+#kpi {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {CARTAO}, stop:1 {AZUL_CLARO}); border: 1px solid {BORDA};
+        border-left: 4px solid {NAVY}; border-radius: 10px; }}
+#kpi_alerta {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #FBF6F6, stop:1 #F6E9E9); border: 1px solid #E6CFCF;
+               border-left: 4px solid {VERMELHO}; border-radius: 10px; }}
+#kpi QLabel, #kpi_alerta QLabel, #cartao QLabel {{ background: transparent; }}
 #kpi_valor {{ font-size: 16pt; font-weight: 700; color: {NAVY}; }}
 #kpi_rotulo {{ font-size: 8pt; font-weight: 700; color: {TEXTO2}; letter-spacing: 1px; }}
-#aviso {{ background: #FBF1DD; border: 1px solid #E9C98B; border-radius: 6px; color: #8A5A00; padding: 10px; }}
-QComboBox {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 4px; padding: 4px 8px; }}
-QTableWidget::indicator {{ width: 15px; height: 15px; border: 1px solid #8A94A6; border-radius: 3px; background: white; }}
-QTableWidget::indicator:checked {{ background: {NAVY}; border-color: {NAVY}; }}
+#aviso {{ background: #FBF1DD; border: 1px solid #E9C98B; border-radius: 8px; color: #8A5A00; padding: 10px; }}
+#info {{ background: {AZUL_CLARO}; border: 1px solid #BFD1EC; border-left: 4px solid {NAVY}; border-radius: 8px; color: {NAVY}; padding: 10px; }}
+QComboBox {{ background: #FAFCFF; border: 1px solid {BORDA}; border-radius: 6px; padding: 4px 8px; }}
+QComboBox QAbstractItemView {{ background: {CARTAO}; selection-background-color: {AZUL_CLARO}; selection-color: {TEXTO}; }}
+QCheckBox {{ background: transparent; }}
+QTableWidget::indicator, QCheckBox::indicator {{ width: 15px; height: 15px; border: 1px solid #8A94A6; border-radius: 4px; background: #FAFCFF; }}
+QTableWidget::indicator:checked, QCheckBox::indicator:checked {{ background: {NAVY}; border-color: {NAVY}; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+QScrollBar::handle:vertical {{ background: #C3CFE0; border-radius: 4px; min-height: 30px; }}
+QScrollBar::handle:vertical:hover {{ background: #9FB2CE; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
+QScrollBar::handle:horizontal {{ background: #C3CFE0; border-radius: 4px; min-width: 30px; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+QToolTip {{ background: {NAVY}; color: white; border: none; padding: 6px; border-radius: 4px; }}
 """
 
 
@@ -767,7 +797,8 @@ class Painel(QMainWindow):
             self.setWindowIcon(QIcon(ICONE))
         self.resize(1440, 900)
         self.cfg = self._le_cfg()
-        self.proj, self.itens, self.resumo = None, [], None
+        self.proj, self.itens, self.resumo, self.triagem = None, [], None, None
+        self._fonte_ben = "resultado"
         self.fila_imp: deque = deque()
         self.doc_importando = None
         self.proc: QProcess | None = None
@@ -960,7 +991,9 @@ class Painel(QMainWindow):
                 self.lst_proj.setCurrentItem(it)
 
     def _clique_projeto(self, item):
-        if self._ocupado():
+        if self._ocupado() or self.fila_imp:
+            if self.proj and item.data(Qt.UserRole) != self.proj["id"]:
+                QMessageBox.information(self, "Projetos", "Aguarde a importação (e a fila) deste projeto terminar para trocar de projeto.")
             return
         pid = item.data(Qt.UserRole)
         p = next((x for x in self.projetos if x["id"] == pid), None)
@@ -976,6 +1009,7 @@ class Painel(QMainWindow):
         self.ed_pasta.setText(proj.get("pasta_saida") or self.cfg.get("pasta_saida", PASTA))
         self.ed_nome.setText(proj.get("nome_arquivo") or nome_relatorio(proj["nome"]))
         self._le_resumo()
+        self._le_triagem()
         self._le_ufs_informadas()
         try:
             from simulador import documentos
@@ -992,7 +1026,7 @@ class Painel(QMainWindow):
         self._atualiza()
 
     def novo_projeto(self):
-        if self._ocupado():
+        if self._ocupado() or self.fila_imp:
             return
         nome, ok = QInputDialog.getText(self, "Novo projeto", "Nome do cliente:")
         if ok:
@@ -1057,8 +1091,7 @@ class Painel(QMainWindow):
             QMessageBox.information(self, "Pasta vazia", "Nenhuma planilha (.xlsx, .xls, .csv) nessa pasta.")
 
     def _carrega(self, paths):
-        if self._ocupado():
-            return
+        """Pode ser chamado durante uma importação: os arquivos conferidos entram na fila e são importados um após o outro."""
         if not self.proj:
             nome, ok = QInputDialog.getText(self, "Novo projeto", "Nome do cliente:")
             if not ok:
@@ -1096,11 +1129,11 @@ class Painel(QMainWindow):
 
     def conferir(self):
         sel = self._selecionados() or list(self.itens)
-        if sel and not self._ocupado():
+        if sel:
             self._confere_e_importa(sel)
 
     def _duplo_clique(self, r, c):
-        if c == 0 or self._ocupado():
+        if c == 0:
             return
         self._confere_e_importa([self.itens[self._linha_item[r]]])
 
@@ -1114,10 +1147,10 @@ class Painel(QMainWindow):
         self._importa_itens(pend)
 
     def _importa_itens(self, itens, forcar=False):
-        """Registra no dados.db e põe na fila de importação cada documento conferido (só o que mudou)."""
-        from simulador import documentos
-        pasta = pasta_projeto(self.proj)
+        """Põe na fila de importação cada documento conferido (só o que mudou). A fila anda sozinha, um documento por vez,
+        e aceita novos arquivos enquanto importa. O cadastro no dados.db é feito na hora de importar (sem disputar o banco)."""
         situacao = self._situacao_docs()
+        novos = 0
         for it in itens:
             if not it.get("usar") or not it.get("tipos"):
                 continue
@@ -1125,27 +1158,42 @@ class Painel(QMainWindow):
                 mapa = (it.get("mapeamento") or {}).get(tipo, {})
                 ja = (it.get("doc_ids") or {}).get(tipo)
                 if (ja is not None and not forcar and (it.get("importado_com") or {}).get(tipo) == mapa
-                        and situacao.get(ja, ("",))[0] == "importado"):
+                        and situacao.get(ja, ("",))[0] == "importado" and ja != self.doc_importando):
                     continue                                  # já importado com estas colunas (com erro: importa de novo)
-                if ja is not None:
-                    documentos.remover(pasta, ja)
-                if not os.path.exists(it["path"]):
-                    self._log(f"  ! arquivo não encontrado: {it['path']}")
-                    continue
-                doc = documentos.registrar(pasta, it["path"], tipo, mapa)
-                it.setdefault("doc_ids", {})[tipo] = doc
-                it.setdefault("importado_com", {})[tipo] = mapa
-                self.fila_imp.append((doc, os.path.basename(it["path"]), tipo))
+                fila = [e for e in self.fila_imp if not (e["it"] is it and e["tipo"] == tipo)]   # conferido de novo: vale o último
+                self.fila_imp.clear(); self.fila_imp.extend(fila)
+                self.fila_imp.append(dict(it=it, tipo=tipo, mapa=mapa))
+                novos += 1
+        if novos and self._ocupado():
+            self._log(f"{novos} documento(s) na fila de importação ({len(self.fila_imp)} aguardando).")
         self._salva(); self._atualiza()
         self._importa_proximo()
 
+    def _na_fila(self, it, tipo=None) -> bool:
+        return any(e["it"] is it and (tipo is None or e["tipo"] == tipo) for e in self.fila_imp)
+
     def _importa_proximo(self):
-        if self._ocupado() or not self.fila_imp:
-            return
-        doc, nome, tipo = self.fila_imp.popleft()
-        self.doc_importando = doc
-        self._log(f"Importando {nome} ({TIPOS_DOC.get(tipo, tipo)}) para o banco do projeto…")
-        self._inicia("importar", ["-m", "simulador.tarefas", "importar", pasta_projeto(self.proj), str(doc)])
+        from simulador import documentos
+        while not self._ocupado() and self.fila_imp and self.proj:
+            e = self.fila_imp.popleft()
+            it, tipo, mapa = e["it"], e["tipo"], e["mapa"]
+            if not any(x is it for x in self.itens):          # removido do projeto enquanto esperava
+                continue
+            if not os.path.exists(it["path"]):
+                self._log(f"  ! arquivo não encontrado: {it['path']}")
+                continue
+            pasta = pasta_projeto(self.proj)
+            ja = (it.get("doc_ids") or {}).get(tipo)
+            if ja is not None:
+                documentos.remover(pasta, ja)
+            doc = documentos.registrar(pasta, it["path"], tipo, mapa)
+            it.setdefault("doc_ids", {})[tipo] = doc
+            it.setdefault("importado_com", {})[tipo] = mapa
+            self._salva()
+            self.doc_importando = doc
+            resto = f" – {len(self.fila_imp)} na fila" if self.fila_imp else ""
+            self._log(f"Importando {os.path.basename(it['path'])} ({TIPOS_DOC.get(tipo, tipo)}) para o banco do projeto{resto}…")
+            self._inicia("importar", ["-m", "simulador.tarefas", "importar", pasta, str(doc)])
 
     def remover(self):
         if self._ocupado():
@@ -1224,15 +1272,17 @@ class Painel(QMainWindow):
     def _obs_item(self, it, sit):
         if not it.get("tipos"):
             return (it.get("obs") or "Não reconhecido") + " – duplo clique para indicar o tipo e as colunas", VERMELHO
-        ids = list((it.get("doc_ids") or {}).values())
+        ids = list((it.get("doc_ids") or {}).items())
         if not ids:
+            if self._na_fila(it):
+                return "na fila de importação", AMBAR
             return "não importado – duplo clique para conferir as colunas e importar", AMBAR
         partes, cor = [], VERDE
-        for d in ids:
+        for tipo, d in ids:
             st, n = sit.get(d, ("?", 0))
             if d == self.doc_importando:
                 partes.append("importando…"); cor = AMBAR
-            elif any(x[0] == d for x in self.fila_imp):
+            elif self._na_fila(it, tipo):
                 partes.append("na fila de importação"); cor = AMBAR
             elif st == "importado":
                 partes.append(f"✔ importado – {fmt_int(n)} linhas")
@@ -1356,7 +1406,7 @@ class Painel(QMainWindow):
                 lb.setText(f"{i + 1}  {nome}"); lb.setStyleSheet(f"padding: 4px 10px; border-radius: 10px; background: {NAVY}; color: white; font-weight: 700;")
             else:
                 lb.setText(f"{i + 1}  {nome}"); lb.setStyleSheet(f"padding: 4px 10px; border-radius: 10px; background: #E9EDF3; color: {TEXTO2};")
-        estado = (id(self.resumo), proc)
+        estado = (id(self.resumo), proc, id(getattr(self, "triagem", None)), self._triagem_atual())
         if estado != getattr(self, "_mostrado", None):
             self._mostrado = estado
             self._mostra_beneficios()
@@ -1376,10 +1426,46 @@ class Painel(QMainWindow):
         if not ids:
             QMessageBox.information(self, "Processar", "Adicione e importe as planilhas de Entradas e Saídas.")
             return
+        if self._triagem_atual():
+            per = self.proj.get("periodos") or []
+            caixa = QMessageBox(self)
+            caixa.setWindowTitle("Processar")
+            caixa.setText(f"Os benefícios já foram avaliados ({len(per)} mês(es)) e as revisões feitas serão aplicadas." if per else
+                          "Os benefícios já foram avaliados (todos os meses) e as revisões feitas serão aplicadas.")
+            caixa.setInformativeText("Processar agora o projeto todo (custo e projeção 2025–2033)?")
+            b_tudo = caixa.addButton("▶  Processar tudo", QMessageBox.AcceptRole)
+            b_meses = caixa.addButton("Escolher outros meses…", QMessageBox.ActionRole)
+            caixa.addButton("Cancelar", QMessageBox.RejectRole)
+            caixa.exec()
+            if caixa.clickedButton() is b_tudo:
+                self._roda_processamento(per or None)
+                return
+            if caixa.clickedButton() is not b_meses:
+                return
         dlg = SelecaoMeses(self, pasta_projeto(self.proj), ids)
         if dlg.exec() != QDialog.Accepted:
             return
         periodos = dlg.periodos()
+        self.proj["periodos"] = periodos or []
+        self._salva()
+        self._roda_processamento(periodos, etapa="triagem")
+
+    def _triagem_atual(self) -> bool:
+        """Benefícios já avaliados (etapa 1) com os mesmos documentos, meses, política e parâmetros."""
+        t = (self.proj or {}).get("triagem")
+        return bool(t and self.triagem and t.get("assinatura") == self._assinatura())
+
+    def _le_triagem(self):
+        self.triagem = None
+        if self.proj:
+            try:
+                with open(os.path.join(pasta_projeto(self.proj), "triagem.json"), encoding="utf-8") as f:
+                    self.triagem = json.load(f)
+            except Exception:  # noqa: BLE001
+                self.triagem = None
+
+    def _roda_processamento(self, periodos, etapa="processar"):
+        """etapa 'triagem': só benefícios (para revisar); 'processar': o projeto todo."""
         from pathlib import Path
         from simulador.tarefas import encerrar, processamento_em_andamento
         outro = processamento_em_andamento(Path(pasta_projeto(self.proj)))
@@ -1395,11 +1481,15 @@ class Painel(QMainWindow):
         self._salva()
         self._assin_proc = self._assinatura()
         self.log.clear()
-        self._log(f"Processando {self.proj['nome']}" + (f" – meses: {', '.join(mes_txt(p) for p in periodos)}" if periodos else " – todos os meses") + "…")
-        args = ["-m", "simulador.tarefas", "processar", pasta_projeto(self.proj)]
+        meses = f" – meses: {', '.join(mes_txt(p) for p in periodos)}" if periodos else " – todos os meses"
+        if etapa == "triagem":
+            self._log(f"Etapa 1 de 2 – avaliando os benefícios de {self.proj['nome']}{meses}…")
+        else:
+            self._log(f"Etapa 2 de 2 – processando {self.proj['nome']}{meses}…")
+        args = ["-m", "simulador.tarefas", etapa, pasta_projeto(self.proj)]
         if periodos:
             args += ["--periodos", ",".join(periodos)]
-        self._inicia("processar", args)
+        self._inicia(etapa, args)
 
     def exportar(self):
         if not self.proj or self._ocupado():
@@ -1437,7 +1527,8 @@ class Painel(QMainWindow):
         self.btn_processar.setEnabled(False); self.btn_exportar.setEnabled(False)
         self.barra.setValue(0)
         (self.status_exp if job == "exportar" else self.status).setText({"processar": "Processando…", "exportar": "Exportando…",
-                                                                         "importar": "Importando…", "revisar": "Atualizando as análises…"}[job])
+                                                                         "importar": "Importando…", "revisar": "Atualizando as análises…",
+                                                                         "triagem": "Avaliando os benefícios…"}[job])
         self.proc = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONIOENCODING", "utf-8")
@@ -1476,6 +1567,8 @@ class Painel(QMainWindow):
             self.barra.setValue(0 if rc else 100)
             self._atualiza()
             if self.fila_imp:
+                if rc != 0:
+                    self._log("  ! a importação acima falhou; seguindo com a fila ('Importar pendentes' tenta de novo).")
                 self._importa_proximo()
             elif rc != 0:
                 QMessageBox.critical(self, "Importar", "\n".join(self.buffer[-3:]) or "A importação falhou.")
@@ -1483,6 +1576,7 @@ class Painel(QMainWindow):
             if rc == 0:
                 from painel_reforma import _agora
                 self.proj["processado"] = dict(em=_agora(), assinatura=self._assin_proc)
+                self.proj.pop("triagem", None); self.triagem = None      # a avaliação prévia foi absorvida pelo resultado
                 self._salva(); self._le_resumo()
                 self.status.setText("Processado.")
                 self._atualiza()
@@ -1490,6 +1584,26 @@ class Painel(QMainWindow):
             else:
                 self.status.setText("O processamento parou — veja o log.")
                 QMessageBox.critical(self, "Processar", "O processamento não terminou. Veja o motivo no log.\n\n" + "\n".join(self.buffer[-3:]))
+        elif job == "triagem":
+            if rc == 0:
+                from painel_reforma import _agora
+                self.proj["triagem"] = dict(em=_agora(), assinatura=self._assin_proc)
+                self._salva(); self._le_triagem()
+                pend = int((self.triagem or {}).get("pendentes", 0))
+                self._mostrado = None
+                if pend == 0:
+                    self._log("Nenhum item para revisar – seguindo direto para o processamento completo.")
+                    self._atualiza()
+                    self._roda_processamento(self.proj.get("periodos") or None)
+                    return
+                self.status.setText(f"{fmt_int(pend)} item(ns) para revisar — revise e clique em Processar de novo.")
+                self._log(f"{fmt_int(pend)} item(ns) com enquadramento a revisar ({fmt_rs((self.triagem or {}).get('faturamento_pendente', 0))}). "
+                          "Revise na aba Benefícios e clique em Processar de novo para rodar o projeto todo.")
+                self._atualiza()
+                self.abas.setCurrentIndex(1)
+            else:
+                self.status.setText("A avaliação parou — veja o log.")
+                QMessageBox.critical(self, "Processar", "A avaliação dos benefícios não terminou. Veja o motivo no log.\n\n" + "\n".join(self.buffer[-3:]))
         elif job == "revisar":
             if rc == 0:
                 from painel_reforma import _agora
@@ -1520,6 +1634,8 @@ class Painel(QMainWindow):
             else:
                 self.status_exp.setText("A exportação falhou — veja o log.")
                 QMessageBox.critical(self, "Exportar", "\n".join(self.buffer[-3:]) or "A exportação falhou.")
+        if job != "importar" and self.fila_imp and not self._ocupado():
+            self._importa_proximo()                  # importações que chegaram durante o processamento
 
     # ---------------- abas de resultado
     def _faixa_estado(self, lay) -> bool:
@@ -1538,11 +1654,34 @@ class Painel(QMainWindow):
         scroll.setWidget(w)
         return lay
 
+    def _fonte_beneficios(self) -> str:
+        """'triagem' (etapa 1, avaliação para revisar) quando é mais nova que o resultado completo; senão 'resultado'."""
+        if self._triagem_atual():
+            pr = (self.proj or {}).get("processado") or {}
+            if not self._processado_atual() or self.proj["triagem"]["em"] >= pr.get("em", ""):
+                return "triagem"
+        return "resultado"
+
+    def _db_beneficios(self) -> str:
+        return os.path.join(pasta_projeto(self.proj), "triagem.db" if self._fonte_ben == "triagem" else "simulador.db")
+
     def _mostra_beneficios(self):
         lay = self._area(self.aba_ben)
-        if not self._faixa_estado(lay):
-            lay.addStretch(1); return
-        B = self.resumo["beneficios"]; k = B["kpis"]
+        self.tab_rev = None                         # a tabela anterior é destruída junto com a área
+        self._fonte_ben =self._fonte_beneficios() if self.proj else "resultado"
+        if self._fonte_ben == "triagem":
+            T = self.triagem
+            per = T.get("periodos_selecionados") or []
+            a = QLabel(f"Etapa 1 de 2 – benefícios avaliados em {data_iso_br(T['gerado_em'])} "
+                       f"({', '.join(mes_txt(p) for p in per) if per else 'todos os meses'}). Revise os itens abaixo e clique em "
+                       "Processar para rodar o projeto todo: as revisões são aplicadas no processamento.")
+            a.setObjectName("info"); a.setWordWrap(True); lay.addWidget(a)
+            B = T["beneficios"]; politica = T.get("politica", "")
+        else:
+            if not self._faixa_estado(lay):
+                lay.addStretch(1); return
+            B = self.resumo["beneficios"]; politica = self.resumo.get("politica", "")
+        k = B["kpis"]
         linha = QHBoxLayout()
         linha.addWidget(kpi("Itens analisados", fmt_int(B["itens"]), f"faturamento {fmt_rs(B['faturamento'])}"))
         for chave, rot, alerta in (("oportunidades", "Oportunidades", False), ("riscos", "Riscos", True),
@@ -1551,7 +1690,7 @@ class Painel(QMainWindow):
                                 alerta=alerta and k[chave]["itens"] > 0))
         lay.addLayout(linha)
         f, l = secao("Situação dos itens", "Enquadramento do cClassTrib nos Anexos da LC 214/2025. Política usada: "
-                     + POLITICAS.get(self.resumo.get("politica", ""), ""))
+                     + POLITICAS.get(politica, ""))
         l.addWidget(tabela([("Situação", 460), ("Itens", 100), ("Faturamento", 180), ("% do faturamento", 140)],
                            [[s["descricao_situacao"], fmt_int(s["itens"]), fmt_rs(s["faturamento"]), fmt_pct(s["pct"])] for s in B["situacoes"]],
                            direita={1, 2, 3}))
@@ -1611,6 +1750,10 @@ class Painel(QMainWindow):
         b_cod = QPushButton("Revisar outro item (código)…"); b_cod.clicked.connect(lambda: self.revisar_item(pedir_codigo=True))
         b_atu = QPushButton("⟳  Atualizar análises"); b_atu.setObjectName("primario"); b_atu.clicked.connect(self.atualizar_revisoes)
         b_atu.setEnabled(bool(pend) and self._processado_atual() and not self._ocupado())
+        if self._fonte_ben == "triagem":            # etapa 1: as revisões entram no Processar (não há resultado a atualizar)
+            self.ck_auto.setVisible(False); b_atu.setVisible(False)
+            if pend:
+                self.lbl_pend.setText(f"{len(pend)} revisão(ões) – aplicadas ao clicar em Processar")
         barra.addWidget(self.ck_auto); barra.addWidget(b_cod); barra.addStretch(1); barra.addWidget(self.lbl_pend); barra.addWidget(b_atu)
         l.addLayout(barra)
         # tabela
@@ -1679,7 +1822,7 @@ class Painel(QMainWindow):
         """Linha do item na tabela de benefícios do último processamento (simulador.db, só leitura)."""
         import sqlite3
         from pathlib import Path
-        db = Path(pasta_projeto(self.proj)) / "simulador.db"
+        db = Path(self._db_beneficios())
         if not db.exists():
             return None
         con = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
@@ -1695,7 +1838,7 @@ class Painel(QMainWindow):
         import sqlite3
         from pathlib import Path
         from simulador.beneficios import SITUACOES_OK
-        db = Path(pasta_projeto(self.proj)) / "simulador.db"
+        db = Path(self._db_beneficios())
         if not db.exists():
             return None
         try:
@@ -1821,12 +1964,12 @@ class Painel(QMainWindow):
             return
         self._log(f"{len(revs)} item(ns) aprovado(s): " + ", ".join(f"{r['item']}→{r['cclasstrib']}" for r in revs[:10]) + (" …" if len(revs) > 10 else ""))
         self._rev_marcados = set()
-        if self.ck_auto.isChecked() and self._processado_atual() and not self._ocupado():
+        if self.ck_auto.isChecked() and self._fonte_ben != "triagem" and self._processado_atual() and not self._ocupado():
             self.atualizar_revisoes()
         self._mostra_beneficios()
 
     def revisar_item(self, item: str | None = None, pedir_codigo: bool = False):
-        if not self.proj or not self.resumo:
+        if not self.proj or not (self.resumo or self.triagem):
             return
         if item is None and not pedir_codigo:
             sel = self.tab_rev.selectionModel().selectedRows() if getattr(self, "tab_rev", None) else []

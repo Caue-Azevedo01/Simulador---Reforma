@@ -160,6 +160,32 @@ def test_tarefas_painel(tmp_path):
     assert not documentos.resumo_meses(pasta).query("tipo == 'saidas'").shape[0]
 
 
+def test_triagem_antes_de_processar(tmp_path):
+    """Etapa 1 (triagem): só benefícios, sem tocar no resultado; a etapa 2 (processar) aplica as revisões e descarta a triagem."""
+    import json
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador import documentos, tarefas
+    pasta = tmp_path / "proj"
+    pasta.mkdir()
+    _projeto_importado(pasta, gerar_ex(tmp_path / "originais"))
+    assert tarefas.triagem(pasta) == 0
+    assert not (pasta / "simulador.db").exists()
+    t = json.loads((pasta / "triagem.json").read_text(encoding="utf-8"))
+    assert t["beneficios"]["itens"] == 10 and t["pendentes"] == len([x for x in t["beneficios"]["destaques"]])
+    con = banco.conectar(pasta / "triagem.db", base=False)
+    x = banco.ler(con, "SELECT * FROM beneficios WHERE situacao NOT IN ('OK_PADRAO','OK_BENEFICIO','SISTEMA_BENEFICIO','SISTEMA_PADRAO')").iloc[0]
+    con.close()
+    documentos.gravar_revisao(pasta, x["item"], "000001", "triagem")
+    assert tarefas.triagem(pasta) == 0                    # revisão já entra na avaliação
+    assert json.loads((pasta / "triagem.json").read_text(encoding="utf-8"))["pendentes"] == t["pendentes"] - 1
+    assert tarefas.processar(pasta) == 0
+    assert not (pasta / "triagem.db").exists() and not (pasta / "triagem.json").exists()
+    con = tarefas.abrir_resultado(pasta)
+    assert con.execute("SELECT situacao FROM beneficios WHERE item = ?", (x["item"],)).fetchone()[0] == "REVISADO"
+    con.close()
+    assert tarefas.triagem(pasta, ["2019-01"]) == 3
+
+
 def test_uf_da_loja(tmp_path):
     """UF da loja pelas operações internas (compra CFOP 1xxx); a UF do fornecedor de fora (2xxx) e a do cliente não contam."""
     from simulador import documentos

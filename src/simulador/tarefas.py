@@ -60,9 +60,8 @@ def _mapas(pasta: Path, proj: dict, tipo: str) -> dict[str, dict]:
             for it in proj.get("itens", []) if it.get("usar") and (it.get("mapeamento") or {}).get(tipo)}
 
 
-def montar_resumo(con, ben: pd.DataFrame, importacao: dict, politica: str, segundos: float) -> dict:
-    tot = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao='total' ORDER BY ano")
-    a0, a1 = int(tot["ano"].min()), int(tot["ano"].max())
+def beneficios_painel(ben: pd.DataFrame) -> dict:
+    """Resumo dos benefícios mostrado no painel (KPIs, situações e maiores itens a revisar)."""
     fat = float(ben["faturamento"].sum())
     sit = (ben.groupby(["situacao", "descricao_situacao"]).agg(itens=("item", "count"), faturamento=("faturamento", "sum"))
            .reset_index().sort_values("faturamento", ascending=False))
@@ -70,6 +69,14 @@ def montar_resumo(con, ben: pd.DataFrame, importacao: dict, politica: str, segun
     kpis = {k: dict(itens=int(ben["situacao"].isin(v).sum()), faturamento=float(ben.loc[ben["situacao"].isin(v), "faturamento"].sum()))
             for k, v in GRUPOS_SITUACAO.items()}
     destaques = ben[~ben["situacao"].isin(SITUACOES_OK)].sort_values("faturamento", ascending=False).head(60)
+    return dict(itens=len(ben), faturamento=fat, kpis=kpis, situacoes=_registros(sit),
+                destaques=_registros(destaques[["item", "descricao", "ncm", "faturamento", "situacao", "descricao_situacao", "mensagem",
+                                                "cclasstrib_final", "cclasstrib_regra", "cclasstrib_informado"]].fillna("")))
+
+
+def montar_resumo(con, ben: pd.DataFrame, importacao: dict, politica: str, segundos: float) -> dict:
+    tot = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao='total' ORDER BY ano")
+    a0, a1 = int(tot["ano"].min()), int(tot["ano"].max())
     dims = {}
     for dim in ("grupo", "uf", "categoria_is", "periodo"):
         d = banco.ler(con, "SELECT chave, ano, receita_bruta, lucro_bruto, margem_bruta, carga_com_is FROM resultado_agregado WHERE dimensao=? AND ano IN (?, ?)",
@@ -85,9 +92,7 @@ def montar_resumo(con, ben: pd.DataFrame, importacao: dict, politica: str, segun
     return dict(
         gerado_em=datetime.now().isoformat(timespec="seconds"), politica=politica, segundos=round(segundos, 1), ano_base=a0, ano_final=a1,
         importacao=importacao,
-        beneficios=dict(itens=len(ben), faturamento=fat, kpis=kpis, situacoes=_registros(sit),
-                        destaques=_registros(destaques[["item", "descricao", "ncm", "faturamento", "situacao", "descricao_situacao", "mensagem",
-                                                        "cclasstrib_final", "cclasstrib_regra", "cclasstrib_informado"]].fillna(""))),
+        beneficios=beneficios_painel(ben),
         anos=_registros(tot[["ano", "receita_bruta", "receita_liquida", "cmv", "lucro_bruto", "margem_bruta", "tributo_recolher", "imposto_seletivo",
                              "carga_com_is", "variacao_lucro_vs_base", "variacao_teorica_preco"]]),
         dimensoes=dims, custo=_registros(custo), dre=dict(anos=sorted(int(a) for a in dre["ano"].unique()), linhas=linhas_dre))
@@ -134,7 +139,7 @@ def _processos_do_projeto(pasta: Path) -> list[dict]:
     achados = []
     for d in dados:
         linha = os.path.normcase(str(d.get("CommandLine") or ""))
-        if "simulador.tarefas" in linha and (" processar " in linha or " revisar " in linha) and alvo in linha and d.get("ProcessId") != os.getpid():
+        if "simulador.tarefas" in linha and any(f" {c} " in linha for c in ("processar", "revisar", "triagem")) and alvo in linha and d.get("ProcessId") != os.getpid():
             m = re.search(r"\d{10,}", str(d.get("CreationDate") or ""))      # /Date(1793203481876)/ = ms desde 1970
             inicio = datetime.fromtimestamp(int(m.group()) / 1000).strftime("%d/%m %H:%M") if m else "?"
             achados.append(dict(pid=d["ProcessId"], inicio=inicio))
@@ -176,7 +181,7 @@ def encerrar(pasta: Path) -> int:
 
 def _limpa_temporarios(pasta: Path) -> None:
     """Apaga bancos temporários de processamentos anteriores; o que estiver preso fica para a próxima vez."""
-    for f in pasta.glob("simulador.novo*.db*"):
+    for f in [*pasta.glob("simulador.novo*.db*"), *pasta.glob("triagem.novo*.db*")]:
         try:
             f.unlink()
         except OSError:
@@ -216,17 +221,10 @@ def _docs_em_uso(proj: dict, docs: pd.DataFrame) -> pd.DataFrame:
     return docs[docs["doc_id"].isin(usar) & (docs["situacao"] == "importado")]
 
 
-def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
-    """Processa a simulação a partir do dados.db do projeto (os arquivos já foram importados, um a um, na entrada).
-
-    `periodos`: meses das Saídas a simular (AAAA-MM; None = todos). Todas as compras importadas servem de base de custo.
-    """
-    t0 = time.time()
-    inicio = datetime.now().isoformat(timespec="seconds")
-    proj = json.loads((pasta / "projeto.json").read_text(encoding="utf-8"))
-    dados = documentos.caminho_dados(pasta)
-    docs = documentos.listar(pasta)
-    uso = _docs_em_uso(proj, docs)
+def _uso_validado(pasta: Path):
+    """(projeto, documentos em uso) ou o código de erro (com a mensagem impressa)."""
+    proj = json.loads((pasta / "projeto.json").read_text(encoding="utf-8-sig"))
+    uso = _docs_em_uso(proj, documentos.listar(pasta))
     if uso.empty:
         print("ERRO: nenhum documento importado para o banco do projeto. Adicione os arquivos (Entradas e Saídas) e confirme as colunas.")
         return 7
@@ -234,6 +232,71 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
     if faltam:
         print("ERRO: faltam documentos obrigatórios: " + "; ".join(faltam))
         return 2
+    return proj, uso
+
+
+TRIAGEM_DB, TRIAGEM_JSON = "triagem.db", "triagem.json"
+
+
+def triagem(pasta: Path, periodos: list[str] | None = None) -> int:
+    return _com_trava(pasta, lambda: _triagem(pasta, periodos))
+
+
+def _triagem(pasta: Path, periodos: list[str] | None = None) -> int:
+    """Etapa 1 do processamento: só o enquadramento dos benefícios (sem custo nem projeção), para revisar antes de rodar tudo.
+
+    Grava triagem.db (tabela beneficios, para a lista de revisão do painel) e triagem.json (resumo). O resultado completo
+    (simulador.db) não é tocado.
+    """
+    t0 = time.time()
+    v = _uso_validado(pasta)
+    if isinstance(v, int):
+        return v
+    proj, uso = v
+    cfg = Configuracao()
+    passo(5, "Lendo os itens vendidos do banco do projeto…")
+    _limpa_temporarios(pasta)
+    novo = pasta / f"triagem.novo.{os.getpid()}.db"
+    con = banco.conectar(novo, base=False)
+    doc_ids = [int(x) for x in uso["doc_id"]]
+    banco.anexar_dados(con, documentos.caminho_dados(pasta), doc_ids, periodos)
+    banco.gravar(con, "selecao", pd.DataFrame([dict(doc_ids=json.dumps(doc_ids), periodos=json.dumps(periodos or []))]), substituir=True)
+    if not con.execute("SELECT 1 FROM saidas LIMIT 1").fetchone():
+        con.close(); novo.unlink(missing_ok=True)
+        print("ERRO: nenhuma venda nos meses escolhidos.")
+        return 3
+    politica = proj.get("politica") or cfg.gerais().get("politica_cclasstrib", "sistema")
+    passo(30, f"Avaliando o enquadramento dos benefícios (política: {politica})…")
+    ben = processar_beneficios(con, cfg, politica)
+    pend = int((~ben["situacao"].isin(SITUACOES_OK)).sum())
+    fat_pend = float(ben.loc[~ben["situacao"].isin(SITUACOES_OK), "faturamento"].sum())
+    con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    con.close()
+    for sufixo in ("-wal", "-shm"):
+        Path(str(novo) + sufixo).unlink(missing_ok=True)
+    novo.replace(pasta / TRIAGEM_DB)
+    res = dict(gerado_em=datetime.now().isoformat(timespec="seconds"), politica=politica, periodos_selecionados=periodos or [],
+               segundos=round(time.time() - t0, 1), pendentes=pend, faturamento_pendente=fat_pend, beneficios=beneficios_painel(ben))
+    tmp = pasta / (TRIAGEM_JSON + ".tmp")
+    tmp.write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(pasta / TRIAGEM_JSON)
+    print(f"   {len(ben):,} itens avaliados · {pend:,} para revisar".replace(",", "."))
+    passo(100, f"Benefícios avaliados em {time.time() - t0:,.1f} s".replace(",", "X").replace(".", ",").replace("X", "."))
+    return 0
+
+
+def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
+    """Processa a simulação a partir do dados.db do projeto (os arquivos já foram importados, um a um, na entrada).
+
+    `periodos`: meses das Saídas a simular (AAAA-MM; None = todos). Todas as compras importadas servem de base de custo.
+    """
+    t0 = time.time()
+    inicio = datetime.now().isoformat(timespec="seconds")
+    v = _uso_validado(pasta)
+    if isinstance(v, int):
+        return v
+    proj, uso = v
+    dados = documentos.caminho_dados(pasta)
     cfg = Configuracao()
     passo(3, "Preparando os dados do banco do projeto…")
     con_dados = documentos.conectar(pasta)
@@ -299,6 +362,11 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
     tmp.write_text(json.dumps(resumo, ensure_ascii=False), encoding="utf-8")
     tmp.replace(pasta / "resumo.json")
     documentos.marcar_revisoes_aplicadas(pasta, inicio)
+    for f in (TRIAGEM_DB, TRIAGEM_JSON):          # a avaliação prévia já foi absorvida pelo resultado completo
+        try:
+            (pasta / f).unlink(missing_ok=True)
+        except OSError:
+            pass
     passo(100, f"Concluído em {time.time() - t0:,.1f} s".replace(",", "X").replace(".", ",").replace("X", "."))
     return 0
 
@@ -406,6 +474,7 @@ def main() -> None:
     e = sub.add_parser("exportar"); e.add_argument("pasta"); e.add_argument("destino"); e.add_argument("--csv", action="store_true")
     k = sub.add_parser("encerrar"); k.add_argument("pasta")
     v = sub.add_parser("revisar"); v.add_argument("pasta")
+    g = sub.add_parser("triagem"); g.add_argument("pasta"); g.add_argument("--periodos", default="")
     e.add_argument("--pptx", action="store_true", help="gera também a apresentação em PowerPoint (mesmo nome, .pptx)")
     a = ap.parse_args()
     try:
@@ -413,6 +482,8 @@ def main() -> None:
             rc = processar(Path(a.pasta), [p.strip() for p in a.periodos.split(",") if p.strip()] or None)
         elif a.cmd == "importar":
             rc = importar_doc(Path(a.pasta), a.doc_id)
+        elif a.cmd == "triagem":
+            rc = triagem(Path(a.pasta), [p.strip() for p in a.periodos.split(",") if p.strip()] or None)
         elif a.cmd == "revisar":
             rc = revisar(Path(a.pasta))
         elif a.cmd == "encerrar":
