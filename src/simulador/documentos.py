@@ -168,6 +168,24 @@ def gravar_revisao(pasta: Path | str, item: str, cclasstrib: str, observacao: st
         con.close()
 
 
+def gravar_revisoes(pasta: Path | str, revs: list[dict]) -> int:
+    """Grava várias revisões de uma vez (aprovação em lote no painel). Cada dict: item, cclasstrib e, opcionais, os demais campos."""
+    agora = datetime.now().isoformat(timespec="seconds")
+    con = conectar(pasta)
+    try:
+        con.executemany("""INSERT INTO revisoes(item, cclasstrib, observacao, descricao, ncm, faturamento, cclasstrib_anterior, situacao_anterior,
+                                                revisado_em, aplicado_em) VALUES (?,?,?,?,?,?,?,?,?,NULL)
+                           ON CONFLICT(item) DO UPDATE SET cclasstrib = excluded.cclasstrib, observacao = excluded.observacao,
+                                                           revisado_em = excluded.revisado_em, aplicado_em = NULL""",
+                        [(str(r["item"]), str(r["cclasstrib"]).zfill(6), r.get("observacao") or "", r.get("descricao") or "", r.get("ncm") or "",
+                          float(r.get("faturamento") or 0), r.get("cclasstrib_anterior") or "", r.get("situacao_anterior") or "", agora)
+                         for r in revs])
+        con.commit()
+        return len(revs)
+    finally:
+        con.close()
+
+
 def desfazer_revisao(pasta: Path | str, item: str) -> None:
     """Marca a revisão como desfeita (cClassTrib vazio): a próxima atualização volta o item ao enquadramento do sistema."""
     con = conectar(pasta)

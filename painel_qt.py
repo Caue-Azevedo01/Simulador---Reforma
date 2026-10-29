@@ -1410,38 +1410,84 @@ class Painel(QMainWindow):
                            [[s["descricao_situacao"], fmt_int(s["itens"]), fmt_rs(s["faturamento"]), fmt_pct(s["pct"])] for s in B["situacoes"]],
                            direita={1, 2, 3}))
         lay.addWidget(f)
-        d = B["destaques"]
         rev = self._revisoes()
-        pend = {r["item"]: r for r in rev if not r.get("aplicado_em")}
-        f, l = secao("Itens para revisar", f"Os {len(d)} itens fora de 'OK' com maior faturamento (lista completa no Excel, aba Benefícios). "
-                     "Dê dois cliques num item para revisar o enquadramento; depois clique em 'Atualizar análises' – só os itens "
-                     "revisados são recalculados.")
+        self._pend = {r["item"]: r for r in rev if not r.get("aplicado_em")}
+        pend = self._pend
+        self._rev_todos = self._itens_a_revisar()
+        if self._rev_todos is None:                       # resultado sem a tabela de benefícios: usa os destaques do resumo
+            vazio = dict(situacao="", descricao_situacao="", mensagem="", cclasstrib_final="", cclasstrib_sistema="", cclasstrib_regra="")
+            self._rev_todos = [{**vazio, **x} for x in B["destaques"]]
+        self._rev_por_item = {x["item"]: x for x in self._rev_todos}
+        self._rev_marcados = {i for i in getattr(self, "_rev_marcados", set()) if i in self._rev_por_item}
+        f, l = secao("Itens para revisar", f"{fmt_int(len(self._rev_todos))} itens fora de 'OK', do maior faturamento para o menor. Marque um ou "
+                     "mais itens (ou selecione as linhas com Shift/Ctrl) e aprove aqui mesmo. Dois cliques abrem o detalhe do item.")
+        # filtros
+        fl = QHBoxLayout()
+        sit_ant, busca_ant = getattr(self, "_filtro_rev", ("", ""))
+        self.cb_sit_rev = QComboBox()
+        self.cb_sit_rev.addItem(f"Todas as situações ({fmt_int(len(self._rev_todos))})", "")
+        cont = {}
+        for x in self._rev_todos:
+            cont.setdefault(x["situacao"], [x["descricao_situacao"], 0])[1] += 1
+        for s_, (rot, n) in sorted(cont.items(), key=lambda kv: -kv[1][1]):
+            self.cb_sit_rev.addItem(f"{rot} ({fmt_int(n)})", s_)
+        self.cb_sit_rev.setCurrentIndex(max(0, self.cb_sit_rev.findData(sit_ant)))
+        self.ed_busca_rev = QLineEdit(busca_ant); self.ed_busca_rev.setPlaceholderText("Buscar por código, descrição, NCM ou condição…")
+        self.ck_so_pend = QCheckBox("Esconder os já revisados"); self.ck_so_pend.setChecked(getattr(self, "_esconde_rev", True))
+        b_todos = QPushButton("Marcar todos os visíveis"); b_todos.clicked.connect(lambda: self._marca_visiveis(True))
+        b_nenhum = QPushButton("Desmarcar"); b_nenhum.clicked.connect(lambda: self._marca_visiveis(False))
+        fl.addWidget(self.cb_sit_rev, 2); fl.addWidget(self.ed_busca_rev, 3); fl.addWidget(self.ck_so_pend); fl.addWidget(b_todos); fl.addWidget(b_nenhum)
+        l.addLayout(fl)
+        # ações em lote
+        al = QHBoxLayout()
+        self.lbl_marc = QLabel("")
+        self.lbl_marc.setStyleSheet(f"color: {NAVY}; font-weight: 700;")
+        self.ed_fund = QLineEdit(); self.ed_fund.setPlaceholderText("Fundamento (opcional, vale para os marcados)"); self.ed_fund.setMinimumWidth(260)
+        b_ok = QPushButton("✔  Aprovar como está"); b_ok.setObjectName("primario"); b_ok.clicked.connect(lambda: self._aprovar("atual"))
+        b_ok.setToolTip("Confirma o cClassTrib usado hoje na simulação: o item sai da lista de pendências")
+        b_sis = QPushButton("Usar o previsto p/ NCM"); b_sis.clicked.connect(lambda: self._aprovar("sistema"))
+        b_pad = QPushButton("Alíquota padrão"); b_pad.clicked.connect(lambda: self._aprovar("padrao"))
+        b_pad.setToolTip("cClassTrib 000001 – tributação integral (ex.: a condição do Anexo não é atendida)")
+        self.cb_outro = QComboBox()
+        g = self._grupos()
+        for ct in g:
+            self.cb_outro.addItem(rotulo_cclasstrib(ct, g), ct)
+        b_outro = QPushButton("Aplicar"); b_outro.clicked.connect(lambda: self._aprovar("outro"))
+        al.addWidget(self.lbl_marc); al.addWidget(self.ed_fund, 2); al.addWidget(b_ok); al.addWidget(b_sis); al.addWidget(b_pad)
+        al.addWidget(QLabel("ou")); al.addWidget(self.cb_outro, 1); al.addWidget(b_outro)
+        l.addLayout(al)
+        # pendentes / atualizar
         barra = QHBoxLayout()
-        b_rev = QPushButton("✎  Revisar item selecionado"); b_rev.clicked.connect(lambda: self.revisar_item())
-        b_cod = QPushButton("Revisar outro item (código)…"); b_cod.clicked.connect(lambda: self.revisar_item(pedir_codigo=True))
+        self.ck_auto = QCheckBox("Atualizar as análises logo depois de aprovar"); self.ck_auto.setChecked(getattr(self, "_auto_rev", True))
+        self.ck_auto.toggled.connect(lambda v: setattr(self, "_auto_rev", v))
         self.lbl_pend = QLabel(f"{len(pend)} revisão(ões) ainda não aplicada(s)" if pend else "Nenhuma revisão pendente")
         self.lbl_pend.setStyleSheet(f"color: {AMBAR if pend else TEXTO2}; font-weight: {700 if pend else 400};")
+        b_cod = QPushButton("Revisar outro item (código)…"); b_cod.clicked.connect(lambda: self.revisar_item(pedir_codigo=True))
         b_atu = QPushButton("⟳  Atualizar análises"); b_atu.setObjectName("primario"); b_atu.clicked.connect(self.atualizar_revisoes)
         b_atu.setEnabled(bool(pend) and self._processado_atual() and not self._ocupado())
-        for w in (b_rev, b_cod):
-            barra.addWidget(w)
-        barra.addStretch(1); barra.addWidget(self.lbl_pend); barra.addWidget(b_atu)
+        barra.addWidget(self.ck_auto); barra.addWidget(b_cod); barra.addStretch(1); barra.addWidget(self.lbl_pend); barra.addWidget(b_atu)
         l.addLayout(barra)
-        self._destaques = d
-        if d:
-            self.tab_rev = tabela([("Item", 80), ("Descrição", 250), ("NCM", 90), ("Faturamento", 130), ("Situação", 260), ("Revisão", 150),
-                                   ("O que revisar", 280)],
-                                  [[x["item"], x["descricao"], x["ncm"], fmt_rs(x["faturamento"]), x["descricao_situacao"],
-                                    (f"pendente: {pend[x['item']]['cclasstrib'] or 'desfeita'}" if x["item"] in pend else ""), x["mensagem"]]
-                                   for x in d], direita={3}, altura_max=520)
-            for i, x in enumerate(d):
-                if x["item"] in pend:
-                    self.tab_rev.item(i, 5).setForeground(QBrush(QColor(AMBAR)))
-            self.tab_rev.cellDoubleClicked.connect(lambda r, _c: self.revisar_item(self._destaques[r]["item"]))
-            l.addWidget(self.tab_rev)
-        else:
-            self.tab_rev = None
-            l.addWidget(QLabel("Nenhum item fora de 'OK'."))
+        # tabela
+        self.tab_rev = QTableWidget(0, 10)
+        self.tab_rev.setHorizontalHeaderLabels(["", "Item", "Descrição", "NCM", "Faturamento", "Situação", "Simulado hoje", "Previsto p/ NCM",
+                                                "Revisão", "O que revisar"])
+        self.tab_rev.verticalHeader().setVisible(False)
+        self.tab_rev.setAlternatingRowColors(True)
+        self.tab_rev.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.tab_rev.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.tab_rev.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        for j, wd in enumerate((34, 80, 240, 85, 120, 230, 170, 170, 120)):
+            self.tab_rev.setColumnWidth(j, wd)
+        self.tab_rev.horizontalHeader().setStretchLastSection(True)
+        self.tab_rev.setMinimumHeight(460)
+        self.tab_rev.itemChanged.connect(self._marcou_rev)
+        self.tab_rev.itemSelectionChanged.connect(self._conta_marcados)
+        self.tab_rev.cellDoubleClicked.connect(lambda r, c: c > 0 and self.revisar_item(self.tab_rev.item(r, 1).text()))
+        l.addWidget(self.tab_rev)
+        self.cb_sit_rev.currentIndexChanged.connect(self._preenche_rev)
+        self.ed_busca_rev.textChanged.connect(self._preenche_rev)
+        self.ck_so_pend.toggled.connect(self._preenche_rev)
+        self._preenche_rev()
         lay.addWidget(f)
         if rev:
             g = self._grupos()
@@ -1498,6 +1544,141 @@ class Painel(QMainWindow):
         finally:
             con.close()
 
+    def _itens_a_revisar(self) -> list[dict] | None:
+        """Todos os itens fora de 'OK' do último processamento (simulador.db, só leitura), do maior faturamento para o menor."""
+        import sqlite3
+        from pathlib import Path
+        from simulador.beneficios import SITUACOES_OK
+        db = Path(pasta_projeto(self.proj)) / "simulador.db"
+        if not db.exists():
+            return None
+        try:
+            con = sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
+        except sqlite3.Error:
+            return None
+        try:
+            con.row_factory = sqlite3.Row
+            ok = [s for s in SITUACOES_OK if s != "REVISADO"]   # revisados continuam na lista (para rever ou desfazer)
+            rows = con.execute(f"""SELECT item, descricao, ncm, faturamento, situacao, descricao_situacao, mensagem, cclasstrib_final,
+                                          cclasstrib_sistema, cclasstrib_regra, cclasstrib_informado FROM beneficios
+                                   WHERE situacao NOT IN ({','.join('?' * len(ok))}) ORDER BY faturamento DESC""", ok).fetchall()
+            return [{k: ("" if r[k] is None else r[k]) for k in r.keys()} for r in rows]
+        except sqlite3.Error:
+            return None
+        finally:
+            con.close()
+
+    LIMITE_LISTA = 3000
+
+    def _preenche_rev(self, *_):
+        sit = self.cb_sit_rev.currentData() or ""
+        q = self.ed_busca_rev.text().strip().lower()
+        esconde = self.ck_so_pend.isChecked()
+        self._filtro_rev = (sit, self.ed_busca_rev.text()); self._esconde_rev = esconde
+        vis = [x for x in self._rev_todos
+               if (not sit or x["situacao"] == sit)
+               and (not esconde or (x["situacao"] != "REVISADO" and x["item"] not in self._pend))
+               and (not q or q in f"{x['item']} {x['descricao']} {x['ncm']} {x['mensagem']}".lower())]
+        self._rev_vis_total = len(vis)
+        vis = vis[:self.LIMITE_LISTA]
+        g = self._grupos()
+        t = self.tab_rev
+        t.blockSignals(True)
+        t.setUpdatesEnabled(False)
+        t.clearContents(); t.setRowCount(len(vis))
+        for i, x in enumerate(vis):
+            ck = QTableWidgetItem(); ck.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            ck.setCheckState(Qt.Checked if x["item"] in self._rev_marcados else Qt.Unchecked)
+            ck.setData(Qt.UserRole, x["item"])
+            t.setItem(i, 0, ck)
+            p = self._pend.get(x["item"])
+            if p:
+                rv, cor = f"pendente: {p['cclasstrib'] or 'desfeita'}", AMBAR
+            elif x["situacao"] == "REVISADO":
+                rv, cor = "aplicada", VERDE
+            else:
+                rv, cor = "", None
+            sistema = x.get("cclasstrib_sistema") or x.get("cclasstrib_regra") or "000001"
+            valores = [x["item"], x["descricao"], x["ncm"], fmt_rs(float(x["faturamento"] or 0)), x["descricao_situacao"],
+                       rotulo_cclasstrib(x["cclasstrib_final"], g), rotulo_cclasstrib(sistema, g), rv, x["mensagem"]]
+            for j, v in enumerate(valores, start=1):
+                t.setItem(i, j, item_tab(v, Qt.AlignRight if j == 4 else Qt.AlignLeft, cor=cor if j == 8 else None))
+        t.setUpdatesEnabled(True)
+        t.blockSignals(False)
+        self._conta_marcados()
+
+    def _marcou_rev(self, it: QTableWidgetItem):
+        if it.column() != 0:
+            return
+        item = it.data(Qt.UserRole)
+        if it.checkState() == Qt.Checked:
+            self._rev_marcados.add(item)
+        else:
+            self._rev_marcados.discard(item)
+        self._conta_marcados()
+
+    def _marca_visiveis(self, v: bool):
+        t = self.tab_rev
+        t.blockSignals(True)
+        for i in range(t.rowCount()):
+            it = t.item(i, 0)
+            it.setCheckState(Qt.Checked if v else Qt.Unchecked)
+            (self._rev_marcados.add if v else self._rev_marcados.discard)(it.data(Qt.UserRole))
+        t.blockSignals(False)
+        self._conta_marcados()
+
+    def _alvo_rev(self) -> list[str]:
+        """Itens marcados; sem marcação, as linhas selecionadas."""
+        if self._rev_marcados:
+            return [x["item"] for x in self._rev_todos if x["item"] in self._rev_marcados]
+        return [self.tab_rev.item(ix.row(), 1).text() for ix in self.tab_rev.selectionModel().selectedRows()]
+
+    def _conta_marcados(self):
+        if not hasattr(self, "lbl_marc"):
+            return
+        alvo = self._alvo_rev()
+        fat = sum(float(self._rev_por_item[i]["faturamento"] or 0) for i in alvo if i in self._rev_por_item)
+        origem = "marcado(s)" if self._rev_marcados else "selecionado(s)"
+        extra = (f"  ·  mostrando {fmt_int(self.LIMITE_LISTA)} de {fmt_int(self._rev_vis_total)} (use o filtro)"
+                 if getattr(self, "_rev_vis_total", 0) > self.LIMITE_LISTA else "")
+        self.lbl_marc.setText(f"{len(alvo)} {origem} · {fmt_rs(fat)}{extra}" if alvo else f"Nenhum item marcado{extra}")
+
+    def _aprovar(self, modo: str):
+        if not self.proj:
+            return
+        alvo = self._alvo_rev()
+        if not alvo:
+            QMessageBox.information(self, "Aprovar", "Marque um ou mais itens (caixa à esquerda) ou selecione as linhas na lista.")
+            return
+        fund = self.ed_fund.text().strip()
+        revs = []
+        for i in alvo:
+            x = self._rev_por_item[i]
+            sistema = x.get("cclasstrib_sistema") or x.get("cclasstrib_regra") or "000001"
+            ct = {"atual": x["cclasstrib_final"], "sistema": sistema, "padrao": "000001", "outro": self.cb_outro.currentData()}[modo] or "000001"
+            ant = (self._pend.get(i) or {}).get("cclasstrib_anterior") or x["cclasstrib_final"]
+            revs.append(dict(item=i, cclasstrib=ct, observacao=fund or {"atual": "aprovado como está", "sistema": "previsto para a NCM",
+                                                                      "padrao": "alíquota padrão", "outro": f"cClassTrib {ct}"}[modo],
+                             descricao=x["descricao"], ncm=x["ncm"], faturamento=x["faturamento"], cclasstrib_anterior=ant,
+                             situacao_anterior=x["descricao_situacao"]))
+        if len(revs) > 1:
+            acao = {"atual": "Aprovar como está", "sistema": "Usar o cClassTrib previsto para a NCM", "padrao": "Usar a alíquota padrão (000001)",
+                    "outro": f"Usar o cClassTrib {rotulo_cclasstrib(self.cb_outro.currentData(), self._grupos())}"}[modo]
+            fat = sum(float(r["faturamento"] or 0) for r in revs)
+            if QMessageBox.question(self, "Aprovar", f"{acao} em {len(revs)} itens ({fmt_rs(fat)} de faturamento)?") != QMessageBox.Yes:
+                return
+        from simulador import documentos
+        try:
+            documentos.gravar_revisoes(pasta_projeto(self.proj), revs)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Aprovar", f"Não foi possível gravar (o banco pode estar em uso por um processamento):\n{e}")
+            return
+        self._log(f"{len(revs)} item(ns) aprovado(s): " + ", ".join(f"{r['item']}→{r['cclasstrib']}" for r in revs[:10]) + (" …" if len(revs) > 10 else ""))
+        self._rev_marcados = set()
+        if self.ck_auto.isChecked() and self._processado_atual() and not self._ocupado():
+            self.atualizar_revisoes()
+        self._mostra_beneficios()
+
     def revisar_item(self, item: str | None = None, pedir_codigo: bool = False):
         if not self.proj or not self.resumo:
             return
@@ -1506,7 +1687,7 @@ class Painel(QMainWindow):
             if not sel:
                 QMessageBox.information(self, "Revisar item", "Selecione um item na lista (ou dê dois cliques nele).")
                 return
-            item = self._destaques[sel[0].row()]["item"]
+            item = self.tab_rev.item(sel[0].row(), 1).text()
         if item is None:
             item, ok = QInputDialog.getText(self, "Revisar item", "Código do item:")
             item = (item or "").strip()
