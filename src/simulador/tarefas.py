@@ -388,11 +388,21 @@ def _revisar(pasta: Path) -> int:
     try:
         passo(5, "Reaplicando o enquadramento dos itens…")
         antes = banco.ler(con, "SELECT * FROM beneficios")
+        if banco.existe(con, "itens_excluidos"):     # item restaurado depois de excluído no processamento: não tem custo calculado
+            rest = [r[0] for r in con.execute("SELECT item FROM itens_excluidos WHERE ativo = 0").fetchall()]
+            rest = sorted(set(rest) - set(antes["item"].astype(str)))
+            if rest:
+                print(f"ERRO: RESTAURADOS – {len(rest)} item(ns) restaurado(s) ({', '.join(rest[:5])}) precisam do processamento completo: "
+                      "clique em Processar.")
+                return 8
         ben = processar_beneficios(con, cfg, resumo.get("politica"))
         chave = ["cclasstrib_final", "reducao_final", "grupo", "aliquota_is", "categoria_is"]
         a = antes.drop_duplicates("item").set_index("item")[chave].fillna("").astype(str)
-        d = ben.drop_duplicates("item").set_index("item")[chave].fillna("").astype(str).reindex(a.index).fillna("")
+        d = ben.drop_duplicates("item").set_index("item")[chave].fillna("").astype(str).reindex(a.index).fillna("<excluído>")
         mudou = a.index[(a != d).any(axis=1)].tolist()
+        if banco.existe(con, "itens_excluidos"):   # exclusões ainda não aplicadas (o item pode ter ficado só pelo cadastro)
+            pend = {r[0] for r in con.execute("SELECT item FROM itens_excluidos WHERE aplicado_em IS NULL").fetchall()}
+            mudou += sorted(pend & set(a.index) - set(mudou))
         print(f"   {len(mudou):,} item(ns) com enquadramento alterado".replace(",", "."))
         passo(20, f"Recalculando {len(mudou)} item(ns) em todos os anos…")
         info = atualizar_itens(con, cfg, antes, ben, mudou, progresso=lambda p, m: passo(20 + 70 * p, m))

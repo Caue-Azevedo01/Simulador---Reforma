@@ -160,6 +160,41 @@ def test_tarefas_painel(tmp_path):
     assert not documentos.resumo_meses(pasta).query("tipo == 'saidas'").shape[0]
 
 
+def test_excluir_item_da_simulacao(tmp_path):
+    """Item excluído some de benefícios e resultado; a atualização parcial bate com o processamento completo; dá para restaurar."""
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador import documentos, tarefas
+    pasta = tmp_path / "proj"
+    pasta.mkdir()
+    _projeto_importado(pasta, gerar_ex(tmp_path / "originais"))
+    assert tarefas.processar(pasta) == 0
+
+    def numeros():
+        c = tarefas.abrir_resultado(pasta)
+        agg = banco.ler(c, "SELECT dimensao, chave, ano, linhas, receita_bruta, lucro_bruto, tributo_recolher FROM resultado_agregado")
+        itens = set(banco.ler(c, "SELECT item FROM beneficios")["item"])
+        c.close()
+        return agg.sort_values(["dimensao", "chave", "ano"]).reset_index(drop=True), itens
+
+    base, itens = numeros()
+    x = sorted(itens)[0]
+    documentos.excluir_itens(pasta, [dict(item=x, descricao="teste")], "linha indevida")
+    assert tarefas.revisar(pasta) == 0                       # atualização parcial
+    parcial, itens_p = numeros()
+    assert x not in itens_p and x not in set(parcial.query("dimensao == 'item'")["chave"])
+    assert parcial.query("dimensao == 'total'")["receita_bruta"].sum() < base.query("dimensao == 'total'")["receita_bruta"].sum()
+    assert documentos.itens_excluidos(pasta)["aplicado_em"].notna().all()
+    assert tarefas.processar(pasta) == 0                     # completo dá o mesmo
+    completo, _ = numeros()
+    pd.testing.assert_frame_equal(parcial, completo, check_dtype=False, atol=1e-6)
+    documentos.restaurar_itens(pasta, [x])
+    assert tarefas.revisar(pasta) == 8                       # restaurar exige o processamento completo (custo do item)
+    assert tarefas.processar(pasta) == 0
+    volta, itens_v = numeros()
+    assert x in itens_v and documentos.itens_excluidos(pasta).empty
+    pd.testing.assert_frame_equal(volta, base, check_dtype=False, atol=1e-6)
+
+
 def test_triagem_antes_de_processar(tmp_path):
     """Etapa 1 (triagem): só benefícios, sem tocar no resultado; a etapa 2 (processar) aplica as revisões e descarta a triagem."""
     import json

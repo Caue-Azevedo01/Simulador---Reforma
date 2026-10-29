@@ -198,12 +198,56 @@ def desfazer_revisao(pasta: Path | str, item: str) -> None:
 
 
 def marcar_revisoes_aplicadas(pasta: Path | str, ate: str) -> None:
-    """Revisões salvas até `ate` (início do processamento) já estão no resultado; as desfeitas saem da tabela."""
+    """Revisões e exclusões salvas até `ate` (início do processamento) já estão no resultado; as desfeitas saem da tabela."""
+    agora = datetime.now().isoformat(timespec="seconds")
     con = conectar(pasta)
     try:
         con.execute("DELETE FROM revisoes WHERE COALESCE(cclasstrib, '') = '' AND revisado_em <= ?", (ate,))
-        con.execute("UPDATE revisoes SET aplicado_em = ? WHERE aplicado_em IS NULL AND revisado_em <= ?",
-                    (datetime.now().isoformat(timespec="seconds"), ate))
+        con.execute("UPDATE revisoes SET aplicado_em = ? WHERE aplicado_em IS NULL AND revisado_em <= ?", (agora, ate))
+        con.execute("DELETE FROM itens_excluidos WHERE ativo = 0 AND excluido_em <= ?", (ate,))
+        con.execute("UPDATE itens_excluidos SET aplicado_em = ? WHERE aplicado_em IS NULL AND excluido_em <= ?", (agora, ate))
+        con.commit()
+    finally:
+        con.close()
+
+
+# ---------------- itens excluídos da simulação (linhas indevidas: "ISENTO", código genérico, NCM inválida...)
+def itens_excluidos(pasta: Path | str) -> pd.DataFrame:
+    """Exclusões salvas. ativo = 0: restaurado, a aplicar; aplicado_em vazio: ainda não refletida no resultado."""
+    if not caminho_dados(pasta).exists():
+        return pd.DataFrame(columns=["item", "descricao", "ncm", "faturamento", "motivo", "ativo", "excluido_em", "aplicado_em"])
+    con = conectar(pasta)
+    try:
+        return banco.ler(con, "SELECT * FROM itens_excluidos ORDER BY excluido_em DESC, faturamento DESC")
+    finally:
+        con.close()
+
+
+def excluir_itens(pasta: Path | str, itens: list[dict], motivo: str = "") -> int:
+    """Tira os itens da simulação (as vendas deles deixam de entrar). Não apaga nada do banco: dá para restaurar."""
+    agora = datetime.now().isoformat(timespec="seconds")
+    con = conectar(pasta)
+    try:
+        con.executemany("""INSERT INTO itens_excluidos(item, descricao, ncm, faturamento, motivo, ativo, excluido_em, aplicado_em)
+                           VALUES (?,?,?,?,?,1,?,NULL)
+                           ON CONFLICT(item) DO UPDATE SET motivo = excluded.motivo, ativo = 1, excluido_em = excluded.excluido_em,
+                                                           aplicado_em = NULL""",
+                        [(str(x["item"]), x.get("descricao") or "", x.get("ncm") or "", float(x.get("faturamento") or 0), motivo, agora)
+                         for x in itens])
+        con.commit()
+        return len(itens)
+    finally:
+        con.close()
+
+
+def restaurar_itens(pasta: Path | str, itens: list[str]) -> None:
+    """Volta os itens para a simulação (exclusão ainda não aplicada some; aplicada fica marcada até o próximo processamento)."""
+    agora = datetime.now().isoformat(timespec="seconds")
+    con = conectar(pasta)
+    try:
+        for i in itens:
+            con.execute("DELETE FROM itens_excluidos WHERE item = ? AND aplicado_em IS NULL", (str(i),))
+            con.execute("UPDATE itens_excluidos SET ativo = 0, excluido_em = ?, aplicado_em = NULL WHERE item = ?", (agora, str(i)))
         con.commit()
     finally:
         con.close()

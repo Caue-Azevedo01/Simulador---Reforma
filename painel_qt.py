@@ -81,6 +81,8 @@ QPushButton#primario {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop
                         font-weight: 700; padding: 8px 20px; border-radius: 6px; }}
 QPushButton#primario:hover {{ background: {NAVY_2}; }}
 QPushButton#primario:disabled {{ background: #9AA6BD; }}
+QPushButton#perigo {{ background: #F8ECEC; color: {VERMELHO}; border: 1px solid #E3C4C3; font-weight: 600; }}
+QPushButton#perigo:hover {{ background: #F1DADA; border-color: {VERMELHO}; }}
 QTableWidget {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 8px; gridline-color: {AZUL_LINHA};
                selection-background-color: #CFDDF3; selection-color: {TEXTO}; alternate-background-color: {CARTAO_2}; }}
 QHeaderView::section {{ background: {NAVY}; color: white; padding: 6px; border: none; font-weight: 600; }}
@@ -1702,6 +1704,10 @@ class Painel(QMainWindow):
         if self._rev_todos is None:                       # resultado sem a tabela de benefícios: usa os destaques do resumo
             vazio = dict(situacao="", descricao_situacao="", mensagem="", cclasstrib_final="", cclasstrib_sistema="", cclasstrib_regra="")
             self._rev_todos = [{**vazio, **x} for x in B["destaques"]]
+        self._excl = self._excluidos()
+        excl_ativos = {e["item"] for e in self._excl if int(e.get("ativo") or 0) == 1}
+        self._excl_pend = [e for e in self._excl if not e.get("aplicado_em")]
+        self._rev_todos = [x for x in self._rev_todos if x["item"] not in excl_ativos]
         self._rev_por_item = {x["item"]: x for x in self._rev_todos}
         self._rev_marcados = {i for i in getattr(self, "_rev_marcados", set()) if i in self._rev_por_item}
         f, l = secao("Itens para revisar", f"{fmt_int(len(self._rev_todos))} itens fora de 'OK', do maior faturamento para o menor. Marque um ou "
@@ -1738,22 +1744,26 @@ class Painel(QMainWindow):
         for ct in g:
             self.cb_outro.addItem(rotulo_cclasstrib(ct, g), ct)
         b_outro = QPushButton("Aplicar"); b_outro.clicked.connect(lambda: self._aprovar("outro"))
+        b_exc = QPushButton("🗑  Excluir da simulação"); b_exc.setObjectName("perigo"); b_exc.clicked.connect(self._excluir_marcados)
+        b_exc.setToolTip("Tira os itens marcados da simulação (linhas indevidas, ex.: 'ISENTO'). Não apaga o banco: dá para restaurar.")
         al.addWidget(self.lbl_marc); al.addWidget(self.ed_fund, 2); al.addWidget(b_ok); al.addWidget(b_sis); al.addWidget(b_pad)
-        al.addWidget(QLabel("ou")); al.addWidget(self.cb_outro, 1); al.addWidget(b_outro)
+        al.addWidget(QLabel("ou")); al.addWidget(self.cb_outro, 1); al.addWidget(b_outro); al.addWidget(b_exc)
         l.addLayout(al)
         # pendentes / atualizar
         barra = QHBoxLayout()
         self.ck_auto = QCheckBox("Atualizar as análises logo depois de aprovar"); self.ck_auto.setChecked(getattr(self, "_auto_rev", True))
         self.ck_auto.toggled.connect(lambda v: setattr(self, "_auto_rev", v))
-        self.lbl_pend = QLabel(f"{len(pend)} revisão(ões) ainda não aplicada(s)" if pend else "Nenhuma revisão pendente")
-        self.lbl_pend.setStyleSheet(f"color: {AMBAR if pend else TEXTO2}; font-weight: {700 if pend else 400};")
+        n_pend = len(pend) + len(self._excl_pend)
+        partes = ([f"{len(pend)} revisão(ões)"] if pend else []) + ([f"{len(self._excl_pend)} exclusão(ões)"] if self._excl_pend else [])
+        self.lbl_pend = QLabel(" e ".join(partes) + " ainda não aplicada(s)" if n_pend else "Nenhuma revisão pendente")
+        self.lbl_pend.setStyleSheet(f"color: {AMBAR if n_pend else TEXTO2}; font-weight: {700 if n_pend else 400};")
         b_cod = QPushButton("Revisar outro item (código)…"); b_cod.clicked.connect(lambda: self.revisar_item(pedir_codigo=True))
         b_atu = QPushButton("⟳  Atualizar análises"); b_atu.setObjectName("primario"); b_atu.clicked.connect(self.atualizar_revisoes)
-        b_atu.setEnabled(bool(pend) and self._processado_atual() and not self._ocupado())
+        b_atu.setEnabled(bool(n_pend) and self._processado_atual() and not self._ocupado())
         if self._fonte_ben == "triagem":            # etapa 1: as revisões entram no Processar (não há resultado a atualizar)
             self.ck_auto.setVisible(False); b_atu.setVisible(False)
-            if pend:
-                self.lbl_pend.setText(f"{len(pend)} revisão(ões) – aplicadas ao clicar em Processar")
+            if n_pend:
+                self.lbl_pend.setText(" e ".join(partes) + " – aplicadas ao clicar em Processar")
         barra.addWidget(self.ck_auto); barra.addWidget(b_cod); barra.addStretch(1); barra.addWidget(self.lbl_pend); barra.addWidget(b_atu)
         l.addLayout(barra)
         # tabela
@@ -1801,7 +1811,75 @@ class Painel(QMainWindow):
             t.cellDoubleClicked.connect(lambda i, _c: self.revisar_item(rev[i]["item"]))
             l.addWidget(t)
             lay.addWidget(f)
+        if self._excl:
+            f, l = secao("Itens excluídos da simulação", "As vendas destes itens não entram em benefícios, custo, projeção nem relatórios. "
+                         "Os dados continuam no banco: dê dois cliques para restaurar.")
+            ex = self._excl
+            linhas = []
+            for e in ex:
+                if int(e.get("ativo") or 0) != 1:
+                    est = "restaurado – clique em Processar"
+                elif e.get("aplicado_em"):
+                    est = f"excluído em {data_iso_br(e['aplicado_em'])}"
+                else:
+                    est = "pendente – " + ("clique em Processar" if self._fonte_ben == "triagem" else "clique em Atualizar")
+                linhas.append([e["item"], e.get("descricao") or "", e.get("ncm") or "", fmt_rs(float(e.get("faturamento") or 0)),
+                               e.get("motivo") or "", est])
+            t = tabela([("Item", 110), ("Descrição", 260), ("NCM", 90), ("Faturamento", 120), ("Motivo", 260), ("Situação", 220)],
+                       linhas, direita={3}, altura_max=300)
+            for i, e in enumerate(ex):
+                if not e.get("aplicado_em"):
+                    t.item(i, 5).setForeground(QBrush(QColor(AMBAR)))
+            t.cellDoubleClicked.connect(lambda i, _c: self._restaurar(ex[i]))
+            l.addWidget(t)
+            lay.addWidget(f)
         lay.addStretch(1)
+
+    def _excluidos(self) -> list[dict]:
+        if not self.proj:
+            return []
+        try:
+            from simulador import documentos
+            return documentos.itens_excluidos(pasta_projeto(self.proj)).fillna("").to_dict("records")
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _excluir_marcados(self):
+        if not self.proj:
+            return
+        alvo = self._alvo_rev()
+        if not alvo:
+            QMessageBox.information(self, "Excluir da simulação", "Marque um ou mais itens (caixa à esquerda) ou selecione as linhas na lista.")
+            return
+        xs = [self._rev_por_item[i] for i in alvo if i in self._rev_por_item]
+        fat = sum(float(x["faturamento"] or 0) for x in xs)
+        nomes = "\n".join(f"• {x['item']} – {x['descricao']}" for x in xs[:8]) + (f"\n… e mais {len(xs) - 8}" if len(xs) > 8 else "")
+        if QMessageBox.question(self, "Excluir da simulação",
+                                f"Tirar {len(xs)} item(ns) da simulação ({fmt_rs(fat)} de faturamento)?\n\n{nomes}\n\n"
+                                "As vendas deles deixam de entrar em benefícios, custo, projeção e relatórios. Os dados continuam no banco "
+                                "e podem ser restaurados.") != QMessageBox.Yes:
+            return
+        from simulador import documentos
+        try:
+            documentos.excluir_itens(pasta_projeto(self.proj), xs, self.ed_fund.text().strip())
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "Excluir da simulação", f"Não foi possível gravar (o banco pode estar em uso por um processamento):\n{e}")
+            return
+        self._log(f"{len(xs)} item(ns) excluído(s) da simulação: " + ", ".join(x["item"] for x in xs[:10]) + (" …" if len(xs) > 10 else ""))
+        self._rev_marcados = set()
+        if self.ck_auto.isChecked() and self._fonte_ben != "triagem" and self._processado_atual() and not self._ocupado():
+            self.atualizar_revisoes()
+        self._mostra_beneficios()
+
+    def _restaurar(self, e: dict):
+        if int(e.get("ativo") or 0) != 1:
+            return
+        if QMessageBox.question(self, "Restaurar item", f"Voltar o item {e['item']} – {e.get('descricao') or ''} para a simulação?") != QMessageBox.Yes:
+            return
+        from simulador import documentos
+        documentos.restaurar_itens(pasta_projeto(self.proj), [e["item"]])
+        self._log(f"Item {e['item']} restaurado" + (" (aplicado no próximo Processar)." if e.get("aplicado_em") else "."))
+        self._mostra_beneficios()
 
     # ---------------- revisão de itens (aba Benefícios)
     def _grupos(self):

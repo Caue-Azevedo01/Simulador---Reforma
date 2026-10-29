@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS cadastro (
 CREATE TABLE IF NOT EXISTS revisoes (
     item TEXT PRIMARY KEY, cclasstrib TEXT, observacao TEXT, descricao TEXT, ncm TEXT, faturamento REAL,
     cclasstrib_anterior TEXT, situacao_anterior TEXT, revisado_em TEXT, aplicado_em TEXT);
+CREATE TABLE IF NOT EXISTS itens_excluidos (
+    item TEXT PRIMARY KEY, descricao TEXT, ncm TEXT, faturamento REAL, motivo TEXT, ativo INTEGER DEFAULT 1,
+    excluido_em TEXT, aplicado_em TEXT);
 CREATE TABLE IF NOT EXISTS lojas_uf (
     loja TEXT PRIMARY KEY, uf TEXT, origem TEXT, atualizado_em TEXT);
 """
@@ -139,9 +142,16 @@ def anexar_dados(con: sqlite3.Connection, dados: Path | str, doc_ids: list[int] 
     con.execute("ATTACH DATABASE ? AS d", (str(dados),))
     docs = "" if doc_ids is None else f"doc_id IN ({','.join(str(int(x)) for x in doc_ids) or 'NULL'})"
     meses = "" if not periodos else "periodo IN (" + ",".join("'" + p.replace("'", "") + "'" for p in periodos) + ")"
+    tem = lambda t: con.execute("SELECT 1 FROM d.sqlite_master WHERE type = 'table' AND name = ?", (t,)).fetchone() is not None
+    # itens excluídos da simulação pelo usuário (linhas indevidas): somem das Saídas; saidas_todas guarda todas (atualização parcial)
+    excl = "item NOT IN (SELECT item FROM d.itens_excluidos WHERE ativo = 1)" if tem("itens_excluidos") else ""
     for t in TABELAS_BASE:
         cond = [c for c in (docs, meses if t == "saidas" else "") if c]
+        if t == "saidas":
+            con.execute("CREATE TEMP VIEW saidas_todas AS SELECT * FROM d.saidas" + (" WHERE " + " AND ".join(cond) if cond else ""))
+        if t in ("saidas", "cadastro"):
+            cond += [excl] if excl else []
         con.execute(f"CREATE TEMP VIEW {t} AS SELECT * FROM d.{t}" + (" WHERE " + " AND ".join(cond) if cond else ""))
-    for t in ("revisoes", "lojas_uf"):     # revisões do usuário (aba Benefícios) e UF de cada loja
+    for t in ("revisoes", "lojas_uf", "itens_excluidos"):     # revisões do usuário, UF de cada loja e itens excluídos
         if con.execute("SELECT 1 FROM d.sqlite_master WHERE type = 'table' AND name = ?", (t,)).fetchone():
             con.execute(f"CREATE TEMP VIEW {t} AS SELECT * FROM d.{t}")

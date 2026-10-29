@@ -157,7 +157,8 @@ def atualizar_itens(con, cfg: Configuracao, antes: pd.DataFrame, depois: pd.Data
     con.execute("DROP TABLE IF EXISTS temp.itens_revisao")
     con.execute("CREATE TEMP TABLE itens_revisao (item TEXT PRIMARY KEY)")
     con.executemany("INSERT OR IGNORE INTO temp.itens_revisao VALUES (?)", [(str(i),) for i in itens])
-    vendas = banco.ler(con, f"""SELECT {COLS_VENDA} FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id
+    origem = "saidas_todas" if banco.existe(con, "saidas_todas") else "saidas"     # inclui os itens excluídos (para tirar a contribuição)
+    vendas = banco.ler(con, f"""SELECT {COLS_VENDA} FROM {origem} s JOIN custos_saidas c ON c.saida_id = s.id
                                 WHERE s.item IN (SELECT item FROM temp.itens_revisao) AND c.com_custo = 1""")
     params = cfg.parametros_anos()
     somas = ["linhas"] + SOMAS
@@ -165,7 +166,7 @@ def atualizar_itens(con, cfg: Configuracao, antes: pd.DataFrame, depois: pd.Data
     partes = [agg[["dimensao", "chave", "ano"] + somas]]
     for k, (sinal, ben) in enumerate(((-1, antes), (1, depois))):
         cols = ben[["item"] + list(COLS_BENEFICIO)].drop_duplicates("item").rename(columns=COLS_BENEFICIO)
-        b = _prepara_base(vendas.merge(cols, on="item", how="left"))
+        b = _prepara_base(vendas.merge(cols, on="item", how="inner"))     # item excluído: sem linha em `depois`, não soma nada
         dims = _dimensoes(b)
         for i, (_, p) in enumerate(params.iterrows()):
             if progresso: progresso(0.1 + 0.4 * k + 0.4 * i / len(params), f"Recalculando {int(p['ano'])}…")
