@@ -80,12 +80,40 @@ def importar_documento(pasta: Path | str, doc_id: int, progresso=None) -> dict:
         con.execute("UPDATE documentos SET situacao = ?, linhas = ?, avisos = ?, importado_em = ? WHERE doc_id = ?",
                     ("importado" if ok else "erro: nenhuma linha importada", linhas, json.dumps(avisos, ensure_ascii=False),
                      datetime.now().isoformat(timespec="seconds"), doc_id))
+        _grava_totais(con, doc_id, tipo)
         con.commit()
         return dict(situacao="OK" if ok else "ERRO – nenhuma linha importada", linhas=linhas, avisos=avisos, abas=res)
     except Exception as e:
         con.execute("UPDATE documentos SET situacao = ? WHERE doc_id = ?", (f"erro: {e}"[:200], doc_id))
         con.commit()
         raise
+    finally:
+        con.close()
+
+
+VALOR_DOC = {"saidas": "SUM(receita_bruta)", "entradas": "SUM(COALESCE(NULLIF(vl_contabil, 0), vl_liquido))"}
+
+
+def _grava_totais(con, doc_id: int, tipo: str) -> None:
+    """Valor (Saídas: receita bruta; Entradas: valor contábil ou líquido) e período do documento, guardados em documentos."""
+    if tipo not in VALOR_DOC:
+        return
+    valor, ini, fim = con.execute(f"""SELECT {VALOR_DOC[tipo]}, MIN(NULLIF(NULLIF(periodo, ''), 'INVALIDO')),
+                                         MAX(NULLIF(NULLIF(periodo, ''), 'INVALIDO')) FROM {tipo} WHERE doc_id = ?""", (doc_id,)).fetchone()
+    con.execute("UPDATE documentos SET valor = ?, periodo_ini = ?, periodo_fim = ? WHERE doc_id = ?", (valor or 0.0, ini or "", fim or "", doc_id))
+
+
+def completar_totais(pasta: Path | str) -> int:
+    """Documentos importados antes desta versão: calcula o total e o período uma vez (depois só são lidos)."""
+    if not caminho_dados(pasta).exists():
+        return 0
+    con = conectar(pasta)
+    try:
+        faltam = con.execute("SELECT doc_id, tipo FROM documentos WHERE situacao = 'importado' AND valor IS NULL").fetchall()
+        for doc_id, tipo in faltam:
+            _grava_totais(con, doc_id, tipo)
+        con.commit()
+        return len(faltam)
     finally:
         con.close()
 
@@ -103,10 +131,11 @@ def remover(pasta: Path | str, doc_id: int) -> None:
 
 def listar(pasta: Path | str) -> pd.DataFrame:
     if not caminho_dados(pasta).exists():
-        return pd.DataFrame(columns=["doc_id", "tipo", "nome", "origem", "situacao", "linhas", "importado_em"])
+        return pd.DataFrame(columns=["doc_id", "tipo", "nome", "origem", "situacao", "linhas", "importado_em", "valor", "periodo_ini", "periodo_fim"])
     con = conectar(pasta)
     try:
-        return banco.ler(con, "SELECT doc_id, tipo, nome, origem, situacao, linhas, importado_em, avisos FROM documentos ORDER BY doc_id")
+        return banco.ler(con, "SELECT doc_id, tipo, nome, origem, situacao, linhas, importado_em, avisos, valor, periodo_ini, periodo_fim "
+                              "FROM documentos ORDER BY doc_id")
     finally:
         con.close()
 

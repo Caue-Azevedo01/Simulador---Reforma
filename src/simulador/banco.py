@@ -66,7 +66,8 @@ def conectar(caminho: Path | str = BANCO_PADRAO, base: bool = True) -> sqlite3.C
     novas = {"entradas": {"cnpj": "TEXT", "periodo": "TEXT", "uf": "TEXT", "vl_contabil": "REAL", "cst_icms": "TEXT",
                           "aliq_icms": "REAL", "icms_st": "REAL", "doc_id": "INTEGER"},
              "saidas": {"cnpj": "TEXT", "periodo": "TEXT", "doc_id": "INTEGER"},
-             "cadastro": {"doc_id": "INTEGER"}}
+             "cadastro": {"doc_id": "INTEGER"},
+             "documentos": {"valor": "REAL", "periodo_ini": "TEXT", "periodo_fim": "TEXT"}}
     for tabela, colunas in novas.items():
         existentes = {r[1] for r in con.execute(f"PRAGMA table_info({tabela})")}
         for c, t in colunas.items():

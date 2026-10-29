@@ -660,12 +660,12 @@ class Painel(QMainWindow):
             self.check[tipo] = (ic, d)
         cl.setColumnStretch(3, 1)
         lay.addWidget(chk)
-        self.tab_docs = QTableWidget(0, 5)
-        self.tab_docs.setHorizontalHeaderLabels(["Usar", "Tipo", "Arquivo", "Situação no banco do projeto", "Origem"])
+        self.tab_docs = QTableWidget(0, 7)
+        self.tab_docs.setHorizontalHeaderLabels(["Usar", "Tipo", "Arquivo", "Situação no banco do projeto", "Valor importado", "Período", "Origem"])
         self.tab_docs.verticalHeader().setVisible(False)
         self.tab_docs.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tab_docs.setAlternatingRowColors(True)
-        for j, wd in enumerate((50, 90, 300, 330)):
+        for j, wd in enumerate((50, 90, 280, 260, 170, 170)):
             self.tab_docs.setColumnWidth(j, wd)
         self.tab_docs.horizontalHeader().setStretchLastSection(True)
         self.tab_docs.itemChanged.connect(self._usar_mudou)
@@ -785,6 +785,11 @@ class Painel(QMainWindow):
         self.ed_pasta.setText(proj.get("pasta_saida") or self.cfg.get("pasta_saida", PASTA))
         self.ed_nome.setText(proj.get("nome_arquivo") or nome_relatorio(proj["nome"]))
         self._le_resumo()
+        try:
+            from simulador import documentos
+            n = documentos.completar_totais(pasta_projeto(proj))   # documentos importados antes desta versão (uma vez)
+        except Exception:  # noqa: BLE001
+            n = 0
         self._carregando = False
         self.cfg["ultimo_projeto"] = proj["id"]; self._grava_cfg()
         self.log.clear()
@@ -1001,9 +1006,27 @@ class Painel(QMainWindow):
         try:
             from simulador import documentos
             d = documentos.listar(pasta_projeto(self.proj))
+            txt = lambda v: v if isinstance(v, str) else ""
+            num = lambda v: None if v is None or v != v else float(v)         # NaN (documento sem total ainda) -> None
+            self._totais = {int(r.doc_id): (num(r.valor), txt(r.periodo_ini), txt(r.periodo_fim)) for r in d.itertuples()}
             return {int(r.doc_id): (r.situacao, int(r.linhas or 0)) for r in d.itertuples()}
         except Exception:  # noqa: BLE001
             return {}
+
+    def _totais_item(self, it):
+        """(valor, período) do documento, somando os tipos do arquivo (planilha modelo pode ter Entradas e Saídas)."""
+        tot = getattr(self, "_totais", {})
+        vals = [tot.get(d) for d in (it.get("doc_ids") or {}).values() if tot.get(d)]
+        if not vals:
+            return "", ""
+        valor = sum(float(v[0] or 0) for v in vals if v[0] is not None)
+        inis = [v[1] for v in vals if v[1]]
+        fins = [v[2] for v in vals if v[2]]
+        per = ""
+        if inis:
+            a, b = min(inis), max(fins)
+            per = mes_txt(a) + ("" if a == b else f" a {mes_txt(b)}")
+        return (fmt_rs(valor) if any(v[0] is not None for v in vals) else ""), per
 
     def _obs_item(self, it, sit):
         if not it.get("tipos"):
@@ -1060,7 +1083,11 @@ class Painel(QMainWindow):
             self.tab_docs.setItem(r, 2, item_tab(os.path.basename(it["path"])))
             txt, cor = self._obs_item(it, sit)
             self.tab_docs.setItem(r, 3, item_tab(txt, cor=cor))
-            self.tab_docs.setItem(r, 4, item_tab(it.get("origem") or it["path"], cor=TEXTO2))
+            valor, per = self._totais_item(it)
+            self.tab_docs.setItem(r, 4, item_tab(valor, Qt.AlignRight))
+            self.tab_docs.setItem(r, 5, item_tab(per))
+            self.tab_docs.setItem(r, 6, item_tab(it.get("origem") or it["path"], cor=TEXTO2))
+            self.tab_docs.item(r, 4).setToolTip("Saídas: receita bruta das linhas de venda importadas. Entradas: valor contábil das compras.")
         self._desenhando = False
         if self.proj:
             self.lbl_cliente.setText(self.proj["nome"])
