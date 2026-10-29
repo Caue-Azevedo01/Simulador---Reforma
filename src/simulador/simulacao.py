@@ -14,6 +14,7 @@ Motor linha a linha, 100% vetorizado em NumPy (todas as linhas de um ano são ca
 """
 from __future__ import annotations
 
+import gc
 import time
 from pathlib import Path
 
@@ -35,10 +36,13 @@ COLS_BENEFICIO = {"ncm": "ncm", "capitulo": "capitulo", "cclasstrib_final": "ccl
                   "categoria_is": "categoria_is", "aliquota_is": "aliquota_is", "situacao": "situacao"}
 
 
-def montar_base(con, cfg: Configuracao) -> pd.DataFrame:
+def montar_base(con, cfg: Configuracao, so_com_custo: bool = False) -> pd.DataFrame:
     calcular_custos(con, cfg)
+    gc.collect()                                   # o custo deixa muita memória livre para trás: devolve antes da base
     ben = ", ".join(f"b.{c} AS {a}" if c != a else f"b.{c}" for c, a in COLS_BENEFICIO.items())
-    b = banco.ler(con, f"SELECT {COLS_VENDA}, {ben} FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id LEFT JOIN beneficios b ON b.item = s.item")
+    filtro = " WHERE c.com_custo = 1" if so_com_custo else ""    # filtra no banco (sem copiar a base inteira na memória)
+    b = banco.ler(con, f"SELECT {COLS_VENDA}, {ben} FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id "
+                       f"LEFT JOIN beneficios b ON b.item = s.item{filtro}")
     return _prepara_base(b)
 
 
@@ -72,7 +76,8 @@ def calcular_ano(b: pd.DataFrame, p: pd.Series) -> dict[str, np.ndarray]:
     base_t = rb - dpc
     t = np.divide(di, base_t, out=np.zeros_like(di), where=base_t != 0) * f
     lb25 = b["rl"].to_numpy(float) - (cliq + pcnc + b["ipi"].to_numpy(float))
-    rb_req = (cmv + lb25) * (1 / (1 - t) + ac + ai) + dpc * pc
+    por_dentro = np.divide(1.0, 1 - t, out=np.zeros_like(t), where=(1 - t) > 0)     # ICMS >= base (dado atípico): sem fórmula
+    rb_req = np.where((1 - t) > 0, (cmv + lb25) * (por_dentro + ac + ai) + dpc * pc, rb)
     return dict(receita_bruta=rb, icms_debito=icmsd, pis_cofins_debito=pcd, ipi_debito=ipis, cbs_debito=cbsd, ibs_debito=ibsd, receita_liquida=V,
                 custo_compra=custo, ipi_custo=ipic, imposto_seletivo=isv, cmv=cmv, icms_credito=icc, pis_cofins_credito=pcc, cbs_credito=cbsc,
                 ibs_credito=ibsc, tributo_recolher=rec, lucro_bruto=lb, receita_req_preco=rb_req,
@@ -113,10 +118,10 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
     fechar = con is None
     con = con or banco.conectar(); cfg = cfg or Configuracao()
     if progresso: progresso(0.05, "Calculando custo médio e cruzando com as vendas…")
-    b = montar_base(con, cfg)
-    resumo_custo = b.groupby("status_custo").agg(linhas=("id", "count"), receita_bruta=("rb", "sum")).reset_index()
+    b = montar_base(con, cfg, so_com_custo=True)
+    resumo_custo = banco.ler(con, """SELECT c.status_custo, COUNT(*) AS linhas, SUM(s.receita_bruta) AS receita_bruta
+                                     FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id GROUP BY c.status_custo""")
     banco.gravar(con, "resumo_custo", resumo_custo, substituir=True)
-    b = b[b["com_custo"] == 1].reset_index(drop=True)
     tipi = cfg.tipi()
     dims = _dimensoes(b)
     params = cfg.parametros_anos()
@@ -124,6 +129,7 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
     for i, (_, p) in enumerate(params.iterrows()):
         if progresso: progresso(0.1 + 0.8 * i / len(params), f"Projetando {int(p['ano'])}…")
         partes.append(_agrega(b, calcular_ano(b, p), int(p["ano"]), dims))
+        gc.collect()
     agg = pd.concat(partes, ignore_index=True)
     agg = _indicadores(agg, int(params["ano"].min()))
     desc_item = b.drop_duplicates("item").set_index("item")["descricao"]
@@ -236,7 +242,7 @@ def montar_dre(tot: pd.DataFrame, fator: float = 1.0) -> pd.DataFrame:
 def exportar_linhas(con, cfg: Configuracao, anos: list[int], pasta: Path | None = None) -> list[Path]:
     """Tabelão linha a linha por ano (CSV, gravado em blocos para não estourar a memória)."""
     pasta = Path(pasta or PASTA_DADOS / "saida"); pasta.mkdir(parents=True, exist_ok=True)
-    b = montar_base(con, cfg); b = b[b["com_custo"] == 1].reset_index(drop=True)
+    b = montar_base(con, cfg, so_com_custo=True)
     params = cfg.parametros_anos().set_index("ano")
     sep, dec = cfg.separador_csv(), cfg.gerais().get("decimal_csv", ",")
     saida = []

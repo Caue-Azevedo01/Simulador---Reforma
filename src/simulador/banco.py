@@ -99,8 +99,42 @@ def gravar(con: sqlite3.Connection, tabela: str, df: pd.DataFrame, substituir: b
     df.to_sql(tabela, con, if_exists="replace" if substituir else "append", index=False, chunksize=50_000)
 
 
+BLOCO_LEITURA = 250_000
+
+
 def ler(con: sqlite3.Connection, sql: str, params: tuple = ()) -> pd.DataFrame:
-    return pd.read_sql_query(sql, con, params=params)
+    """Consulta -> DataFrame, lida em blocos e com os textos repetidos compartilhados na memória.
+
+    O SQLite devolve um objeto de texto novo para cada linha: com milhões de vendas, loja/item/mês/NCM/UF repetidos ocupavam
+    gigabytes (erro "Unable to allocate"). Cada bloco passa os textos por uma categoria e volta a texto: o valor é o mesmo, mas
+    as linhas apontam para um único objeto por texto distinto. As colunas e tipos são os do pandas.read_sql_query.
+    """
+    cur = con.execute(sql, params)
+    cols = [d[0] for d in cur.description]
+    partes = []
+    while True:
+        linhas = cur.fetchmany(BLOCO_LEITURA)
+        if not linhas:
+            break
+        df = pd.DataFrame.from_records(linhas, columns=cols, coerce_float=True)
+        del linhas
+        if len(df) > 1000:
+            for c in df.columns[df.dtypes.eq(object)]:
+                col = df[c]
+                if not col.isna().all():
+                    df[c] = col.astype("category").astype(object).where(col.notna(), None)
+        partes.append(df)
+    if not partes:
+        return pd.DataFrame(columns=cols)
+    if len(partes) == 1:
+        return partes[0]
+    # coluna só com nulos num bloco (object) e numérica em outro: o bloco vazio passa a float, como no read_sql_query
+    for c in cols:
+        if any(p[c].dtype != object for p in partes):
+            for p in partes:
+                if p[c].dtype == object and p[c].isna().all():
+                    p[c] = p[c].astype(float)
+    return pd.concat(partes, ignore_index=True)
 
 
 def criar_indices(con: sqlite3.Connection) -> None:
