@@ -140,6 +140,10 @@ def test_tarefas_painel(tmp_path):
     from pptx import Presentation
     deck = Presentation(str(destino.with_suffix(".pptx")))
     assert len(deck.slides) >= 12   # capa, premissas, resultados, próximos passos e encerramento
+    for i, sl in enumerate(deck.slides, 1):   # nada passa da borda do slide
+        for sh in sl.shapes:
+            assert sh.left >= 0 and sh.top >= 0 and sh.left + sh.width <= deck.slide_width and sh.top + sh.height <= deck.slide_height, \
+                (i, sh.name)
     # Cadastro é opcional: sem ele o sistema enquadra pela NCM das vendas
     sem_cadastro = dict(nome="Teste", itens=[i for i in itens if i["tipos"] != ["cadastro"]])
     (pasta / "projeto.json").write_text(json.dumps(sem_cadastro), encoding="utf-8")

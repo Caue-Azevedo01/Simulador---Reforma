@@ -14,7 +14,7 @@ import pandas as pd
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
-from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION, XL_TICK_LABEL_POSITION
+from pptx.enum.chart import XL_CHART_TYPE, XL_LABEL_POSITION, XL_LEGEND_POSITION, XL_TICK_LABEL_POSITION
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Pt
@@ -46,6 +46,27 @@ def sg(x: float, d: int = 1) -> str:
     v = round(float(x) * 100, d)
     v = 0.0 if abs(v) < 10 ** -d / 2 else v
     return ("+" if v > 0 else "") + br(v, d) + "%"
+
+
+def curto(texto, n: int) -> str:
+    """Nome curto para rótulo: até o primeiro ';' ou ',' (descrições da TIPI) e, se ainda longo, corta na palavra com '…'."""
+    t = str(texto or "").strip()
+    for sep in (";", ","):
+        if sep in t and len(t) > n:
+            t = t.split(sep)[0].strip()
+    if len(t) <= n:
+        return t
+    t = t[:n - 1].rsplit(" ", 1)[0].rstrip(" –-,;")
+    return t + "…"
+
+
+def nao_inverter(serie) -> None:
+    """Cor própria nos pontos negativos: cada <c:dPt> precisa de invertIfNegative=0 (sem ele o PowerPoint pinta a barra de branco)."""
+    from pptx.oxml.ns import qn
+    for dpt in serie._element.findall(qn("c:dPt")):
+        if dpt.find(qn("c:invertIfNegative")) is None:
+            el = dpt.makeelement(qn("c:invertIfNegative"), {"val": "0"})
+            dpt.find(qn("c:idx")).addnext(el)
 
 
 def mi(x: float, d: int = 1) -> str:
@@ -186,12 +207,15 @@ class Deck:
                 ser.marker.format.fill.solid(); ser.marker.format.fill.fore_color.rgb = c; ser.marker.format.line.color.rgb = c
             elif tipo not in (XL_CHART_TYPE.DOUGHNUT, XL_CHART_TYPE.PIE):
                 ser.format.fill.solid(); ser.format.fill.fore_color.rgb = c
+                ser.invert_if_negative = False          # sem isso o PowerPoint pinta a barra negativa de branco
             if rotulos:
                 dl = ser.data_labels; dl.show_value = True; dl.number_format = fmt; dl.number_format_is_linked = False
                 dl.font.size = Pt(9)
                 dl.font.color.rgb = WHITE if tipo == XL_CHART_TYPE.DOUGHNUT else (c if tipo == XL_CHART_TYPE.LINE_MARKERS else INK)
                 if tipo == XL_CHART_TYPE.DOUGHNUT:
                     dl.font.size = Pt(12); dl.font.bold = True
+                elif tipo == XL_CHART_TYPE.LINE_MARKERS:   # rótulos acima da 1ª linha e abaixo das demais: não ficam sobre a linha
+                    dl.position = XL_LABEL_POSITION.ABOVE if k == 0 else XL_LABEL_POSITION.BELOW
         return ch
 
     def cartao(self, s, x, y, w, h, valor, texto, cor=NAVY, fundo=LIGHT, tam=26):
@@ -294,11 +318,21 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         itens_ok = int(agg.loc[(agg["dimensao"] == "item") & (agg["ano"] == a0), "chave"].nunique())
         s = d.slide("Premissas da simulação", f"Base considerada: {br(ok['linhas'].sum(), 0)} de {br(tl, 0)} linhas e {br(itens_ok, 0)} de {br(itens_tot, 0)} itens",
                     "Item = código do produto. Linhas sem custo de compra apurado ficam fora da simulação")
-        lin = [[r.status_custo, br(r.linhas, 0), pp(r.linhas / tl), mi(r.receita_bruta * fator), pp(r.receita_bruta / tr)] for r in cus.itertuples()]
+        faixas = ["mês da venda", "1 a 3 meses antes", "4 a 12 meses antes", "mais de 12 meses antes", "sem data", "Sem custo"]
+        rot_faixa = {"mês da venda": "Compra do mês da venda", "1 a 3 meses antes": "Compra de 1 a 3 meses antes",
+                     "4 a 12 meses antes": "Compra de 4 a 12 meses antes", "mais de 12 meses antes": "Compra de mais de 12 meses antes",
+                     "sem data": "Sem data (média de todas as compras)", "Sem custo": "Sem custo – fora da análise"}
+        cus["faixa"] = cus["status_custo"].map(lambda t: next((f for f in faixas if f in t), "Outros"))
+        gf = cus.groupby("faixa")[["linhas", "receita_bruta"]].sum()
+        gf = gf.reindex([f for f in faixas + ["Outros"] if f in gf.index])
+        lin = [[rot_faixa.get(f, f), br(r.linhas, 0), pp(r.linhas / tl), mi(r.receita_bruta * fator), pp(r.receita_bruta / tr)]
+               for f, r in zip(gf.index, gf.itertuples())]
         lin.append(["Total da base", br(tl, 0), "100,0%", mi(tr * fator), "100,0%"])
-        d.tabela(s, 0.6, 1.95, 8.3, 0.45 * (len(lin) + 1), ["Origem do custo", "Linhas de venda", "% das linhas", "Receita bruta", "% da receita"], lin,
+        d.tabela(s, 0.6, 1.95, 8.3, 0.42 * (len(lin) + 1), ["Origem do custo", "Linhas de venda", "% das linhas", "Receita bruta", "% da receita"], lin,
                  [3.4, 1.2, 1.1, 1.5, 1.1], destaque=lambda i: i == len(lin) - 1,
                  cores=lambda i, j: RED if lin[i][0].startswith("Sem custo") and j > 0 else None)
+        d.tb(s, 0.6, 1.95 + 0.42 * (len(lin) + 1) + 0.08, 8.3, 0.3, "Em cada faixa: média da loja + item; sem compra da loja, média do item na "
+             "empresa. O detalhe por nível está na aba “Cobertura de custo” da planilha.", size=10, italic=True, color=MUTED)
         cob = ok["receita_bruta"].sum() / max(tr, 1e-9)
         for i, (v, t, c) in enumerate([(pp(cob, 0), "da receita bruta coberta pela simulação", NAVY),
                                        (pp(1 - cob, 0), "da receita sem custo de compra (fora da análise)", RED),
@@ -425,16 +459,17 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         b0 = cap[cap["ano"] == a0].set_index("chave"); b1 = cap[cap["ano"] == a1].set_index("chave"); bc = cap[cap["ano"] == acrit].set_index("chave")
         top = b0.sort_values("receita_bruta", ascending=False).head(12).index
         dl = ((b1.loc[top, "lucro_bruto"] - b0.loc[top, "lucro_bruto"]) / 1e6).sort_values()
-        rot = [f"{c} – {str(b0.loc[c, 'descricao'])[:38]}" for c in dl.index]
+        rot = [f"{c} – {curto(b0.loc[c, 'descricao'], 34)}" for c in dl.index]
         s = d.slide("Resultados por tipo mercadológico", f"Variação do lucro bruto em {a1} x {a0} nos 12 maiores tipos mercadológicos",
                     f"Tipo mercadológico = capítulo da NCM (2 primeiros dígitos) – R$ mi ({un_txt})")
         ch = d.grafico(s, XL_CHART_TYPE.BAR_CLUSTERED, 0.4, 1.8, 7.6, 5.1, rot, {"Variação do lucro bruto": dl.values}, fmt="#,##0.0", legenda=False)
         ch.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW   # rótulos à esquerda, fora das barras negativas
         for k, pt in enumerate(ch.plots[0].series[0].points):
             pt.format.fill.solid(); pt.format.fill.fore_color.rgb = RED if dl.values[k] < 0 else NAVY
-        lin = [[f"{c} – {str(b0.loc[c, 'descricao'])[:22]}", mi(b0.loc[c, "receita_bruta"]), pp(b0.loc[c, "margem_bruta"]),
+        nao_inverter(ch.plots[0].series[0])
+        lin = [[f"{c} – {curto(b0.loc[c, 'descricao'], 20)}", mi(b0.loc[c, "receita_bruta"]), pp(b0.loc[c, "margem_bruta"]),
                 pp(bc.loc[c, "margem_bruta"]) if c in bc.index else "–", pp(b1.loc[c, "margem_bruta"])] for c in top[:10]]
-        d.tabela(s, 8.2, 1.85, 4.6, 4.6, ["Tipo", "Receita", f"Mg {a0}", f"Mg {acrit}", f"Mg {a1}"], lin, [1.75, 0.95, 0.63, 0.63, 0.64], size=9,
+        d.tabela(s, 8.2, 1.85, 4.6, 4.6, ["Tipo", "Receita", f"Mg {a0}", f"Mg {acrit}", f"Mg {a1}"], lin, [1.9, 0.9, 0.6, 0.6, 0.6], size=9,
                  cores=lambda i, j: RED if j == 3 and lin[i][3] != "–" and float(lin[i][3].rstrip("%").replace(".", "").replace(",", ".")) < 0 else None)
         d.tb(s, 8.2, 6.5, 4.6, 0.45, "Abertura completa na aba “Por tipo mercadológico” da planilha.", size=10, italic=True, color=MUTED)
 
