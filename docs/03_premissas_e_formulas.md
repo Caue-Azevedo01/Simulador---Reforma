@@ -20,14 +20,14 @@ Todos os parâmetros ficam em `config/`. Estas fórmulas são as implementadas e
 |---|---|---|---|---|---|---|---|
 | 2025 | 0 | 0 | 1,0 | 1 | 1 | 0 | 0 |
 | 2026 | 0,9% | 0,1% | 1,0 | 1 | 1 | 1 | 0 |
-| 2027–2028 | 8,7% | 0,1% | 1,0 | 0 | 0 | 0 | 1 |
-| 2029 | 8,8% | 1,77% | 0,9 | 0 | 0 | 0 | 1 |
-| 2030 | 8,8% | 3,54% | 0,8 | 0 | 0 | 0 | 1 |
-| 2031 | 8,8% | 5,31% | 0,7 | 0 | 0 | 0 | 1 |
-| 2032 | 8,8% | 7,08% | 0,6 | 0 | 0 | 0 | 1 |
-| 2033 | 8,8% | 17,7% | 0 | 0 | 0 | 0 | 1 |
+| 2027–2028 | 11,2% | 0,1% | 1,0 | 0 | 0 | 0 | 1 |
+| 2029 | 11,3% | 1,77% | 0,9 | 0 | 0 | 0 | 1 |
+| 2030 | 11,3% | 3,54% | 0,8 | 0 | 0 | 0 | 1 |
+| 2031 | 11,3% | 5,31% | 0,7 | 0 | 0 | 0 | 1 |
+| 2032 | 11,3% | 7,08% | 0,6 | 0 | 0 | 0 | 1 |
+| 2033 | 11,3% | 17,7% | 0 | 0 | 0 | 0 | 1 |
 
-A alíquota de referência plena é 26,5% (CBS 8,8% + IBS 17,7%). É uma hipótese editável. A fonte é a EC 132/2023 (art. 128 do ADCT) e a LC 214/2025.
+A alíquota de referência plena é 29,0% (CBS 11,3%, alíquota divulgada pelo TCU, + IBS 17,7%). É uma hipótese editável. A fonte é a EC 132/2023 (art. 128 do ADCT) e a LC 214/2025.
 
 ## 3. Grupos de cClassTrib (`config/grupos_cclasstrib.csv`)
 
