@@ -91,6 +91,8 @@ def classificar_is(ncm: pd.Series, descricao: pd.Series, regras: pd.DataFrame) -
             m = ncm.isin(vals)
         if str(r.get("excluir_descricao_regex", "")).strip():
             m &= ~descricao.str.contains(re.compile(r["excluir_descricao_regex"], re.I), na=False)
+        for v in [v.strip() for v in str(r.get("excluir_ncm", "") or "").split(",") if v.strip() and v.strip().lower() != "nan"]:
+            m &= ~ncm.str.startswith(v)                   # exceção do anexo (ex.: 88.02, exceto 8802.60.00)
         m &= cat == ""
         cat[m] = r["categoria"]; aliq[m] = r["aliquota"]
     return cat, aliq

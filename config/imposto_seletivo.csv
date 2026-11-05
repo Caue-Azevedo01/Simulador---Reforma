@@ -1,7 +1,17 @@
-categoria;regra;valores;aliquota;excluir_descricao_regex;observacao
-Produtos fumígenos;prefixo;2401,2402,2403,2404;2,5;;LC 214/2025 Anexo XVII. Alíquota: hipótese de simulação
-Bebidas Alcoólicas;prefixo;2203,2204,2205,2206,2208;0,5;;LC 214/2025 Anexo XVII. Alíquota: hipótese de simulação
-Bebidas Açucaradas;ncm;22021000;0,32;;LC 214/2025 Anexo XVII: só a NCM 2202.10.00 (inclui versões zero/diet). Para excluir, preencha o regex (ex.: \b(ZERO|DIET)\b)
-Veículos;prefixo;8703,870421,870431,87044100,87045100,87046000,87049000;0,1;;LC 214/2025 Anexo XVII: 87.03 e 87.04 indicadas, exceto caminhões (conferir pela descrição). Alíquota: hipótese de simulação
-Aeronaves e Embarcações;prefixo;8802,8903;0,1;;LC 214/2025 Anexo XVII: 88.02 (exceto 8802.60.00) e 89.03. Alíquota: hipótese de simulação
-Bens minerais;prefixo;2601,27090010,27111100,27112100;0,0025;;LC 214/2025 Anexo XVII. Alíquota: hipótese de simulação
+categoria;regra;valores;aliquota;excluir_descricao_regex;excluir_ncm;observacao
+Bebidas Açucaradas;ncm;22021000;0,026;;;MP 1.399/2026 Anexo IV: 2,6% × fator 1,00 = 2,6% (só 2202.10.00, inclui versões zero/diet). Para excluir, preencha o regex (ex.: \b(ZERO|DIET)\b)
+Cervejas de malte;prefixo;2203;0,042;;;MP 1.399/2026 Anexo IV: 3,9% × fator 1,07 = 4,2%
+Vinhos do Porto, Madeira e Xerez;ncm;22042100,22042211,22042219,22042910;0,16;;;MP 1.399/2026 Anexo IV: 13% × fator 1,23 = 16%
+Bebidas acima de 14% e refrescantes;ncm;22060090,22089000;0,16;;;MP 1.399/2026 Anexo IV: 13% × fator 1,23 = 16% (2206.00.90 teor > 14% – 2208.90.00)
+Vinhos e outras fermentadas;prefixo;2204,2206;0,08;;;MP 1.399/2026 Anexo IV: 6,5% × fator 1,23 = 8%
+Vermutes;prefixo;2205;0,12;;;MP 1.399/2026 Anexo IV: 9,75% × fator 1,23 = 12%
+Rum e aguardentes de cana;ncm;22084000;0,2;;;MP 1.399/2026 Anexo IV: 16,25% × fator 1,23 = 20% (cana-de-açúcar, exceto de melaço: o de melaço vai a 24% e não se distingue pela NCM)
+Demais bebidas destiladas;prefixo;2208;0,24;;;MP 1.399/2026 Anexo IV: 19,5% × fator 1,23 = 24%
+Cigarros e cigarrilhas;ncm;24022000;0,667;;;MP 1.399/2026 Anexo IV: 66,7% + R$ 3,50 por vintena (a parcela específica não é simulada) – cigarrilhas Ex 01 da 2402.10.00 não se distinguem pela NCM
+Demais produtos fumígenos;prefixo;2401,2402,2403,2404;0,375;;;MP 1.399/2026 Anexo IV: 30% × fator 1,25 = 37,5%
+Veículos de passeio;prefixo;8703;0,0762;;;MP 1.399/2026 Anexos I e V: 6,3% × fator 1,21 = 7,62%, sem os ajustes por eficiência/fonte de energia (Anexo II)
+Veículos comerciais leves;prefixo;870421,870431,87044100,87045100,87046000,87049000;0,0472;;;MP 1.399/2026 Anexos I e V: 3,9% × fator 1,21 = 4,72%, sem os ajustes do Anexo III – caminhões não sofrem incidência
+Aeronaves;prefixo;8802;0,068;;88026000;MP 1.399/2026 Anexo V: 6,5% × fator 1,04 = 6,8% (exceto 8802.60.00)
+Barcos a motor;prefixo;89033;0,12;;;MP 1.399/2026 Anexo V: 10% × fator 1,20 = 12%
+Demais embarcações de recreio ou esporte a motor;prefixo;8903;0,078;;;MP 1.399/2026 Anexo V: 6,5% × fator 1,20 = 7,8%
+Bens minerais;prefixo;2601,27090010,27111100,27112100;0;;;MP 1.399/2026 art. 6: alíquota zero até 31/12/2027

@@ -505,16 +505,20 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
     if len(cis) and float(tot["imposto_seletivo"].max()) > 0:
         aliq = cfg.imposto_seletivo().set_index("categoria")["aliquota"]
         c0 = cis[cis["ano"] == a0].set_index("chave"); cc = cis[cis["ano"] == acrit].set_index("chave"); c1 = cis[cis["ano"] == a1].set_index("chave")
-        s = d.slide("Imposto Seletivo", f"Imposto Seletivo: {mi(tot.loc[acrit, 'imposto_seletivo'])} sem crédito (alíquotas hipotéticas)",
-                    f"Impacto por categoria a partir de 2027 ({un}) – o IS chega embutido no custo de compra; alíquotas sujeitas a lei ordinária")
-        lin = [[k, pp(aliq.get(k, 0), 2 if aliq.get(k, 0) < 0.01 else 0), mi(c0.loc[k, "receita_bruta"]), mi(cc.loc[k, "imposto_seletivo"]),
+        s = d.slide("Imposto Seletivo", f"Imposto Seletivo: {mi(tot.loc[acrit, 'imposto_seletivo'])} sem crédito em {acrit} (MP 1.399/2026)",
+                    f"Impacto por categoria ({un}) – o IS chega embutido no custo de compra; alíquotas de 2027 da MP 1.399/2026, a partir de 02/02/2027")
+        casas = lambda a: 0 if abs(a * 100 - round(a * 100)) < 1e-9 else (1 if abs(a * 1000 - round(a * 1000)) < 1e-9 else 2)
+        lin = [[k, pp(aliq.get(k, 0), casas(aliq.get(k, 0))), mi(c0.loc[k, "receita_bruta"]), mi(cc.loc[k, "imposto_seletivo"]),
                 pp(c0.loc[k, "margem_bruta"]), pp(cc.loc[k, "margem_bruta"]), pp(c1.loc[k, "margem_bruta"]), sg(cc.loc[k, "variacao_teorica_preco"])]
                for k in c0.sort_values("receita_bruta", ascending=False).index]
-        d.tabela(s, 0.6, 1.95, 12.1, 0.5 * (len(lin) + 1), ["Categoria", "Alíquota (hipótese)", f"Receita {a0}", f"IS {acrit}", f"Margem {a0}",
-                                                            f"Margem {acrit}", f"Margem {a1}", f"Preço p/ preservar lucro ({acrit})"], lin,
-                 [2.6, 1.4, 1.4, 1.3, 1.2, 1.3, 1.2, 1.7], cores=lambda i, j: RED if j in (3, 5) else None)
-        d.leitura(s, 2.2 + 0.5 * (len(lin) + 1), "o IS incide sobre o custo de compra e não gera crédito. Categorias e NCM conforme o Anexo XVII da "
-                                                   "LC 214/2025 (config/imposto_seletivo.csv); as alíquotas são hipóteses de simulação.")
+        rh, tam = (0.5, 12) if len(lin) <= 5 else (0.34, 10)      # muitas categorias: linhas mais baixas para caber no slide
+        d.tabela(s, 0.6, 1.95, 12.1, rh * (len(lin) + 1), ["Categoria", "Alíquota MP 1.399", f"Receita {a0}", f"IS {acrit}", f"Margem {a0}",
+                                                           f"Margem {acrit}", f"Margem {a1}", f"Preço p/ preservar lucro ({acrit})"], lin,
+                 [2.9, 1.3, 1.4, 1.2, 1.1, 1.2, 1.1, 1.9], size=tam, cores=lambda i, j: RED if j in (3, 5) else None)
+        d.leitura(s, min(2.15 + rh * (len(lin) + 1), 6.0),
+                  "o IS incide sobre o custo de compra e não gera crédito. Alíquota = alíquota inicial × fator de conversão (MP 1.399/2026, "
+                  "Anexos IV e V). Em 2027 o IS começa em 02/02 (janeiro ainda com IPI); de 2028 em diante, mantidas as alíquotas de 2027 por "
+                  "hipótese, até a lei prevista para 2028. Cigarros: a parcela específica (R$ 3,50 por vintena) não é simulada.")
 
     # ---------------------------------------------------------------- enquadramento (benefícios)
     if banco.existe(con, "beneficios"):

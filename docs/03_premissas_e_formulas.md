@@ -45,21 +45,40 @@ Para incluir novos cClassTrib, acrescente uma linha. O código não precisa muda
 
 ## 4. Imposto Seletivo (`config/imposto_seletivo.csv`)
 
-As NCM seguem o **Anexo XVII da LC 214/2025**; as alíquotas são hipóteses de simulação (dependem de lei ordinária).
+Alíquotas da **Medida Provisória nº 1.399, de 04/11/2026** (DOU de 04/11/2026, edição extra B), para 2027, com efeitos a partir de
+**02/02/2027** (art. 19). A alíquota simulada é a final: alíquota inicial × fator de conversão (Anexos IV e V). A ordem das linhas importa:
+vale a primeira regra que casar (as NCM específicas vêm antes das genéricas).
 
-| Categoria | NCM (Anexo XVII) | Alíquota (hipótese) |
-|---|---|---|
-| Produtos fumígenos | 2401, 2402, 2403, 2404 | 250% |
-| Bebidas alcoólicas | 2203, 2204, 2205, 2206, 2208 | 50% |
-| Bebidas açucaradas | **só 2202.10.00** (inclui versões zero/diet); a 2202.99.00 não está no anexo | 32% |
-| Veículos | 87.03 e 8704.21, 8704.31, 8704.41.00, 8704.51.00, 8704.60.00, 8704.90.00 (exceto caminhões) | 10% |
-| Aeronaves e embarcações | 88.02 (exceto 8802.60.00) e 89.03 | 10% |
-| Bens minerais | 2601, 2709.00.10, 2711.11.00, 2711.21.00 | 0,25% |
+| Categoria | NCM | Inicial × fator | Alíquota |
+|---|---|---|---|
+| Bebidas açucaradas | **só 2202.10.00** (inclui versões zero/diet); a 2202.99.00 fica fora | 2,6% × 1,00 | 2,6% |
+| Cervejas de malte | 22.03 | 3,9% × 1,07 | 4,2% |
+| Vinhos do Porto, Madeira e Xerez | 2204.21.00, 2204.22.11, 2204.22.19, 2204.29.10 | 13% × 1,23 | 16% |
+| Bebidas acima de 14% e refrescantes | 2206.00.90, 2208.90.00 | 13% × 1,23 | 16% |
+| Vinhos e outras fermentadas | 22.04, 22.06 (demais) | 6,5% × 1,23 | 8% |
+| Vermutes | 22.05 | 9,75% × 1,23 | 12% |
+| Rum e aguardentes de cana | 2208.40.00 | 16,25% × 1,23 | 20% |
+| Demais destiladas | 22.08 (demais) | 19,5% × 1,23 | 24% |
+| Cigarros e cigarrilhas | 2402.20.00 | 66,7% × 1,00 (+ R$ 3,50/vintena, não simulada) | 66,7% |
+| Demais fumígenos | 24.01 a 24.04 (demais) | 30% × 1,25 | 37,5% |
+| Veículos de passeio | 87.03 | 6,3% × 1,21 (sem os ajustes do Anexo II) | 7,62% |
+| Veículos comerciais leves | 8704.21, 8704.31, 8704.41.00, 8704.51.00, 8704.60.00, 8704.90.00 | 3,9% × 1,21 (sem os ajustes do Anexo III) | 4,72% |
+| Aeronaves | 88.02, exceto 8802.60.00 | 6,5% × 1,04 | 6,8% |
+| Barcos a motor | 8903.3 | 10% × 1,20 | 12% |
+| Demais embarcações de recreio ou esporte a motor | 89.03 | 6,5% × 1,20 | 7,8% |
+| Bens minerais | 2601, 2709.00.10, 2711.11.00, 2711.21.00 | zero até 31/12/2027 (art. 6) | 0% |
+
+Limitações conhecidas: o rum de melaço (24%) e as cigarrilhas Ex 01 da 2402.10.00 (66,7%) não se distinguem pela NCM; a parcela
+específica dos cigarros e os ajustes de veículos por eficiência/fonte de energia não são simulados. De 2028 em diante, as alíquotas de 2027
+são mantidas por hipótese, até a lei que o Executivo deve enviar até 31/05/2027.
 
 **Como o IS é calculado:**
 ```
-IS (a) = custo de compra líquido × alíquota IS × is_vigente(a)
+IS (a) = custo de compra líquido × alíquota IS × is_vigente(a)      (só nos meses a partir de is_mes_inicio)
 ```
+- **2027:** `is_mes_inicio` = 2 em `parametros_anos.csv`. Nas vendas de janeiro não há IS e o IPI dos produtos do IS continua (o IPI só
+  é zerado quando o IS começa).
+- A coluna `excluir_ncm` traz exceções por prefixo (ex.: 8802.60.00).
 - É monofásico e sem crédito: entra no custo.
 - Entra também na base do crédito de IBS/CBS, porque integra a base do fornecedor.
 - A coluna `excluir_descricao_regex` permite excluir itens pela descrição. Exemplo: `\b(ZERO|DIET)\b` exclui as versões zero.
@@ -201,5 +220,5 @@ Os meses da base ficam na tabela `base_info`. O resultado também é aberto **po
 
 - O crédito de IBS/CBS é tratado como pleno para toda compra. Ainda não há tratamento de fornecedores do Simples Nacional, de produtor rural nem do monofásico.
 - O mês-base é único; o recomendado é rodar o ano-calendário completo.
-- As alíquotas do IS e a alíquota de referência são hipóteses.
+- As alíquotas do IS de 2027 são as da MP 1.399/2026 (sujeita a conversão em lei); de 2028 em diante, e a alíquota de referência, são hipóteses.
 - A tabela de regras dos anexos é uma base inicial (ver `05_modulo_beneficios.md`).

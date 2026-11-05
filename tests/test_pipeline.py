@@ -42,7 +42,8 @@ def test_beneficios(ambiente):
     assert b.loc["1008", "situacao"] == "BENEFICIO_NAO_APROVEITADO"  # banana (Anexo XV) cadastrada no padrão
     assert b.loc["1009", "situacao"] in ("BENEFICIO_SEM_LASTRO", "REDUCAO_INCOERENTE")
     assert b.loc["1005", "situacao"] == "OK_PADRAO"
-    assert b.loc["1006", "categoria_is"] == "Bebidas Açucaradas" and b.loc["1010", "categoria_is"] == "Produtos fumígenos"
+    assert b.loc["1006", "categoria_is"] == "Bebidas Açucaradas" and b.loc["1010", "categoria_is"] == "Cigarros e cigarrilhas"
+    assert b.loc["1006", "aliquota_is"] == pytest.approx(0.026) and b.loc["1010", "aliquota_is"] == pytest.approx(0.667)   # MP 1.399/2026
     assert b.loc["1001", "grupo"] == "Alíquota Zero"
 
 
@@ -162,6 +163,24 @@ def test_tarefas_painel(tmp_path):
     doc_saidas = next(i["doc_id"] for i in itens if i["tipos"] == ["saidas"])
     documentos.remover(pasta, doc_saidas)
     assert not documentos.resumo_meses(pasta).query("tipo == 'saidas'").shape[0]
+
+
+def test_imposto_seletivo_mp_1399():
+    """MP 1.399/2026: alíquota final (inicial × fator) por NCM, exceções e início em 02/02/2027 (janeiro sem IS e com IPI)."""
+    from simulador.beneficios import classificar_is
+    from simulador.simulacao import calcular_ano
+    cfg = Configuracao()
+    ncm = pd.Series(["22030000", "22042100", "22041000", "22084000", "22082000", "24022000", "24031900", "88026000", "88023000", "89033200", "22029900"])
+    cat, aliq = classificar_is(ncm, pd.Series([""] * len(ncm)), cfg.imposto_seletivo())
+    assert aliq.round(4).tolist() == [0.042, 0.16, 0.08, 0.2, 0.24, 0.667, 0.375, 0.0, 0.068, 0.12, 0.0]
+    assert cat[7] == "" and cat[10] == ""                     # 8802.60.00 e 2202.99.00 fora do IS
+    p = cfg.parametros_anos().set_index("ano")
+    assert p.loc[2027, "is_mes_inicio"] == 2 and p.loc[2028, "is_mes_inicio"] == 1
+    b = pd.DataFrame(dict(red=[0.0, 0.0], rb=[100.0, 100.0], di=[0.0, 0.0], dp=[0.0, 0.0], dpc=[0.0, 0.0], rl=[100.0, 100.0], cliq=[50.0, 50.0],
+                          pcnc=[0.0, 0.0], ci=[0.0, 0.0], cpc=[0.0, 0.0], ipi=[5.0, 5.0], aliquota_is=[0.1, 0.1], mes_venda=[1, 2]))
+    r27, r28 = calcular_ano(b, p.loc[2027]), calcular_ano(b, p.loc[2028])
+    assert r27["imposto_seletivo"].tolist() == [0.0, 5.0] and r27["ipi_custo"].tolist() == [5.0, 0.0]   # janeiro: IPI; fevereiro: IS
+    assert r28["imposto_seletivo"].tolist() == [5.0, 5.0] and r28["ipi_custo"].tolist() == [0.0, 0.0]
 
 
 def test_excluir_item_da_simulacao(tmp_path):

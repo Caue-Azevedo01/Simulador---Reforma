@@ -29,6 +29,8 @@ class Configuracao:
         df = _csv("parametros_anos.csv", self.pasta)
         for c in ["cbs", "ibs", "fator_icms", "pis_cofins_vigente", "ipi_vigente", "teste_compensavel", "is_vigente"]:
             df[c] = _num(df[c])
+        # mês do ano em que o IS começa (2027: fevereiro, MP 1.399/2026); antes dele, sem IS e com IPI nos produtos do IS
+        df["is_mes_inicio"] = _num(df["is_mes_inicio"]).clip(lower=1).astype(int) if "is_mes_inicio" in df else 1
         df["ano"] = df["ano"].astype(int)
         return df.sort_values("ano").reset_index(drop=True)
 

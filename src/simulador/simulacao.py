@@ -52,12 +52,19 @@ def _prepara_base(b: pd.DataFrame) -> pd.DataFrame:
     b["ncm"] = b["ncm"].where(b["ncm"].fillna("") != "", b["ncm_venda"])
     b["capitulo"] = b["ncm"].fillna("").str[:2]
     b["categoria_is"] = b["categoria_is"].fillna(""); b["aliquota_is"] = b["aliquota_is"].fillna(0.0)
+    p = b["periodo"].fillna("").astype(str)          # mês da venda (1–12); sem mês válido = 13 (o ano todo)
+    b["mes_venda"] = pd.to_numeric(p.str[5:7].where(p.str.fullmatch(r"\d{4}-\d{2}"), "13"), errors="coerce").fillna(13).astype("int8")
     return b
 
 
 def calcular_ano(b: pd.DataFrame, p: pd.Series) -> dict[str, np.ndarray]:
     red = b["red"].to_numpy(float); rb = b["rb"].to_numpy(float)
     teste = p["teste_compensavel"]; f = p["fator_icms"]; pc = p["pis_cofins_vigente"]; ip = p["ipi_vigente"]; isf = p["is_vigente"]
+    inicio = int(p.get("is_mes_inicio", 1) or 1)
+    if isf and inicio > 1 and "mes_venda" in b:      # IS começa no meio do ano (2027: fevereiro); antes, o IPI dos produtos do IS continua
+        antes = b["mes_venda"].to_numpy() < inicio
+        isf = np.where(antes, 0.0, isf)
+        ip = np.where(antes & (b["aliquota_is"].to_numpy(float) > 0), 1.0, ip)
     ac = p["cbs"] * (1 - red) * (1 - teste); ai = p["ibs"] * (1 - red) * (1 - teste)
     di, dpc, dp = b["di"].to_numpy(float), b["dpc"].to_numpy(float), b["dp"].to_numpy(float)
     icmsd, pcd, ipis = di * f, dpc * pc, dp * ip
