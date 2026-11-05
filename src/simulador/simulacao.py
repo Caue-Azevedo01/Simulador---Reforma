@@ -27,7 +27,7 @@ from .custo import calcular_custos
 
 SOMAS = ["receita_bruta", "icms_debito", "pis_cofins_debito", "ipi_debito", "cbs_debito", "ibs_debito", "receita_liquida", "custo_compra", "ipi_custo",
          "imposto_seletivo", "cmv", "icms_credito", "pis_cofins_credito", "cbs_credito", "ibs_credito", "tributo_recolher", "lucro_bruto",
-         "receita_req_preco", "cbs_ibs_teste"]
+         "receita_req_preco", "receita_req_margem", "cbs_ibs_teste"]
 
 
 COLS_VENDA = """s.id, s.loja, s.periodo, s.uf, s.item, s.descricao, s.ncm AS ncm_venda, s.quantidade, s.receita_bruta AS rb, s.icms AS di,
@@ -85,9 +85,16 @@ def calcular_ano(b: pd.DataFrame, p: pd.Series) -> dict[str, np.ndarray]:
     lb25 = b["rl"].to_numpy(float) - (cliq + pcnc + b["ipi"].to_numpy(float))
     por_dentro = np.divide(1.0, 1 - t, out=np.zeros_like(t), where=(1 - t) > 0)     # ICMS >= base (dado atípico): sem fórmula
     rb_req = np.where((1 - t) > 0, (cmv + lb25) * (por_dentro + ac + ai) + dpc * pc, rb)
+    # preço para manter a MARGEM de 2025 (lucro bruto ÷ receita bruta): com D = 1/(1−t) + aCBS + aIBS, a receita líquida é (P − PIS/COFINS)/D,
+    # e (P − c0)/D − CMV = m0·P  =>  P = (CMV·D + c0) / (1 − m0·D). Margem tão alta que 1 − m0·D ~ 0 (dado atípico): vale o preço do lucro.
+    D = por_dentro + ac + ai
+    m0 = np.divide(lb25, rb, out=np.zeros_like(rb), where=rb > 0)
+    den = 1 - m0 * D
+    ok = ((1 - t) > 0) & (rb > 0) & (den > 0.05)
+    rb_marg = np.where(ok, (cmv * D + dpc * pc) / np.where(ok, den, 1.0), rb_req)
     return dict(receita_bruta=rb, icms_debito=icmsd, pis_cofins_debito=pcd, ipi_debito=ipis, cbs_debito=cbsd, ibs_debito=ibsd, receita_liquida=V,
                 custo_compra=custo, ipi_custo=ipic, imposto_seletivo=isv, cmv=cmv, icms_credito=icc, pis_cofins_credito=pcc, cbs_credito=cbsc,
-                ibs_credito=ibsc, tributo_recolher=rec, lucro_bruto=lb, receita_req_preco=rb_req,
+                ibs_credito=ibsc, tributo_recolher=rec, lucro_bruto=lb, receita_req_preco=rb_req, receita_req_margem=rb_marg,
                 cbs_ibs_teste=(p["cbs"] + p["ibs"]) * (1 - red) * teste * V, aliq_cbs=ac, aliq_ibs=ai)
 
 
@@ -115,6 +122,7 @@ def _indicadores(agg: pd.DataFrame, ano_base: int) -> pd.DataFrame:
     agg["carga_liquida"] = agg["tributo_recolher"] / agg["receita_bruta"].replace(0, np.nan)
     agg["carga_com_is"] = (agg["tributo_recolher"] + agg["imposto_seletivo"]) / agg["receita_bruta"].replace(0, np.nan)
     agg["variacao_teorica_preco"] = agg["receita_req_preco"] / agg["receita_bruta"].replace(0, np.nan) - 1
+    agg["variacao_preco_margem"] = agg["receita_req_margem"] / agg["receita_bruta"].replace(0, np.nan) - 1   # p/ manter a margem do ano-base
     base25 = agg[agg["ano"] == ano_base].set_index(["dimensao", "chave"])["lucro_bruto"]
     agg["variacao_lucro_vs_base"] = agg["lucro_bruto"] - pd.MultiIndex.from_frame(agg[["dimensao", "chave"]]).map(base25).values
     return agg
@@ -176,6 +184,8 @@ def atualizar_itens(con, cfg: Configuracao, antes: pd.DataFrame, depois: pd.Data
     params = cfg.parametros_anos()
     somas = ["linhas"] + SOMAS
     agg = banco.ler(con, "SELECT * FROM resultado_agregado")
+    if any(c not in agg.columns for c in somas):
+        raise RuntimeError("o resultado é de uma versão anterior do simulador – clique em Processar para refazê-lo.")
     partes = [agg[["dimensao", "chave", "ano"] + somas]]
     for k, (sinal, ben) in enumerate(((-1, antes), (1, depois))):
         cols = ben[["item"] + list(COLS_BENEFICIO)].drop_duplicates("item").rename(columns=COLS_BENEFICIO)

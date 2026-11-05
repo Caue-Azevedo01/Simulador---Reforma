@@ -387,6 +387,10 @@ def _revisar(pasta: Path) -> int:
     con = abrir_resultado(pasta)
     try:
         passo(5, "Reaplicando o enquadramento dos itens…")
+        cols = {r[1] for r in con.execute("PRAGMA table_info(resultado_agregado)")}
+        if "receita_req_margem" not in cols:          # resultado de versão anterior (sem o preço p/ manter a margem)
+            print("ERRO: VERSAO – o resultado é de uma versão anterior do simulador: clique em Processar (as revisões salvas são aplicadas).")
+            return 9
         antes = banco.ler(con, "SELECT * FROM beneficios")
         if banco.existe(con, "itens_excluidos"):     # item restaurado depois de excluído no processamento: não tem custo calculado
             rest = [r[0] for r in con.execute("SELECT item FROM itens_excluidos WHERE ativo = 0").fetchall()]

@@ -18,7 +18,8 @@ DIMENSOES = [("grupo", "Por grupo", "Grupo (cClassTrib)"), ("capitulo", "Por tip
 COLUNAS_ANO = [("receita_bruta", "Receita bruta"), ("receita_liquida", "Receita líquida"), ("cmv", "CMV"), ("lucro_bruto", "Lucro bruto"),
                ("margem_bruta", "Margem bruta"), ("tributo_recolher", "Tributo a recolher"), ("imposto_seletivo", "Imposto Seletivo"),
                ("carga_com_is", "Carga c/ IS (% receita)"), ("variacao_lucro_vs_base", "Variação do lucro vs ano-base"),
-               ("variacao_teorica_preco", "Variação de preço p/ manter o lucro")]
+               ("variacao_teorica_preco", "Variação de preço p/ manter o lucro"),
+               ("variacao_preco_margem", "Variação de preço p/ manter a margem")]
 COLUNAS_BENEFICIOS = {"item": "Código do Item", "descricao": "Descrição", "ncm": "NCM", "faturamento": "Faturamento",
                       "descricao_situacao": "Situação", "mensagem": "O que revisar", "cclasstrib_informado": "cClassTrib do cadastro",
                       "cclasstrib_regra": "cClassTrib previsto p/ NCM", "cclasstrib_final": "cClassTrib simulado", "grupo": "Grupo",
@@ -28,7 +29,7 @@ PERCENTUAIS = ("Margem", "Carga", "Variação de preço", "Redução", "Alíquot
 
 
 def _por_dimensao(con, dim: str, rotulo: str) -> pd.DataFrame:
-    d = banco.ler(con, "SELECT chave, descricao, ano, receita_bruta, lucro_bruto, margem_bruta, carga_com_is FROM resultado_agregado WHERE dimensao=?", (dim,))
+    d = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao=?", (dim,))
     if d.empty:
         return d
     a0, a1 = int(d["ano"].min()), int(d["ano"].max())
@@ -43,6 +44,10 @@ def _por_dimensao(con, dim: str, rotulo: str) -> pd.DataFrame:
     out[f"Carga c/ IS {a0}"] = base["carga_com_is"].reindex(lb.index).values
     out[f"Carga c/ IS {a1}"] = fim["carga_com_is"].reindex(lb.index).values
     out[f"Variação do lucro {a1} x {a0}"] = (lb[a1] - lb[a0]).values
+    if "variacao_preco_margem" in d:      # quanto o preço precisa subir (ou pode cair) para manter a margem do ano-base, ano a ano
+        vm = d.pivot_table(index="chave", columns="ano", values="variacao_preco_margem", aggfunc="first")
+        for ano in [a for a in vm.columns if a > a0]:
+            out[f"Variação de preço p/ manter a margem {ano}"] = vm[ano].reindex(lb.index).values
     if not out["Descrição"].astype(bool).any():
         out = out.drop(columns="Descrição")
     if dim == "item" and banco.existe(con, "beneficios"):   # identificação do item: NCM, tipo mercadológico, enquadramento e IS
@@ -51,7 +56,90 @@ def _por_dimensao(con, dim: str, rotulo: str) -> pd.DataFrame:
                               "Grupo": ben["grupo"], "Categoria do IS": ben["categoria_is"]}).reindex(out[rotulo].values)
         for k, c in enumerate(ident.columns):
             out.insert(2 + k, c, ident[c].fillna("").values)
+    if dim == "item":
+        out["Por que a margem é negativa"] = motivos_margem_negativa(con, d, out[rotulo].values, a0)
     return out.sort_values(rotulo) if dim == "periodo" else out.sort_values(f"Receita bruta {a0}", ascending=False)
+
+
+def _rs(v: float) -> str:
+    return f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def motivos_margem_negativa(con, agg_item: pd.DataFrame, itens, a0: int) -> np.ndarray:
+    """Explicação, item a item, de lucro bruto negativo (no ano-base ou na projeção). Vazio quando o lucro é positivo em todos os anos.
+
+    Ano-base: compara o preço médio de venda com o custo médio de compra por unidade (com os tributos da nota). Custo acima do preço
+    indica, em geral, unidade diferente entre compra e venda (caixa × unidade, kg × un) ou custo de outro mês/da média da empresa.
+    Custo abaixo do preço com lucro negativo: os tributos da venda (ICMS, PIS/COFINS) menos os créditos da compra consomem o spread.
+    Projeção: o que muda em relação ao ano-base (IS sem crédito, CBS/IBS sobre o preço mantido maior que os tributos atuais).
+    """
+    v = banco.ler(con, """SELECT s.item, SUM(s.quantidade) AS q, SUM(s.receita_bruta) AS rb, SUM(s.icms) AS icms, SUM(s.pis_cofins) AS pc,
+                                 SUM(c.cliq) AS cliq, SUM(c.ci) AS ci, SUM(c.ipi) AS ipi, SUM(c.pcnc) AS pcnc, SUM(c.cpc) AS cpc
+                          FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id WHERE c.com_custo = 1 GROUP BY s.item""").set_index("item")
+    st = banco.ler(con, """SELECT s.item, c.status_custo, SUM(s.receita_bruta) AS rb FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id
+                           WHERE c.com_custo = 1 GROUP BY s.item, c.status_custo""")
+    origem = st.sort_values("rb", ascending=False).drop_duplicates("item").set_index("item")["status_custo"] if len(st) else pd.Series(dtype=str)
+    a = agg_item.set_index(["chave", "ano"])
+    lbw = agg_item.pivot_table(index="chave", columns="ano", values="lucro_bruto", aggfunc="sum")
+    com_neg = set(lbw.index[(lbw < -0.005).any(axis=1)])        # só esses itens precisam de explicação
+    out = []
+    for item in itens:
+        if item not in com_neg or item not in v.index:
+            out.append(""); continue
+        lbs = {int(ano): float(x) for ano, x in lbw.loc[item].items() if pd.notna(x)}
+        neg = [ano for ano, x in lbs.items() if x < -0.005]
+        x = v.loc[item]
+        q = float(x["q"] or 0)
+        bruto = float(x["cliq"] + x["ci"] + x["ipi"] + x["pcnc"] + x["cpc"])        # compra com os tributos da nota
+        orig = str(origem.get(item, ""))
+        partes = []
+        if a0 in neg:
+            if q > 0 and bruto >= float(x["rb"]):
+                pv, pc_ = float(x["rb"]) / q, bruto / q
+                vezes = pc_ / pv if pv > 0 else 0
+                txt = f"Custo médio de compra ({_rs(pc_)}/un) maior que o preço médio de venda ({_rs(pv)}/un)"
+                if vezes >= 2.5:
+                    txt += f": {vezes:.0f}× o preço – provável unidade diferente entre compra e venda (caixa/fardo × unidade, kg × un)"
+                elif orig and "mês da venda" not in orig:
+                    txt += " – o custo veio de outra referência (outro mês ou média da empresa)"
+                else:
+                    txt += " – venda abaixo do custo (promoção, item de atração, perda) ou diferença de embalagem entre compra e venda"
+                txt += f". Origem do custo: {orig}." if orig else "."
+                partes.append(txt + " Conferir a quantidade/unidade das notas de compra do item.")
+            else:
+                spread = float(x["rb"]) - bruto
+                icms_l, pc_l = float(x["icms"] - x["ci"]), float(x["pc"] - x["cpc"])
+                motivo = []
+                if icms_l > 0:
+                    motivo.append(f"ICMS da venda {_rs(float(x['icms']))} − crédito da compra {_rs(float(x['ci']))}")
+                if pc_l > 0:
+                    motivo.append(f"PIS/COFINS da venda {_rs(float(x['pc']))} − crédito {_rs(float(x['cpc']))}")
+                if float(x["pcnc"]) > 0:
+                    motivo.append(f"PIS/COFINS sem crédito no custo {_rs(float(x['pcnc']))}")
+                txt = (f"Preço de venda maior que a compra (spread {_rs(spread)} no ano), mas os tributos consomem o spread: "
+                       + "; ".join(motivo) if motivo else f"Spread de {_rs(spread)} no ano não cobre os tributos não recuperados")
+                if float(x["ci"]) < 0.3 * float(x["icms"]) and float(x["icms"]) > 0:
+                    txt += ". A compra quase não gera crédito de ICMS (ST, isenta ou de fornecedor do Simples) e a venda é tributada"
+                partes.append(txt + f". Origem do custo: {orig}." if orig else txt + ".")
+        proj = [ano for ano in neg if ano > a0]
+        if proj and a0 not in neg:
+            f = proj[0]
+            r0, rf = a.loc[(item, a0)], a.loc[(item, f)]
+            txt = f"Lucro positivo em {a0} ({_rs(lbs[a0])}), negativo a partir de {f} ({_rs(lbs[f])}) com o preço mantido"
+            causas = []
+            if float(rf["imposto_seletivo"]) > 0:
+                causas.append(f"Imposto Seletivo de {_rs(float(rf['imposto_seletivo']))} entra no custo sem crédito")
+            dv = float(rf["receita_liquida"] - r0["receita_liquida"])
+            if dv < 0:
+                causas.append(f"a receita líquida cai {_rs(-dv)} (CBS/IBS por fora sobre o mesmo preço)")
+            dc = float(rf["cmv"] - r0["cmv"]) - float(rf["imposto_seletivo"])
+            if dc > 0.005:
+                causas.append(f"o CMV sobe {_rs(dc)}")
+            partes.append(txt + (": " + "; ".join(causas) if causas else "") + ".")
+        elif proj:
+            partes.append(f"Também negativo na projeção ({', '.join(str(p) for p in proj[:3])}{'…' if len(proj) > 3 else ''}).")
+        out.append(" ".join(partes))
+    return np.array(out, dtype=object)
 
 
 def _escreve(wb, ws, df: pd.DataFrame, lin: int, fmt: dict, titulo: str = "") -> int:
@@ -95,8 +183,8 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
         ws.write(3, j, int(ano), fmt["hd"]); ws.set_column(j, j, 16)
     for i, (col, rot) in enumerate(COLUNAS_ANO, 4):
         ws.write(i, 0, rot, fmt["lin"])
-        f = fmt["pct"] if col in ("margem_bruta", "carga_com_is", "variacao_teorica_preco") else fmt["rs"]
-        for j, v in enumerate(tot[col], 1):
+        f = fmt["pct"] if col in ("margem_bruta", "carga_com_is", "variacao_teorica_preco", "variacao_preco_margem") else fmt["rs"]
+        for j, v in enumerate(tot[col] if col in tot else [None] * len(tot), 1):
             ws.write(i, j, None if pd.isna(v) else float(v), f)
     n = len(tot)
     if n:
@@ -160,10 +248,19 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
         _escreve(wb, ws, cus, 0, fmt)
     par = cfg.parametros_anos().rename(columns={"ano": "Ano", "cbs": "CBS", "ibs": "IBS", "fator_icms": "Fator ICMS", "pis_cofins_vigente": "PIS/COFINS vigente",
                                                 "ipi_vigente": "IPI vigente", "teste_compensavel": "Teste compensável", "is_vigente": "IS vigente",
-                                                "observacao": "Observação"})
+                                                "is_mes_inicio": "Mês de início do IS", "observacao": "Observação"})
     ws = wb.add_worksheet("Premissas")
     ws.write(0, 0, "Cronograma da transição usado na simulação (config/parametros_anos.csv)", fmt["tit"])
-    _escreve(wb, ws, par, 2, fmt)
+    lin = _escreve(wb, ws, par, 2, fmt)
+    isel = cfg.imposto_seletivo()
+    isel = isel[[c for c in ("categoria", "valores", "excluir_ncm", "aliquota_inicial", "fator", "aliquota", "observacao") if c in isel]].rename(
+        columns={"categoria": "Categoria", "valores": "NCM (prefixos)", "excluir_ncm": "Exceto NCM", "aliquota_inicial": "Alíquota inicial",
+                 "fator": "Fator de conversão", "aliquota": "Alíquota IS", "observacao": "Base legal / observação"})
+    for c in ("Alíquota inicial", "Fator de conversão"):
+        if c in isel:
+            isel[c] = pd.to_numeric(isel[c].astype(str).str.replace(",", "."), errors="coerce")
+    _escreve(wb, ws, isel, lin + 1, fmt, "Imposto Seletivo – MP 1.399/2026 (config/imposto_seletivo.csv): alíquota = inicial × fator; "
+                                            "efeitos a partir de 02/02/2027")
     wb.close()
     return destino
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
@@ -256,7 +257,8 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
     un_txt = {"R$/mês": "por mês", "R$/mês (média)": "média mensal", "R$/ano": "por ano"}.get(un, "no período")
     agg = banco.ler(con, "SELECT * FROM resultado_agregado")
     for c in agg.columns:
-        if c not in ("dimensao", "chave", "ano", "linhas", "descricao", "margem_bruta", "carga_liquida", "carga_com_is", "variacao_teorica_preco"):
+        if c not in ("dimensao", "chave", "ano", "linhas", "descricao", "margem_bruta", "carga_liquida", "carga_com_is", "variacao_teorica_preco",
+                     "variacao_preco_margem"):
             agg[c] = agg[c] * fator
     tot = agg[agg["dimensao"] == "total"].set_index("ano").sort_index()
     anos = list(tot.index); a0, a1 = anos[0], anos[-1]
@@ -277,11 +279,38 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
     lin = []
     for _, p in par.iterrows():
         lin.append([str(int(p["ano"])), pp(p["cbs"], 2), pp(p["ibs"], 2), pp(p["cbs"] + p["ibs"], 2), pp(p["fator_icms"], 0),
-                    "Sim" if p["pis_cofins_vigente"] else "Não", "Sim" if p["ipi_vigente"] else "Não", "Sim" if p["is_vigente"] else "Não"])
+                    "Sim" if p["pis_cofins_vigente"] else "Não", "Sim" if p["ipi_vigente"] else "Não",
+                    ("Não" if not p["is_vigente"] else (f"Sim, desde {MESES[int(p['is_mes_inicio']) - 1][:3]}" if int(p["is_mes_inicio"]) > 1 else "Sim"))])
     d.tabela(s, 0.6, 1.9, 12.1, 4.35, ["Ano", "CBS", "IBS", "CBS + IBS", "ICMS (fator)", "PIS/COFINS", "IPI", "Imposto Seletivo"], lin,
              [1.3, 1.5, 1.5, 1.6, 1.6, 1.5, 1.4, 1.7], destaque=lambda i: int(par.iloc[i]["ano"]) in (acrit, a1))
     d.tb(s, 0.6, 6.4, 12.1, 0.55, "Reduções: 60% (Anexos IV, VII, VIII e IX) e alíquota zero (Anexos I e XV) aplicadas por cClassTrib. "
-         "Alíquotas de referência e do IS ainda dependem de definição (Senado / lei ordinária).", size=12, color=GOLD, bold=True)
+         "CBS de referência 11,3% (TCU). Imposto Seletivo pela MP 1.399/2026 a partir de 02/02/2027 (próximo slide).", size=12, color=GOLD, bold=True)
+
+    # ---------------------------------------------------------------- premissas: Imposto Seletivo
+    isel = cfg.imposto_seletivo()
+    cis0 = agg[(agg["dimensao"] == "categoria_is") & (agg["ano"] == a0) & (agg["chave"] != "Fora do IS")].set_index("chave")["receita_bruta"]
+    s = d.slide("Premissas da simulação", "Imposto Seletivo: alíquotas da MP 1.399/2026, a partir de 02/02/2027",
+                "Alíquota do IS = alíquota inicial × fator de conversão (Anexos IV e V) – categorias com venda na base do cliente")
+    tem = isel[isel["categoria"].isin(cis0.index)].copy()
+    tem["receita"] = tem["categoria"].map(cis0)
+    tem = tem.sort_values("receita", ascending=False) if len(tem) else isel.head(8).assign(receita=0.0)
+    num = lambda x: float(str(x).replace(",", ".") or 0)
+    casas = lambda a: 0 if abs(a * 100 - round(a * 100)) < 1e-9 else (1 if abs(a * 1000 - round(a * 1000)) < 1e-9 else 2)
+    lin = [[r_.categoria, curto(str(r_.valores).replace(",", ", "), 26), pp(num(r_.aliquota_inicial), casas(num(r_.aliquota_inicial))),
+            br(num(r_.fator), 2), pp(r_.aliquota, casas(r_.aliquota)), mi(r_.receita) if r_.receita else "–"]
+           for r_ in tem.head(9).itertuples()]
+    rh = 0.42 if len(lin) <= 6 else 0.34
+    d.tabela(s, 0.6, 1.9, 8.4, rh * (len(lin) + 1), ["Categoria", "NCM", "Inicial", "Fator", "Alíquota IS", f"Receita {a0}"], lin,
+             [2.75, 1.85, 0.85, 0.75, 1.0, 1.2], size=11 if len(lin) <= 6 else 10)
+    regras = [("Início", "02/02/2027 (noventena). Em janeiro de 2027 não há IS e o IPI desses produtos continua."),
+              ("Base no modelo", "custo de compra: o IS é pago pelo fabricante e chega embutido no preço, sem crédito."),
+              ("2028 em diante", "alíquotas de 2027 mantidas por hipótese, até a lei (projeto até 31/05/2027)."),
+              ("Não simulado", "parcela específica dos cigarros (R$ 3,50/vintena) e ajustes de veículos.")]
+    for i, (t_, x_) in enumerate(regras):
+        y = 1.9 + i * 1.12
+        d.box(s, 9.25, y, 3.5, 1.0, LIGHT)
+        d.tb(s, 9.4, y + 0.06, 3.25, 0.9, [[(t_ + ": ", {"bold": True, "color": NAVY}), (x_, {})]], size=11)
+    d.tb(s, 0.6, 6.45, 8.4, 0.4, "Tabela completa (todas as categorias e NCM) na aba “Premissas” da planilha.", size=10, italic=True, color=MUTED)
 
     # ---------------------------------------------------------------- premissas: legislação x hipóteses
     t0 = tot.loc[a0]
@@ -294,9 +323,10 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
               ["PIS + COFINS", pp(t0["pis_cofins_debito"] / rb, 2), pp(t0["pis_cofins_credito"] / compra, 2)],
               ["IPI (custo)", "–", pp(t0["ipi_custo"] / compra, 2)]], [2.8, 1.6, 1.6])
     d.tb(s, 0.6, 4.6, 6.0, 1.9, [[("Lei aprovada: ", {"bold": True, "color": NAVY}),
-                                 ("EC 132/2023 e LC 214/2025 – transição, reduções de 60% e alíquota zero por cClassTrib, lista do Imposto Seletivo (Anexo XVII). ", {})],
+                                 ("EC 132/2023 e LC 214/2025 – transição, reduções de 60% e alíquota zero por cClassTrib; MP 1.399/2026 – "
+                                  "alíquotas do Imposto Seletivo de 2027. ", {})],
                                 [("Ainda a definir: ", {"bold": True, "color": RED}),
-                                 ("alíquotas de referência de CBS/IBS (Senado) e alíquotas do Imposto Seletivo (lei ordinária).", {})]], size=12)
+                                 ("alíquota de referência do IBS (Senado) e alíquotas do Imposto Seletivo a partir de 2028 (lei).", {})]], size=12)
     hip = [("Preço ao consumidor constante", "mede o tamanho do efeito; não é previsão de preço."),
            ("Volume e mix constantes", "sem elasticidade de demanda."),
            ("Custo de compra líquido constante", "o fornecedor mantém o preço líquido de tributos; o IPI sai em 2027."),
@@ -472,6 +502,31 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         d.tabela(s, 8.2, 1.85, 4.6, 4.6, ["Tipo", "Receita", f"Mg {a0}", f"Mg {acrit}", f"Mg {a1}"], lin, [1.9, 0.9, 0.6, 0.6, 0.6], size=9,
                  cores=lambda i, j: RED if j == 3 and lin[i][3] != "–" and float(lin[i][3].rstrip("%").replace(".", "").replace(",", ".")) < 0 else None)
         d.tb(s, 8.2, 6.5, 4.6, 0.45, "Abertura completa na aba “Por tipo mercadológico” da planilha.", size=10, italic=True, color=MUTED)
+
+        # ------------------------------------------------------------ preço para manter a margem do ano-base
+        if "variacao_preco_margem" in agg:
+            vm = lambda dim, ano: agg[(agg["dimensao"] == dim) & (agg["ano"] == ano)].set_index("chave")["variacao_preco_margem"]
+            top8 = list(b0.sort_values("receita_bruta", ascending=False).head(10).index)
+            vc, v1 = vm("capitulo", acrit).reindex(top8), vm("capitulo", a1).reindex(top8)
+            ordem = v1.sort_values().index
+            s = d.slide("Resultados por tipo mercadológico", f"Quanto o preço precisa variar para manter a margem de {a0}",
+                        f"Variação teórica do preço ao consumidor que preserva a margem bruta de {a0} – 10 maiores tipos mercadológicos e visões gerais")
+            rot = [f"{c} – {curto(b0.loc[c, 'descricao'], 30)}" for c in ordem]
+            ch = d.grafico(s, XL_CHART_TYPE.BAR_CLUSTERED, 0.4, 1.8, 7.6, 5.0, rot,
+                           {str(acrit): (vc.reindex(ordem)).values, str(a1): (v1.reindex(ordem)).values}, fmt="+0.0%;-0.0%", cores=[GOLD, NAVY])
+            ch.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW
+            tg = vm("total", acrit), vm("total", a1)
+            gr_c, gr_1 = vm("grupo", acrit), vm("grupo", a1)
+            is_c, is_1 = vm("categoria_is", acrit), vm("categoria_is", a1)
+            lin = [["Empresa (total)", sg(float(tg[0].iloc[0])), sg(float(tg[1].iloc[0]))]]
+            lin += [[g, sg(float(gr_c.get(g, np.nan))), sg(float(gr_1.get(g, np.nan)))] for g in gr_1.index]
+            cis_top = [k for k in cis0.sort_values(ascending=False).index[:4] if k in is_1.index]
+            lin += [[curto(f"IS – {k}", 30), sg(float(is_c.get(k, np.nan))), sg(float(is_1.get(k, np.nan)))] for k in cis_top]
+            d.tabela(s, 8.2, 1.85, 4.6, 0.38 * (len(lin) + 1), ["Visão", str(acrit), str(a1)], lin, [2.6, 1.0, 1.0], size=10,
+                     destaque=lambda i: i == 0, cores=lambda i, j: (RED if lin[i][j].startswith("+") else GREEN) if j else None)
+            d.tb(s, 8.2, min(1.95 + 0.38 * (len(lin) + 1), 6.0), 4.6, 0.85,
+                 "Positivo = aumento necessário; negativo = há espaço para reduzir o preço sem perder margem. Todas as visões, ano a ano, "
+                 "nas abas da planilha (coluna “Variação de preço p/ manter a margem”).", size=10, italic=True, color=MUTED)
 
     # ---------------------------------------------------------------- UF
     uf = agg[(agg["dimensao"] == "uf") & (agg["chave"] != "N/I")]
