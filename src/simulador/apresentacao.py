@@ -21,7 +21,7 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Pt
 
 from . import banco
-from .analises import EFEITOS, ano_comparacao, ponte_margem, separa_categoria
+from .analises import DISCLAIMER_ELASTICIDADE, EFEITOS, ano_comparacao, ponte_margem, separa_categoria, share_categorias
 from .beneficios import SITUACOES_OK
 from .config import Configuracao
 
@@ -606,6 +606,32 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
     d.tb(s, 8.1, min(2.45 + 0.42 * (len(lin) + 1), 5.6), 4.7, 1.3,
          "Alíquota = PIS/COFINS sai e CBS/IBS entra sobre o mesmo preço: negativo = aumento de carga (alíquota padrão); positivo = redução "
          "(alíquota zero e redução de 60%). IPI: fim do IPI no custo. IS: Imposto Seletivo sem crédito.", size=10, italic=True, color=MUTED)
+
+    # ---------------------------------------------------------------- disclaimer de elasticidade + share de vendas por categoria
+    shc = share_categorias(agg, a0, F)
+    if len(shc):
+        s = d.slide("Resultados da simulação", "Disclaimer: elasticidade não considerada – preço, volume e mix estáticos",
+                    f"Os resultados não incluem reação da demanda; o share de vendas por categoria de {a0} é mantido em todos os anos")
+        for i, (tit, txt) in enumerate(DISCLAIMER_ELASTICIDADE):
+            y = 1.95 + i * 1.18
+            d.box(s, 0.6, y, 5.6, 1.06, GOLD_L if i == 0 else LIGHT)
+            d.circ(s, 0.75, y + 0.28, 0.48, GOLD, str(i + 1), size=13)
+            d.tb(s, 1.4, y + 0.06, 4.7, 0.96, [[(tit, {"bold": True, "color": NAVY, "size": 13})], [(txt.format(a0=a0), {"size": 10})]], size=11)
+        top = shc.head(10)
+        resto = shc.iloc[10:]
+        lin = [[f"{r_.chave} – {curto(r_.descricao, 24)}", pp(r_.share), pp(r_.share_acumulado), pp(r_.margem_0), pp(r_.margem_1),
+                sg(r_.variacao_preco_margem), pp(r_.share_is, 0) if r_.share_is >= 0.005 else "–"] for r_ in top.itertuples()]
+        if len(resto):
+            rr = resto["receita_bruta"].sum()
+            lin.append([f"Demais ({len(resto)} categorias)", pp(rr / shc["receita_bruta"].sum()), "100,0%",
+                        pp((resto["margem_0"] * resto["receita_bruta"]).sum() / rr), pp((resto["margem_1"] * resto["receita_bruta"]).sum() / rr), "", ""])
+        d.tb(s, 6.45, 1.9, 6.35, 0.35, f"Share de vendas por categoria ({a0}, mantido na projeção)", size=13, bold=True, color=NAVY)
+        d.tabela(s, 6.45, 2.3, 6.35, 0.36 * (len(lin) + 1), ["Categoria", "Share", "Acum.", f"Mg {a0}", f"Mg {F}", "Preço p/ mg", "% no IS"], lin,
+                 [2.35, 0.65, 0.65, 0.65, 0.65, 0.8, 0.6], size=9, destaque=lambda i: lin[i][0].startswith("Demais"),
+                 cores=lambda i, j: (RED if lin[i][j].startswith("+") else (GREEN if lin[i][j].startswith("−") else None)) if j == 5 else None)
+        d.tb(s, 6.45, min(2.4 + 0.36 * (len(lin) + 1), 6.55), 6.35, 0.4, f"Preço p/ mg = variação de preço em {F} para manter a margem de {a0}, "
+             "com volume constante. % no IS = parte da receita da categoria sujeita ao Imposto Seletivo. Todas as categorias na aba "
+             "“Share e elasticidade”.", size=9, italic=True, color=MUTED)
 
     # ---------------------------------------------------------------- margem por grupo + preço
     g = agg[agg["dimensao"] == "grupo"]

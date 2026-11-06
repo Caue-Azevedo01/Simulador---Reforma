@@ -8,7 +8,7 @@ import pandas as pd
 import xlsxwriter
 
 from . import banco
-from .analises import EFEITOS, ano_comparacao, ponte_margem, separa_categoria
+from .analises import DISCLAIMER_ELASTICIDADE, EFEITOS, ano_comparacao, ponte_margem, separa_categoria, share_categorias
 from .config import Configuracao
 from .exportacao import tabela
 
@@ -274,6 +274,26 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
             if len(df):
                 lin = _escreve(wb, ws, df, lin, fmt, titulo)
         ws.freeze_panes(4, 1)
+
+    # ---- share de vendas por categoria e disclaimer de elasticidade
+    agg_c = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao IN ('capitulo', 'categoria_tratamento')")
+    if len(agg_c):
+        a0 = int(agg_c["ano"].min()); a1 = ano_comparacao(cfg, agg_c["ano"].unique())
+        shc = share_categorias(agg_c, a0, a1)
+        ws = wb.add_worksheet("Share e elasticidade")
+        ws.write(0, 0, "Disclaimer: elasticidade não considerada – preço, volume e share de vendas por categoria estáticos", fmt["tit"])
+        lin = 2
+        for tit, txt in DISCLAIMER_ELASTICIDADE:
+            ws.write(lin, 0, tit, fmt["sec"]); ws.write(lin, 1, txt.format(a0=a0)); lin += 1
+        ws.set_column(0, 0, 36)
+        df = shc.rename(columns={"chave": "Categoria (cap. NCM)", "descricao": "Descrição", "receita_bruta": f"Receita bruta {a0}",
+                                 "linhas": "Linhas de venda", "share": "% Share de vendas", "share_acumulado": "% Share acumulado",
+                                 "margem_0": f"Margem {a0}", "margem_1": f"Margem {a1}",
+                                 "variacao_preco_margem": f"Variação de preço p/ manter a margem {a1}", "share_is": "% da receita no Imposto Seletivo"})
+        df = df[["Categoria (cap. NCM)", "Descrição", f"Receita bruta {a0}", "Linhas de venda", "% Share de vendas", "% Share acumulado",
+                 f"Margem {a0}", f"Margem {a1}", f"Variação de preço p/ manter a margem {a1}", "% da receita no Imposto Seletivo"]]
+        _escreve(wb, ws, df, lin + 1, fmt, f"Share de vendas por categoria ({a0}) – mantido constante em todos os anos da projeção")
+        ws.set_column(1, 1, 48)
 
     # ---- conciliação com o realizado (ano-base)
     if banco.existe(con, "conciliacao_base"):

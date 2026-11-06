@@ -62,3 +62,34 @@ def separa_categoria(df: pd.DataFrame) -> pd.DataFrame:
     p = df["chave"].astype(str).str.split("|", n=1)
     df.insert(1, "categoria", p.str[0]); df.insert(2, "tratamento", p.str[1].fillna(""))
     return df
+
+
+DISCLAIMER_ELASTICIDADE = [
+    ("Preço estático", "o preço ao consumidor de {a0} é mantido em todos os anos: o resultado mede o tamanho do efeito tributário, não é "
+                       "previsão de preço."),
+    ("Volume estático", "a quantidade vendida de cada item é a de {a0}: não há resposta da demanda (elasticidade-preço) a um eventual repasse."),
+    ("Share de vendas por categoria fixo", "o mix de {a0} (participação de cada categoria na receita) é mantido; não há troca entre categorias "
+                                           "nem migração para produtos de menor carga."),
+    ("Leitura do repasse", "a variação de preço para manter a margem supõe volume constante; repassar em categorias elásticas (bebidas e "
+                           "cigarros do Imposto Seletivo, por exemplo) tende a reduzir volume e o resultado efetivo."),
+]
+
+
+def share_categorias(agg: pd.DataFrame, a0: int, a1: int) -> pd.DataFrame:
+    """Share de vendas por categoria (capítulo da NCM) no ano-base, mantido constante na projeção, com margem e preço p/ manter a margem."""
+    c = agg[agg["dimensao"] == "capitulo"]
+    b0 = c[c["ano"] == a0].set_index("chave"); b1 = c[c["ano"] == a1].set_index("chave").reindex(b0.index)
+    out = pd.DataFrame({"descricao": b0["descricao"].fillna("") if "descricao" in b0 else "", "receita_bruta": b0["receita_bruta"],
+                        "linhas": b0["linhas"], "margem_0": b0["margem_bruta"], "margem_1": b1["margem_bruta"],
+                        "variacao_preco_margem": b1["variacao_preco_margem"] if "variacao_preco_margem" in b1 else np.nan})
+    out["share"] = out["receita_bruta"] / out["receita_bruta"].sum()
+    ct = agg[(agg["dimensao"] == "categoria_tratamento") & (agg["ano"] == a0)]
+    if len(ct):
+        cap = ct["chave"].astype(str).str.split("|").str[0]
+        is_ = ct[ct["chave"].astype(str).str.endswith("|Imposto Seletivo")].assign(cap=cap).groupby("cap")["receita_bruta"].sum()
+        out["share_is"] = (is_.reindex(out.index).fillna(0.0) / out["receita_bruta"].where(out["receita_bruta"] != 0)).fillna(0.0)
+    else:
+        out["share_is"] = 0.0
+    out = out.sort_values("receita_bruta", ascending=False)
+    out["share_acumulado"] = out["share"].cumsum()
+    return out.reset_index().rename(columns={"index": "chave"})
