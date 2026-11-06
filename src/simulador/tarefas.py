@@ -388,7 +388,8 @@ def _revisar(pasta: Path) -> int:
     try:
         passo(5, "Reaplicando o enquadramento dos itens…")
         cols = {r[1] for r in con.execute("PRAGMA table_info(resultado_agregado)")}
-        if "receita_req_margem" not in cols:          # resultado de versão anterior (sem o preço p/ manter a margem)
+        cols_b = {r[1] for r in con.execute("PRAGMA table_info(beneficios)")}
+        if "receita_req_margem" not in cols or "base_is" not in cols_b:     # resultado de versão anterior do simulador
             print("ERRO: VERSAO – o resultado é de uma versão anterior do simulador: clique em Processar (as revisões salvas são aplicadas).")
             return 9
         antes = banco.ler(con, "SELECT * FROM beneficios")

@@ -177,10 +177,19 @@ def test_imposto_seletivo_mp_1399():
     p = cfg.parametros_anos().set_index("ano")
     assert p.loc[2027, "is_mes_inicio"] == 2 and p.loc[2028, "is_mes_inicio"] == 1
     b = pd.DataFrame(dict(red=[0.0, 0.0], rb=[100.0, 100.0], di=[0.0, 0.0], dp=[0.0, 0.0], dpc=[0.0, 0.0], rl=[100.0, 100.0], cliq=[50.0, 50.0],
-                          pcnc=[0.0, 0.0], ci=[0.0, 0.0], cpc=[0.0, 0.0], ipi=[5.0, 5.0], aliquota_is=[0.1, 0.1], mes_venda=[1, 2]))
+                          pcnc=[0.0, 0.0], ci=[0.0, 0.0], cpc=[0.0, 0.0], ipi=[5.0, 5.0], aliquota_is=[0.1, 0.1], mes_venda=[1, 2],
+                          base_is=["custo", "custo"], perc_base_is=[1.0, 1.0], is_especifica=[0.0, 0.0], vintenas=[0.0, 0.0]))
     r27, r28 = calcular_ano(b, p.loc[2027]), calcular_ano(b, p.loc[2028])
     assert r27["imposto_seletivo"].tolist() == [0.0, 5.0] and r27["ipi_custo"].tolist() == [5.0, 0.0]   # janeiro: IPI; fevereiro: IS
     assert r28["imposto_seletivo"].tolist() == [5.0, 5.0] and r28["ipi_custo"].tolist() == [0.0, 0.0]
+    # cigarros (regime do art. 212-B): 66,7% sobre 15% do preço de varejo + R$ 3,50 por vintena (maço)
+    tis = cfg.imposto_seletivo().set_index("categoria").loc["Cigarros e cigarrilhas"]
+    assert (tis["base_calculo"], tis["percentual_base"], tis["especifica_rs"]) == ("varejo", 0.15, 3.5)
+    c = b.iloc[[1]].assign(rb=10.0, cliq=6.0, aliquota_is=0.667, base_is="varejo", perc_base_is=0.15, is_especifica=3.5, vintenas=2.0)
+    assert calcular_ano(c, p.loc[2028])["imposto_seletivo"][0] == pytest.approx(0.667 * 0.15 * 10.0 + 3.5 * 2)
+    from simulador.simulacao import macos_por_unidade
+    assert macos_por_unidade(pd.Series(["CIG ROTHMANS BLUE BOX", "CIG KENT PCT 10", "CIG X C/10 MACOS", "CIG MACO 20UN", None])).tolist() == \
+        [1.0, 10.0, 10.0, 1.0, 1.0]
 
 
 def test_excluir_item_da_simulacao(tmp_path):

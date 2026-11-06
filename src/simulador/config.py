@@ -49,6 +49,11 @@ class Configuracao:
     def imposto_seletivo(self) -> pd.DataFrame:
         df = _csv("imposto_seletivo.csv", self.pasta)
         df["aliquota"] = _num(df["aliquota"])
+        # base do IS: "custo" (custo de compra) ou "varejo" (percentual_base × preço de venda no varejo, ex.: cigarros 15%);
+        # especifica_rs: parcela em R$ por vintena (cigarros), além da ad valorem
+        df["base_calculo"] = df["base_calculo"].str.strip().str.lower().replace("", "custo") if "base_calculo" in df else "custo"
+        df["percentual_base"] = _num(df["percentual_base"]).replace(0, 1.0) if "percentual_base" in df else 1.0
+        df["especifica_rs"] = _num(df["especifica_rs"]) if "especifica_rs" in df else 0.0
         return df
 
     def cfop_compras(self) -> pd.DataFrame:

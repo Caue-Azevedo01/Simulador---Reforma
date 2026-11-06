@@ -187,10 +187,15 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
                              + df["cclasstrib_final"].astype(str) + np.where(obs != "", " – " + obs, ""), "")
     df.loc[revisado, "mensagem"] = df.loc[revisado, "revisao"]
     # Imposto Seletivo
-    df["categoria_is"], df["aliquota_is"] = classificar_is(df["ncm"], df["descricao"], cfg.imposto_seletivo())
+    tis = cfg.imposto_seletivo()
+    df["categoria_is"], df["aliquota_is"] = classificar_is(df["ncm"], df["descricao"], tis)
+    par_is = tis.drop_duplicates("categoria").set_index("categoria")
+    df["base_is"] = df["categoria_is"].map(par_is["base_calculo"]).fillna("custo")
+    df["perc_base_is"] = df["categoria_is"].map(par_is["percentual_base"]).fillna(1.0)
+    df["is_especifica"] = df["categoria_is"].map(par_is["especifica_rs"]).fillna(0.0)
     df["capitulo"] = df["ncm"].str[:2]
     cols = ["item", "descricao", "ncm", "capitulo", "linhas", "faturamento", "ncms_vendas", "cst", "cclasstrib_informado", "reducao_informada", "cclasstrib_regra", "cclasstrib_sistema",
-            "cclasstrib_final", "grupo", "reducao_final", "anexo", "artigo_lc214", "situacao", "descricao_situacao", "mensagem", "revisao", "categoria_is", "aliquota_is", "base_legal"]
+            "cclasstrib_final", "grupo", "reducao_final", "anexo", "artigo_lc214", "situacao", "descricao_situacao", "mensagem", "revisao", "categoria_is", "aliquota_is", "base_is", "perc_base_is", "is_especifica", "base_legal"]
     out = df[cols].sort_values(["situacao", "faturamento"], ascending=[True, False])
     banco.gravar(con, "beneficios", out, substituir=True)
     con.execute("CREATE INDEX IF NOT EXISTS ix_benef_item ON beneficios(item)")

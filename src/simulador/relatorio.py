@@ -253,9 +253,12 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
     ws.write(0, 0, "Cronograma da transição usado na simulação (config/parametros_anos.csv)", fmt["tit"])
     lin = _escreve(wb, ws, par, 2, fmt)
     isel = cfg.imposto_seletivo()
-    isel = isel[[c for c in ("categoria", "valores", "excluir_ncm", "aliquota_inicial", "fator", "aliquota", "observacao") if c in isel]].rename(
+    isel = isel[[c for c in ("categoria", "valores", "excluir_ncm", "aliquota_inicial", "fator", "aliquota", "base_calculo", "percentual_base",
+                             "especifica_rs", "observacao") if c in isel]].rename(
         columns={"categoria": "Categoria", "valores": "NCM (prefixos)", "excluir_ncm": "Exceto NCM", "aliquota_inicial": "Alíquota inicial",
-                 "fator": "Fator de conversão", "aliquota": "Alíquota IS", "observacao": "Base legal / observação"})
+                 "fator": "Fator de conversão", "aliquota": "Alíquota IS", "base_calculo": "Base de cálculo (custo / varejo)",
+                 "percentual_base": "% do preço de varejo na base", "especifica_rs": "Parcela específica (R$ por vintena)",
+                 "observacao": "Base legal / observação"})
     for c in ("Alíquota inicial", "Fator de conversão"):
         if c in isel:
             isel[c] = pd.to_numeric(isel[c].astype(str).str.replace(",", "."), errors="coerce")

@@ -59,7 +59,7 @@ vale a primeira regra que casar (as NCM específicas vêm antes das genéricas).
 | Vermutes | 22.05 | 9,75% × 1,23 | 12% |
 | Rum e aguardentes de cana | 2208.40.00 | 16,25% × 1,23 | 20% |
 | Demais destiladas | 22.08 (demais) | 19,5% × 1,23 | 24% |
-| Cigarros e cigarrilhas | 2402.20.00 | 66,7% × 1,00 (+ R$ 3,50/vintena, não simulada) | 66,7% |
+| Cigarros e cigarrilhas | 2402.20.00 | 66,7% × 1,00 sobre 15% do preço de varejo (art. 212-B do RIPI) + R$ 3,50 por vintena (maço) | 66,7% |
 | Demais fumígenos | 24.01 a 24.04 (demais) | 30% × 1,25 | 37,5% |
 | Veículos de passeio | 87.03 | 6,3% × 1,21 (sem os ajustes do Anexo II) | 7,62% |
 | Veículos comerciais leves | 8704.21, 8704.31, 8704.41.00, 8704.51.00, 8704.60.00, 8704.90.00 | 3,9% × 1,21 (sem os ajustes do Anexo III) | 4,72% |
@@ -68,8 +68,7 @@ vale a primeira regra que casar (as NCM específicas vêm antes das genéricas).
 | Demais embarcações de recreio ou esporte a motor | 89.03 | 6,5% × 1,20 | 7,8% |
 | Bens minerais | 2601, 2709.00.10, 2711.11.00, 2711.21.00 | zero até 31/12/2027 (art. 6) | 0% |
 
-Limitações conhecidas: o rum de melaço (24%) e as cigarrilhas Ex 01 da 2402.10.00 (66,7%) não se distinguem pela NCM; a parcela
-específica dos cigarros e os ajustes de veículos por eficiência/fonte de energia não são simulados. De 2028 em diante, as alíquotas de 2027
+Limitações conhecidas: o rum de melaço (24%) e as cigarrilhas Ex 01 da 2402.10.00 (66,7%) não se distinguem pela NCM; os ajustes de veículos por eficiência/fonte de energia não são simulados. De 2028 em diante, as alíquotas de 2027
 são mantidas por hipótese, até a lei que o Executivo deve enviar até 31/05/2027.
 
 **Como o IS é calculado:**
@@ -79,6 +78,7 @@ IS (a) = custo de compra líquido × alíquota IS × is_vigente(a)      (só nos
 - **2027:** `is_mes_inicio` = 2 em `parametros_anos.csv`. Nas vendas de janeiro não há IS e o IPI dos produtos do IS continua (o IPI só
   é zerado quando o IS começa).
 - A coluna `excluir_ncm` traz exceções por prefixo (ex.: 8802.60.00).
+- **Cigarros:** `base_calculo` = varejo e `percentual_base` = 0,15: IS = 66,7% × 15% × receita da venda + `especifica_rs` (R$ 3,50) × maços. Maços = quantidade vendida × maços por unidade, lido da descrição (`PCT 10`, `C/10`…; sem indicação, 1).
 - É monofásico e sem crédito: entra no custo.
 - Entra também na base do crédito de IBS/CBS, porque integra a base do fornecedor.
 - A coluna `excluir_descricao_regex` permite excluir itens pela descrição. Exemplo: `\b(ZERO|DIET)\b` exclui as versões zero.

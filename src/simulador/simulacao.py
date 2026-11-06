@@ -33,7 +33,16 @@ SOMAS = ["receita_bruta", "icms_debito", "pis_cofins_debito", "ipi_debito", "cbs
 COLS_VENDA = """s.id, s.loja, s.periodo, s.uf, s.item, s.descricao, s.ncm AS ncm_venda, s.quantidade, s.receita_bruta AS rb, s.icms AS di,
                s.ipi AS dp, s.pis_cofins AS dpc, s.valor_liquido AS rl, c.status_custo, c.com_custo, c.cliq, c.ci, c.ipi, c.pcnc, c.cpc"""
 COLS_BENEFICIO = {"ncm": "ncm", "capitulo": "capitulo", "cclasstrib_final": "cclasstrib", "grupo": "grupo", "reducao_final": "red",
-                  "categoria_is": "categoria_is", "aliquota_is": "aliquota_is", "situacao": "situacao"}
+                  "categoria_is": "categoria_is", "aliquota_is": "aliquota_is", "situacao": "situacao", "base_is": "base_is",
+                  "perc_base_is": "perc_base_is", "is_especifica": "is_especifica"}
+# maços (vintenas) por unidade vendida, pela descrição: "PCT 10", "C/10", "CX 10", "PACOTE 10", "CARTEIRA 10"…; sem indicação, 1 maço
+RX_MACOS = r"\b(?:C/|CX\.?|CAIXA|PCT|PACOTE|PAC|PC|CART(?:EIRA|UCHO)?)\s*0?(\d{1,2})\b"
+
+
+def macos_por_unidade(descricao: pd.Series) -> pd.Series:
+    """Vintenas (maços de 20 cigarros) por unidade vendida. 20 não conta (é o número de cigarros do maço)."""
+    n = pd.to_numeric(descricao.fillna("").astype(str).str.upper().str.extract(RX_MACOS, expand=False), errors="coerce")
+    return n.where((n >= 2) & (n < 20), 1.0).fillna(1.0)
 
 
 def montar_base(con, cfg: Configuracao, so_com_custo: bool = False) -> pd.DataFrame:
@@ -52,6 +61,12 @@ def _prepara_base(b: pd.DataFrame) -> pd.DataFrame:
     b["ncm"] = b["ncm"].where(b["ncm"].fillna("") != "", b["ncm_venda"])
     b["capitulo"] = b["ncm"].fillna("").str[:2]
     b["categoria_is"] = b["categoria_is"].fillna(""); b["aliquota_is"] = b["aliquota_is"].fillna(0.0)
+    for c, v in (("base_is", "custo"), ("perc_base_is", 1.0), ("is_especifica", 0.0)):
+        b[c] = b[c].fillna(v) if c in b else v
+    b["vintenas"] = 0.0                               # parcela específica do IS (cigarros): R$ por vintena
+    esp = b["is_especifica"].to_numpy(float) > 0
+    if esp.any():
+        b.loc[esp, "vintenas"] = b.loc[esp, "quantidade"].fillna(0).to_numpy(float) * macos_por_unidade(b.loc[esp, "descricao"]).to_numpy()
     p = b["periodo"].fillna("").astype(str)          # mês da venda (1–12); sem mês válido = 13 (o ano todo)
     b["mes_venda"] = pd.to_numeric(p.str[5:7].where(p.str.fullmatch(r"\d{4}-\d{2}"), "13"), errors="coerce").fillna(13).astype("int8")
     return b
@@ -71,7 +86,10 @@ def calcular_ano(b: pd.DataFrame, p: pd.Series) -> dict[str, np.ndarray]:
     V = (rb - icmsd - pcd - ipis) / (1 + ac + ai)
     cliq, pcnc = b["cliq"].to_numpy(float), b["pcnc"].to_numpy(float)
     custo = cliq + pcnc
-    isv = cliq * b["aliquota_is"].to_numpy(float) * isf
+    # IS: ad valorem sobre o custo de compra ou, nos cigarros, sobre o valor de referência (15% do preço de varejo = receita da venda),
+    # mais a parcela específica por vintena; isf zera os meses antes do início (2027: janeiro)
+    base_is = np.where(b["base_is"].to_numpy() == "varejo", rb * b["perc_base_is"].to_numpy(float), cliq)
+    isv = (base_is * b["aliquota_is"].to_numpy(float) + b["is_especifica"].to_numpy(float) * b["vintenas"].to_numpy(float)) * isf
     ipic = b["ipi"].to_numpy(float) * ip
     cmv = custo + ipic + isv
     icc, pcc = b["ci"].to_numpy(float) * f, b["cpc"].to_numpy(float) * pc

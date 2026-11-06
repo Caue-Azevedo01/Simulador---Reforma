@@ -305,11 +305,12 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
     regras = [("Início", "02/02/2027 (noventena). Em janeiro de 2027 não há IS e o IPI desses produtos continua."),
               ("Base no modelo", "custo de compra: o IS é pago pelo fabricante e chega embutido no preço, sem crédito."),
               ("2028 em diante", "alíquotas de 2027 mantidas por hipótese, até a lei (projeto até 31/05/2027)."),
-              ("Não simulado", "parcela específica dos cigarros (R$ 3,50/vintena) e ajustes de veículos.")]
+              ("Cigarros", "66,7% sobre 15% do preço de varejo + R$ 3,50 por maço (vintena)."),
+              ("Não simulado", "ajustes de veículos (eficiência, fonte de energia).")]
     for i, (t_, x_) in enumerate(regras):
-        y = 1.9 + i * 1.12
-        d.box(s, 9.25, y, 3.5, 1.0, LIGHT)
-        d.tb(s, 9.4, y + 0.06, 3.25, 0.9, [[(t_ + ": ", {"bold": True, "color": NAVY}), (x_, {})]], size=11)
+        y = 1.9 + i * 0.92
+        d.box(s, 9.25, y, 3.5, 0.84, LIGHT)
+        d.tb(s, 9.4, y + 0.04, 3.25, 0.78, [[(t_ + ": ", {"bold": True, "color": NAVY}), (x_, {})]], size=10)
     d.tb(s, 0.6, 6.45, 8.4, 0.4, "Tabela completa (todas as categorias e NCM) na aba “Premissas” da planilha.", size=10, italic=True, color=MUTED)
 
     # ---------------------------------------------------------------- premissas: legislação x hipóteses
@@ -573,7 +574,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         d.leitura(s, min(2.15 + rh * (len(lin) + 1), 6.0),
                   "o IS incide sobre o custo de compra e não gera crédito. Alíquota = alíquota inicial × fator de conversão (MP 1.399/2026, "
                   "Anexos IV e V). Em 2027 o IS começa em 02/02 (janeiro ainda com IPI); de 2028 em diante, mantidas as alíquotas de 2027 por "
-                  "hipótese, até a lei prevista para 2028. Cigarros: a parcela específica (R$ 3,50 por vintena) não é simulada.")
+                  "hipótese, até a lei prevista para 2028. Cigarros: 66,7% sobre 15% do preço de varejo + R$ 3,50 por maço.")
 
     # ---------------------------------------------------------------- enquadramento (benefícios)
     if banco.existe(con, "beneficios"):
