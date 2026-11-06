@@ -137,7 +137,8 @@ def test_tarefas_painel(tmp_path):
     destino = tmp_path / "Relatório.xlsx"
     assert tarefas.exportar(pasta, destino, pptx=True) == 0
     wb = openpyxl.load_workbook(destino, read_only=True)
-    assert {"Resumo", "DRE", "Por grupo", "Por tipo mercadológico", "Por item", "Benefícios", "Premissas"} <= set(wb.sheetnames)
+    assert {"Resumo", "DRE", "Por grupo", "Por tipo mercadológico", "Por item", "Benefícios", "Premissas", "Memória de cálculo",
+            "Margem por categoria", "Share e elasticidade", "Conciliação realizado"} <= set(wb.sheetnames)
     from pptx import Presentation
     deck = Presentation(str(destino.with_suffix(".pptx")))
     assert len(deck.slides) >= 12   # capa, premissas, resultados, próximos passos e encerramento

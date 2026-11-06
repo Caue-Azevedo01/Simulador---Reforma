@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import xlsxwriter
+from xlsxwriter.utility import xl_col_to_name, xl_rowcol_to_cell
 
 from . import banco
 from .analises import DISCLAIMER_ELASTICIDADE, EFEITOS, ano_comparacao, ponte_margem, separa_categoria, share_categorias
@@ -171,6 +172,155 @@ def _escreve(wb, ws, df: pd.DataFrame, lin: int, fmt: dict, titulo: str = "") ->
     return lin + len(df) + 2
 
 
+# subtotal -> parcelas (rótulos da tabela `dre`); as linhas "(−)" já vêm com sinal negativo
+FORMULAS_DRE = {
+    "(=) Receita líquida": ["Receita bruta de vendas", "(−) ICMS sobre vendas", "(−) PIS/COFINS sobre vendas", "(−) IPI sobre vendas",
+                            "(−) CBS sobre vendas", "(−) IBS sobre vendas"],
+    "(=) Lucro bruto": ["(=) Receita líquida", "(−) CMV – líquido de tributos recuperáveis"],
+    "(=) Valor bruto das compras": ["Custo de compra líquido (constante)", "(+) ICMS + PIS/COFINS recuperáveis", "(+) CBS + IBS recuperáveis",
+                                    "(+) IPI + Imposto Seletivo – não recuperáveis"],
+    "(=) CMV levado à DRE": ["(=) Valor bruto das compras", "(−) Créditos recuperáveis (ativo fiscal)"],
+    "(=) Tributo líquido a recolher": ["Débitos sobre vendas", "(−) Créditos sobre compras"],
+}
+
+
+def _dre_com_formulas(ws, dre: pd.DataFrame, lin: int, fmt: dict) -> None:
+    """DRE com os valores de entrada e os subtotais/indicadores como fórmulas do Excel (com o valor calculado gravado junto)."""
+    linha_de = {r[0]: lin + 1 + i for i, r in enumerate(dre.itertuples(index=False))}
+    for i, row in enumerate(dre.itertuples(index=False), lin + 1):
+        rot = row[0]
+        secao = all(pd.isna(v) for v in row[1:])
+        ws.write(i, 0, rot, fmt["sec"] if secao else None)
+        for j, v in enumerate(row[1:], 1):
+            if pd.isna(v):
+                continue
+            f = fmt["pct"] if "%" in rot else fmt["rs"]
+            c = lambda nome: xl_rowcol_to_cell(linha_de[nome], j)
+            formula = None
+            if rot in FORMULAS_DRE and all(n in linha_de for n in FORMULAS_DRE[rot]):
+                formula = "=" + "+".join(c(n) for n in FORMULAS_DRE[rot])
+            elif rot.startswith("Margem bruta") and {"(=) Lucro bruto", "Receita bruta de vendas"} <= set(linha_de):
+                formula = f"=IF({c('Receita bruta de vendas')}=0,0,{c('(=) Lucro bruto')}/{c('Receita bruta de vendas')})"
+            elif rot.startswith("Carga total") and {"(=) Tributo líquido a recolher", "Imposto Seletivo (embutido no custo)"} <= set(linha_de):
+                formula = (f"=IF({c('Receita bruta de vendas')}=0,0,({c('(=) Tributo líquido a recolher')}+"
+                           f"{c('Imposto Seletivo (embutido no custo)')})/{c('Receita bruta de vendas')})")
+            elif rot.startswith("Conferência CMV") and {"Custo de compra líquido (constante)", "(+) IPI + Imposto Seletivo – não recuperáveis",
+                                                        "(=) CMV levado à DRE"} <= set(linha_de):
+                formula = (f"={c('Custo de compra líquido (constante)')}+{c('(+) IPI + Imposto Seletivo – não recuperáveis')}"
+                           f"-{c('(=) CMV levado à DRE')}")
+            elif rot.startswith("Conferência apuração") and {"Débitos sobre vendas", "(−) Créditos sobre compras",
+                                                             "(=) Tributo líquido a recolher"} <= set(linha_de):
+                formula = f"={c('Débitos sobre vendas')}+{c('(−) Créditos sobre compras')}-{c('(=) Tributo líquido a recolher')}"
+            if formula:
+                ws.write_formula(i, j, formula, f, float(v))
+            else:
+                ws.write(i, j, float(v), f)
+
+
+def _memoria_calculo(wb, con, cfg: Configuracao, fmt: dict) -> None:
+    """Aba com o cálculo do ano de comparação item a item em fórmulas do Excel, a partir das entradas do ano-base.
+
+    Entradas por item (somas das linhas de venda com custo): receita, ICMS, PIS/COFINS e IPI da venda; custo líquido, IPI e créditos da
+    compra. O Imposto Seletivo e o IPI que sobra em janeiro (produtos do IS) vêm do simulador (dependem do mês, da parcela importada e
+    dos maços); todo o resto é fórmula sobre os parâmetros do topo da aba. A última linha confere o total com o resultado do simulador.
+    """
+    if not (banco.existe(con, "custos_saidas") and banco.existe(con, "beneficios") and banco.existe(con, "resultado_agregado")):
+        return
+    anos = [int(a) for a in banco.ler(con, "SELECT DISTINCT ano FROM resultado_agregado")["ano"]]
+    if not anos:
+        return
+    a0, F = min(anos), ano_comparacao(cfg, anos)
+    par = cfg.parametros_anos().set_index("ano")
+    if F not in par.index:
+        return
+    p = par.loc[F]
+    ent = banco.ler(con, """SELECT s.item, SUM(s.receita_bruta) AS rb, SUM(s.icms) AS icms, SUM(s.pis_cofins) AS pc, SUM(s.ipi) AS ipi_v,
+                                   SUM(c.cliq + c.pcnc) AS custo, SUM(c.ipi) AS ipi_c, SUM(c.ci) AS ci, SUM(c.cpc) AS cpc
+                            FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id WHERE c.com_custo = 1 GROUP BY s.item""")
+    if ent.empty:
+        return
+    ben = banco.ler(con, "SELECT item, descricao, grupo, reducao_final FROM beneficios").drop_duplicates("item").set_index("item")
+    res = banco.ler(con, "SELECT chave AS item, imposto_seletivo, ipi_custo, ipi_debito FROM resultado_agregado WHERE dimensao='item' AND ano=?",
+                    (F,)).set_index("item")
+    ent = ent.sort_values("rb", ascending=False).reset_index(drop=True)
+    ws = wb.add_worksheet("Memória de cálculo")
+    ws.write(0, 0, f"Memória de cálculo – {F} item a item, em fórmulas, a partir das entradas de {a0}", fmt["tit"])
+    ws.write(1, 0, "Altere um parâmetro (células amarelas) e o Excel recalcula todos os itens. IS e IPI de janeiro vêm do simulador "
+                   "(dependem do mês da venda, da parcela importada e dos maços).", fmt["sub"])
+    amarelo = wb.add_format({"bg_color": "#FFF4CC", "border": 1, "num_format": "0.0000"})
+    params = [("Ano", "ANO_CALC", F, "Ano projetado nesta aba (ano_comparacao)"),
+              ("CBS", "CBS_ANO", float(p["cbs"]), "Alíquota da CBS no ano (parametros_anos.csv)"),
+              ("IBS", "IBS_ANO", float(p["ibs"]), "Alíquota do IBS no ano"),
+              ("Fator ICMS", "FICMS_ANO", float(p["fator_icms"]), "Parcela do ICMS que permanece (1 = integral)"),
+              ("PIS/COFINS vigente", "PC_ANO", float(p["pis_cofins_vigente"]), "1 = PIS/COFINS ainda existe; 0 = extinto"),
+              ("Teste compensável", "TESTE_ANO", float(p["teste_compensavel"]), "1 = CBS/IBS só de teste (compensados), 2026")]
+    for i, (rot, nome, v, desc) in enumerate(params):
+        r = 3 + i
+        ws.write(r, 0, rot, fmt["lin"]); ws.write(r, 1, v, amarelo); ws.write(r, 2, desc, fmt["sub"])
+        wb.define_name(nome, f"='Memória de cálculo'!$B${r + 1}")
+    cols = [  # (título, chave de entrada ou fórmula com {c[nome]} e {r}, formato)
+        ("Código do item", "item", None), ("Descrição", "descricao", None), ("Grupo", "grupo", None), ("Redução (cClassTrib)", "red", "pct"),
+        (f"Receita bruta {a0}", "rb", "rs"), (f"ICMS venda {a0}", "icms", "rs"), (f"PIS/COFINS venda {a0}", "pc", "rs"),
+        (f"IPI venda {a0}", "ipi_v", "rs"), ("Custo líquido (constante)", "custo", "rs"), (f"IPI no custo {a0}", "ipi_c", "rs"),
+        (f"Crédito ICMS {a0}", "ci", "rs"), (f"Crédito PIS/COFINS {a0}", "cpc", "rs"),
+        (f"Receita líquida {a0}", "={rb}-{icms}-{pc}-{ipi_v}", "rs"), (f"CMV {a0}", "={custo}+{ipi_c}", "rs"),
+        (f"Lucro bruto {a0}", "={rl0}-{cmv0}", "rs"), (f"Margem {a0}", "=IF({rb}=0,0,{lb0}/{rb})", "pct"),
+        (f"Imposto Seletivo {F} (simulador)", "is_", "rs"), (f"IPI no custo {F} (jan, produtos do IS)", "ipi_cf", "rs"),
+        (f"IPI venda {F}", "ipi_vf", "rs"),
+        ("Alíquota CBS efetiva", "=CBS_ANO*(1-{red})*(1-TESTE_ANO)", "pct"), ("Alíquota IBS efetiva", "=IBS_ANO*(1-{red})*(1-TESTE_ANO)", "pct"),
+        (f"ICMS débito {F}", "={icms}*FICMS_ANO", "rs"), (f"PIS/COFINS débito {F}", "={pc}*PC_ANO", "rs"),
+        (f"Receita líquida {F}", "=({rb}-{icmsd}-{pcd}-{ipi_vf})/(1+{acbs}+{aibs})", "rs"),
+        (f"CBS débito {F}", "={rl1}*{acbs}", "rs"), (f"IBS débito {F}", "={rl1}*{aibs}", "rs"),
+        (f"CMV {F}", "={custo}+{ipi_cf}+{is_}", "rs"), (f"Lucro bruto {F}", "={rl1}-{cmv1}", "rs"),
+        (f"Margem {F}", "=IF({rb}=0,0,{lb1}/{rb})", "pct"), (f"Variação do lucro {F} x {a0}", "={lb1}-{lb0}", "rs"),
+        (f"Tributo a recolher {F}", "=({icmsd}-{ci}*FICMS_ANO)+({pcd}-{cpc}*PC_ANO)+({cbsd}-({custo}+{is_})*{acbs})"
+                                    "+({ibsd}-({custo}+{is_})*{aibs})+{ipi_vf}", "rs"),
+    ]
+    apelido = ["item", "descricao", "grupo", "red", "rb", "icms", "pc", "ipi_v", "custo", "ipi_c", "ci", "cpc", "rl0", "cmv0", "lb0", "mg0",
+               "is_", "ipi_cf", "ipi_vf", "acbs", "aibs", "icmsd", "pcd", "rl1", "cbsd", "ibsd", "cmv1", "lb1", "mg1", "dlb", "rec"]
+    letra = {a: xl_col_to_name(j) for j, a in enumerate(apelido)}
+    h = 3 + len(params) + 2
+    ws.write(h - 1, 0, "Item a item (ordem de receita) – colunas brancas = entradas; colunas com fórmula a partir de “Receita líquida”", fmt["sec"])
+    for j, (tit, _, f) in enumerate(cols):
+        ws.write(h, j, tit, fmt["hd"])
+        ws.set_column(j, j, 40 if j == 1 else (14 if j else 12), fmt.get(f) if f else None)
+    d = ent.assign(descricao=ent["item"].map(ben["descricao"]).fillna(""), grupo=ent["item"].map(ben["grupo"]).fillna(""),
+                   red=pd.to_numeric(ent["item"].map(ben["reducao_final"]), errors="coerce").fillna(0.0),
+                   is_=ent["item"].map(res["imposto_seletivo"]).fillna(0.0), ipi_cf=ent["item"].map(res["ipi_custo"]).fillna(0.0),
+                   ipi_vf=ent["item"].map(res["ipi_debito"]).fillna(0.0))
+    pr = h + 1
+    for k, r_ in enumerate(d.itertuples(index=False)):
+        r = pr + k
+        ref = {a: f"{letra[a]}{r + 1}" for a in apelido}
+        for j, ((_, chave, f), a) in enumerate(zip(cols, apelido)):
+            if chave.startswith("="):
+                ws.write_formula(r, j, chave.format(**ref), fmt.get(f) if f else None)
+            else:
+                v = getattr(r_, chave)
+                ws.write(r, j, v if isinstance(v, str) else float(v or 0), fmt.get(f) if f else None)
+    ult = pr + len(d) - 1
+    tot = ult + 1
+    ws.write(tot, 0, "Total", fmt["lin"])
+    for j, (tit, chave, f) in enumerate(cols):
+        if f == "rs":
+            ws.write_formula(tot, j, f"=SUBTOTAL(9,{xl_col_to_name(j)}{pr + 1}:{xl_col_to_name(j)}{ult + 1})", fmt["rs"])
+    for a in ("mg0", "mg1"):
+        lb, rb = ("lb0" if a == "mg0" else "lb1"), "rb"
+        ws.write_formula(tot, apelido.index(a), f"=IF({letra[rb]}{tot + 1}=0,0,{letra[lb]}{tot + 1}/{letra[rb]}{tot + 1})", fmt["pct"])
+    # conferência com o resultado do simulador
+    t0 = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao='total' AND ano IN (?, ?)", (a0, F)).set_index("ano")
+    conf = {"rb": t0.loc[a0, "receita_bruta"], "rl0": t0.loc[a0, "receita_liquida"], "cmv0": t0.loc[a0, "cmv"], "lb0": t0.loc[a0, "lucro_bruto"],
+            "is_": t0.loc[F, "imposto_seletivo"], "rl1": t0.loc[F, "receita_liquida"], "cbsd": t0.loc[F, "cbs_debito"],
+            "ibsd": t0.loc[F, "ibs_debito"], "cmv1": t0.loc[F, "cmv"], "lb1": t0.loc[F, "lucro_bruto"], "rec": t0.loc[F, "tributo_recolher"]}
+    ws.write(tot + 1, 0, "Simulador (resultado)", fmt["lin"]); ws.write(tot + 2, 0, "Diferença (deve ser zero)", fmt["lin"])
+    for a, v in conf.items():
+        j = apelido.index(a)
+        ws.write(tot + 1, j, float(v), fmt["rs"])
+        ws.write_formula(tot + 2, j, f"={letra[a]}{tot + 1}-{letra[a]}{tot + 2}", fmt["rs"])
+    ws.autofilter(h, 0, ult, len(cols) - 1)
+    ws.freeze_panes(h + 1, 2)
+
+
 def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, cliente: str = "", politica: str = "") -> Path:
     cfg = cfg or Configuracao(); destino = Path(destino)
     destino.parent.mkdir(parents=True, exist_ok=True)
@@ -220,14 +370,13 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
     lin = 2
     for j, c in enumerate(dre.columns):
         ws.write(lin, j, c, fmt["hd"]); ws.set_column(j, j, 52 if j == 0 else 16)
-    for i, row in enumerate(dre.itertuples(index=False), lin + 1):
-        rot = row[0]
-        secao = all(pd.isna(v) for v in row[1:])
-        ws.write(i, 0, rot, fmt["sec"] if secao else None)
-        for j, v in enumerate(row[1:], 1):
-            if not pd.isna(v):
-                ws.write(i, j, float(v), fmt["pct"] if "%" in rot else fmt["rs"])
+    _dre_com_formulas(ws, dre, lin, fmt)
+    ws.write(lin + len(dre) + 2, 0, "Subtotais, margem, carga e conferências são fórmulas do Excel sobre as linhas acima; o cálculo item a item "
+                                    "está na aba “Memória de cálculo”.", fmt["sub"])
     ws.freeze_panes(lin + 1, 1)
+
+    # ---- memória de cálculo (fórmulas item a item do ano de comparação)
+    _memoria_calculo(wb, con, cfg, fmt)
 
     # ---- visões por dimensão
     for dim, aba, rot in DIMENSOES:
