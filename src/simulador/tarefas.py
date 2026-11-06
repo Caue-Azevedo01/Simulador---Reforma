@@ -13,6 +13,8 @@ import argparse
 import json
 import os
 import re
+import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -311,6 +313,10 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
     dados = documentos.caminho_dados(pasta)
     cfg = Configuracao()
     passo(3, "Preparando os dados do banco do projeto…")
+    livre, precisa = shutil.disk_usage(pasta).free, 2.5 * dados.stat().st_size      # custo + resultado + temporários do SQLite
+    if livre < precisa:
+        print(f"   ATENÇÃO: pouco espaço livre no disco ({livre / 1e9:,.1f} GB; recomendado ao menos {precisa / 1e9:,.1f} GB para esta base) – "
+              "o processamento pode falhar por disco cheio.".replace(",", "X").replace(".", ",").replace("X", "."))
     con_dados = documentos.conectar(pasta)
     n_uf = completar_uf(con_dados, cfg.gerais().get("uf_padrao", ""))
     sem_uf = con_dados.execute("SELECT loja, SUM(receita_bruta) FROM saidas WHERE COALESCE(uf, '') = '' GROUP BY loja ORDER BY 2 DESC").fetchall()
@@ -347,6 +353,16 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
     except RuntimeError as e:
         print(f"ERRO: {e}")
         return 4
+    except sqlite3.OperationalError as e:
+        if "full" not in str(e).lower():
+            raise
+        con.close()
+        _limpa_temporarios(pasta)
+        livre = shutil.disk_usage(pasta).free / 1e9
+        print(f"ERRO: DISCO CHEIO – o disco do projeto ficou sem espaço durante o processamento (agora livres: {livre:,.1f} GB). "
+              "Libere espaço (ex.: projetos e cópias antigas, Lixeira, pasta Temp) e processe de novo – o resultado anterior foi preservado."
+              .replace(",", "X").replace(".", ",").replace("X", "."))
+        return 5
     print(f"   {info['linhas']:,} linhas de venda com custo × {info['anos']} anos".replace(",", "."))
     passo(97, "Gravando o resumo…")
     resumo = montar_resumo(con, ben, importacao, politica, time.time() - t0)
