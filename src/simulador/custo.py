@@ -83,7 +83,22 @@ def _faixa(meses_antes: float) -> str:
     return "mais de 12 meses antes"
 
 
-def custo_por_mes(s: pd.DataFrame, e: pd.DataFrame, janela: int = 0) -> pd.DataFrame:
+def tabelas_mensais(e: pd.DataFrame) -> list[tuple[list[str], str, pd.DataFrame]]:
+    """Médias de compra por mês, em cada nível da hierarquia (loja + item; item), prontas para o merge_asof."""
+    e = e.assign(mes=_mes(e["periodo"]))
+    ed = e[e["mes"].notna()]
+    out = []
+    for chave, rotulo in HIERARQUIA:
+        if ed.empty:
+            break
+        m = _medias(ed, chave + ["mes"])
+        m = m[m["custo_unit"] > 0].rename(columns={"mes": "mes_compra"}).sort_values("mes_compra")
+        m["mes_compra_k"] = m["mes_compra"]
+        out.append((chave, rotulo, m))
+    return out
+
+
+def custo_por_mes(s: pd.DataFrame, e: pd.DataFrame | None, janela: int = 0, tabelas=None) -> pd.DataFrame:
     """Custo de cada venda pela compra mais recente até o mês da venda.
 
     Para a venda do mês M: compras do próprio mês M; se não houver, volta mês a mês (M-1, M-2, …) até a entrada mais recente
@@ -92,16 +107,12 @@ def custo_por_mes(s: pd.DataFrame, e: pd.DataFrame, janela: int = 0) -> pd.DataF
     Devolve, por id de venda: métricas unitárias, status e meses entre a compra e a venda.
     """
     s = s.assign(mes=_mes(s["periodo"]))
-    e = e.assign(mes=_mes(e["periodo"]))
+    tabelas = tabelas if tabelas is not None else tabelas_mensais(e)
     chaves = s.loc[s["mes"].notna(), ["loja", "item", "mes"]].drop_duplicates().sort_values("mes")
-    ed = e[e["mes"].notna()]
     melhores = []
-    for chave, rotulo in HIERARQUIA:
-        if ed.empty or chaves.empty:
+    for chave, rotulo, m in tabelas:
+        if chaves.empty:
             break
-        m = _medias(ed, chave + ["mes"])
-        m = m[m["custo_unit"] > 0].rename(columns={"mes": "mes_compra"}).sort_values("mes_compra")
-        m["mes_compra_k"] = m["mes_compra"]
         x = pd.merge_asof(chaves, m, left_on="mes", right_on="mes_compra_k", by=chave, direction="backward",
                           tolerance=janela if janela > 0 else None)
         x["nivel"] = rotulo
@@ -110,6 +121,8 @@ def custo_por_mes(s: pd.DataFrame, e: pd.DataFrame, janela: int = 0) -> pd.DataF
         return pd.DataFrame(columns=["id", "status_custo", "meses_antes"] + METRICAS)
     tudo = pd.concat(melhores, ignore_index=True)
     tudo = tudo[tudo["mes_compra"].notna()]
+    if tudo.empty:                                   # nenhuma compra até o mês dessas vendas
+        return pd.DataFrame(columns=["id", "status_custo", "meses_antes"] + METRICAS)
     tudo["ordem"] = tudo["nivel"].map({r: i for i, (_, r) in enumerate(HIERARQUIA)})
     # o mês mais recente vence; no mesmo mês, loja + item antes da média da empresa
     tudo = tudo.sort_values(["mes_compra", "ordem"], ascending=[False, True]).drop_duplicates(["loja", "item", "mes"])
@@ -121,8 +134,14 @@ def custo_por_mes(s: pd.DataFrame, e: pd.DataFrame, janela: int = 0) -> pd.DataF
 
 
 def calcular_custos(con, cfg: Configuracao) -> pd.DataFrame:
+    """Custo de cada linha de venda (tabela custos_saidas). As compras viram tabelas de médias uma vez; as vendas são processadas
+    mês a mês (com milhões de linhas, a base inteira na memória fazia o Windows crescer o arquivo de paginação e encher o disco).
+    Devolve o resumo por origem do custo (linhas e quantidade)."""
+    import gc
+    cfops = set(cfg.cfop_compras()["cfop"].map(lambda x: str(int(x))))
+    lista = ",".join("'" + c + "'" for c in sorted(cfops))
     e = banco.ler(con, "SELECT loja, item, periodo, cfop, cst_cofins, quantidade, vl_liquido, icms, ipi, pis_cofins, "
-                       "uf, vl_contabil, cst_icms, aliq_icms, icms_st FROM entradas")
+                       f"uf, vl_contabil, cst_icms, aliq_icms, icms_st FROM entradas WHERE cfop IN ({lista})")
     if banco.existe(con, "lojas_uf"):         # UF de cada loja (operações internas ou informada no painel)
         uf_loja = dict(con.execute("SELECT loja, uf FROM lojas_uf WHERE COALESCE(uf, '') <> ''").fetchall())
     else:
@@ -132,26 +151,44 @@ def calcular_custos(con, cfg: Configuracao) -> pd.DataFrame:
         uf_loja = {**{l: uf_padrao for l in e["loja"].dropna().unique()}, **uf_loja}
     e = premissas_entradas(e, uf_loja, cfg.aliquota_icms_uf(), bool(cfg.gerais_num("icms_st_retido_credita", 0)))
     janela = int(cfg.gerais_num("custo_janela_meses", 0))
-    cfops = set(cfg.cfop_compras()["cfop"].map(lambda x: str(int(x))))
     sem_cred = set(cfg.cst_pis_cofins().query("gera_credito == 0")["cst"].map(lambda x: str(int(x))))
-    e = e[e["cfop"].isin(cfops) & (e["vl_liquido"] > 0) & (e["quantidade"] > 0)].copy()
-    e["pc_sem_credito"] = np.where(e["cst_cofins"].isin(sem_cred), e["pis_cofins"], 0.0)
-    s = banco.ler(con, "SELECT id, loja, item, quantidade, periodo FROM saidas")
+    e = e[e["cfop"].isin(cfops) & (e["vl_liquido"] > 0) & (e["quantidade"] > 0)]
+    e = pd.DataFrame({"loja": e["loja"], "item": e["item"], "periodo": e["periodo"], "quantidade": e["quantidade"],
+                      "vl_liquido": e["vl_liquido"], "icms": e["icms"], "ipi": e["ipi"], "pis_cofins": e["pis_cofins"],
+                      "pc_sem_credito": np.where(e["cst_cofins"].isin(sem_cred), e["pis_cofins"], 0.0)})
+    mensais = tabelas_mensais(e)                                   # compras com data, por mês
+    gerais = [(chave, rotulo, _medias(e, chave)) for chave, rotulo in HIERARQUIA] if len(e) else []   # todas as compras
+    del e
+    gc.collect()
+    periodos = [r[0] for r in con.execute("SELECT DISTINCT COALESCE(periodo, '') FROM saidas ORDER BY 1")]
+    resumo = []
+    for k, per in enumerate(periodos or [""]):
+        s = banco.ler(con, "SELECT id, loja, item, quantidade, periodo FROM saidas WHERE COALESCE(periodo, '') = ?", (per,))
+        out = _custo_vendas(s, mensais, gerais, janela)
+        banco.gravar(con, "custos_saidas", out, substituir=(k == 0))
+        resumo.append(out.groupby("status_custo").agg(linhas=("saida_id", "size")))
+        del s, out
+        gc.collect()
+    con.execute("CREATE INDEX IF NOT EXISTS ix_custos_id ON custos_saidas(saida_id)")
+    return pd.concat(resumo).groupby(level=0).sum() if resumo else pd.DataFrame()
+
+
+def _custo_vendas(s: pd.DataFrame, mensais, gerais, janela: int) -> pd.DataFrame:
     s["status_custo"] = ""
     s["meses_antes"] = np.nan
     for m in METRICAS:
         s[m] = np.nan
     # 1. compra do mês da venda ou a mais recente antes dela
-    x = custo_por_mes(s, e, janela).set_index("id")
+    x = custo_por_mes(s, None, janela, mensais).set_index("id")
     idx = s.index[s["id"].isin(x.index)]
     for c in METRICAS + ["status_custo", "meses_antes"]:
         s.loc[idx, c] = s.loc[idx, "id"].map(x[c]).values
     # 2. venda ou compras sem data: média de todas as compras (critério anterior), só para o que ficou sem custo
-    for chave, rotulo in HIERARQUIA:
+    for chave, rotulo, med in gerais:
         falta = s["status_custo"] == ""
-        if not falta.any() or e.empty:
+        if not falta.any():
             break
-        y = s.loc[falta, ["id"] + chave].merge(_medias(e, chave), on=chave, how="left")
+        y = s.loc[falta, ["id"] + chave].merge(med, on=chave, how="left")
         y = y[y["custo_unit"].notna() & (y["custo_unit"] > 0)].set_index("id")
         ix = s.index[s["id"].isin(y.index) & falta]
         for m in METRICAS:
@@ -165,6 +202,4 @@ def calcular_custos(con, cfg: Configuracao) -> pd.DataFrame:
     out = out.fillna({c: 0.0 for c in ("cliq", "ci", "ipi", "pcnc", "cpc")})
     out["meses_antes"] = s["meses_antes"].values
     out["com_custo"] = (~out["status_custo"].str.startswith("Sem custo")).astype(int)
-    banco.gravar(con, "custos_saidas", out, substituir=True)
-    con.execute("CREATE INDEX IF NOT EXISTS ix_custos_id ON custos_saidas(saida_id)")
     return out

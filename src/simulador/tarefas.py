@@ -181,6 +181,11 @@ def encerrar(pasta: Path) -> int:
     return 0
 
 
+def _gb(v: float) -> str:
+    """Bytes em GB no formato brasileiro (1 casa)."""
+    return f"{max(v, 0) / 1e9:,.1f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 def _limpa_temporarios(pasta: Path) -> None:
     """Apaga bancos temporários de processamentos anteriores; o que estiver preso fica para a próxima vez."""
     for f in [*pasta.glob("simulador.novo*.db*"), *pasta.glob("triagem.novo*.db*")]:
@@ -312,11 +317,26 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
     proj, uso = v
     dados = documentos.caminho_dados(pasta)
     cfg = Configuracao()
-    passo(3, "Preparando os dados do banco do projeto…")
-    livre, precisa = shutil.disk_usage(pasta).free, 2.5 * dados.stat().st_size      # custo + resultado + temporários do SQLite
-    if livre < precisa:
-        print(f"   ATENÇÃO: pouco espaço livre no disco ({livre / 1e9:,.1f} GB; recomendado ao menos {precisa / 1e9:,.1f} GB para esta base) – "
-              "o processamento pode falhar por disco cheio.".replace(",", "X").replace(".", ",").replace("X", "."))
+    passo(3, "Verificando a versão anterior e o espaço em disco…")
+    # 1) há versão anterior? 2) dá para gerar a nova (espaço livre + o que a anterior ocupa)? 3) apaga a anterior; 4) gera a nova
+    _limpa_temporarios(pasta)
+    anterior = [f for f in (pasta / "simulador.db", pasta / "simulador.db-wal", pasta / "simulador.db-shm", pasta / "resumo.json") if f.exists()]
+    tam_ant = sum(f.stat().st_size for f in anterior)
+    livre, precisa = shutil.disk_usage(pasta).free, max(3e9, 1.2 * dados.stat().st_size)    # custo + resultado + temporários do SQLite
+    if livre + tam_ant < precisa:
+        print(f"ERRO: ESPAÇO – faltam {_gb(precisa - livre - tam_ant)} GB no disco para processar esta base (livres: {_gb(livre)} GB; "
+              f"necessários cerca de {_gb(precisa)} GB, já contando a versão anterior). Libere espaço (projetos e cópias antigas, Lixeira, "
+              "pasta Temp) e processe de novo. Nada foi apagado.")
+        return 5
+    if anterior:
+        quando = datetime.fromtimestamp(anterior[0].stat().st_mtime).strftime("%d/%m/%Y %H:%M")
+        print(f"   Versão anterior encontrada (processada em {quando}, {_gb(tam_ant)} GB): apagada antes de gerar a nova.")
+        for f in anterior:
+            try:
+                f.unlink()
+            except OSError:
+                print(f"   aviso: {f.name} está em uso – a versão nova substitui no fim.")
+    passo(4, "Preparando os dados do banco do projeto…")
     con_dados = documentos.conectar(pasta)
     n_uf = completar_uf(con_dados, cfg.gerais().get("uf_padrao", ""))
     sem_uf = con_dados.execute("SELECT loja, SUM(receita_bruta) FROM saidas WHERE COALESCE(uf, '') = '' GROUP BY loja ORDER BY 2 DESC").fetchall()
@@ -358,10 +378,8 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
             raise
         con.close()
         _limpa_temporarios(pasta)
-        livre = shutil.disk_usage(pasta).free / 1e9
-        print(f"ERRO: DISCO CHEIO – o disco do projeto ficou sem espaço durante o processamento (agora livres: {livre:,.1f} GB). "
-              "Libere espaço (ex.: projetos e cópias antigas, Lixeira, pasta Temp) e processe de novo – o resultado anterior foi preservado."
-              .replace(",", "X").replace(".", ",").replace("X", "."))
+        print(f"ERRO: DISCO CHEIO – o disco do projeto ficou sem espaço durante o processamento (agora livres: "
+              f"{_gb(shutil.disk_usage(pasta).free)} GB). Libere espaço (projetos e cópias antigas, Lixeira, pasta Temp) e processe de novo.")
         return 5
     print(f"   {info['linhas']:,} linhas de venda com custo × {info['anos']} anos".replace(",", "."))
     passo(97, "Gravando o resumo…")

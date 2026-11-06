@@ -344,8 +344,8 @@ def test_cnpj_periodo_csv_utf8(tmp_path):
     con.execute("UPDATE entradas SET loja = '99'"); assert any("NENHUMA loja" in a for a in conferir_base(con))
 
 
-def test_processar_falha_preserva_resultado_anterior(tmp_path, monkeypatch):
-    """Se o processamento falhar no meio, o banco e o resumo anteriores continuam (troca só no fim, com sucesso)."""
+def test_processar_apaga_versao_anterior_antes_de_gerar(tmp_path, monkeypatch):
+    """Reprocessar: verifica a versão anterior e o espaço, apaga a anterior e gera a nova. Sem espaço, não apaga nada."""
     import json
     from gerar_exemplo import gerar as gerar_ex
     from simulador import tarefas
@@ -355,9 +355,17 @@ def test_processar_falha_preserva_resultado_anterior(tmp_path, monkeypatch):
     assert tarefas.processar(pasta) == 0
     antes = (pasta / "resumo.json").read_text(encoding="utf-8"); tam = (pasta / "simulador.db").stat().st_size
     assert json.loads(antes)["base"]["meses"] == 1
-    monkeypatch.setattr(tarefas, "processar_resultado", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("falha simulada")))
-    assert tarefas.processar(pasta) == 4
+    import shutil
+    from collections import namedtuple
+    uso = namedtuple("uso", "total used free")
+    real = shutil.disk_usage
+    monkeypatch.setattr(tarefas.shutil, "disk_usage", lambda p: uso(10**12, 10**12, 1000))     # disco sem espaço: nada é apagado
+    assert tarefas.processar(pasta) == 5
     assert (pasta / "resumo.json").read_text(encoding="utf-8") == antes and (pasta / "simulador.db").stat().st_size == tam
+    monkeypatch.setattr(tarefas.shutil, "disk_usage", real)
+    monkeypatch.setattr(tarefas, "processar_resultado", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("falha simulada")))
+    assert tarefas.processar(pasta) == 4                    # a anterior foi apagada antes de gerar a nova
+    assert not (pasta / "resumo.json").exists() and not (pasta / "simulador.db").exists()
 
 
 def test_enquadramento_pelo_sistema_sem_cadastro(tmp_path):
@@ -618,3 +626,31 @@ def test_is_importados_fator_1_45(tmp_path):
     assert cat.loc[2028, "is_importado"] == pytest.approx((cat.loc[2028, "imposto_seletivo"] - cat.loc[2028, "is_importado"]) * 0.45 * share)
     # cigarros (fator 1,00) não têm adicional
     assert Configuracao().imposto_seletivo().set_index("categoria").loc["Cigarros e cigarrilhas", "fator_importado"] == 1
+
+
+def test_projecao_mes_a_mes_igual_a_base_inteira(tmp_path):
+    """A projeção roda mês a mês (memória); o agregado tem de ser igual ao da base inteira de uma vez."""
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador import documentos, tarefas
+    from simulador.simulacao import SOMAS, _agrega, _dimensoes, _ler_base, calcular_ano
+    pasta = tmp_path / "proj"
+    pasta.mkdir()
+    _projeto_importado(pasta, gerar_ex(tmp_path / "originais"))
+    d = documentos.conectar(pasta)                       # vendas também em novembro (o IS de 2027 só vale de fevereiro em diante)
+    d.execute("""INSERT INTO saidas(loja, cnpj, periodo, uf, item, descricao, ncm, cfop, quantidade, receita_bruta, icms, ipi, pis_cofins,
+                                    valor_liquido, arquivo, doc_id)
+                 SELECT loja, cnpj, '2025-11', uf, item, descricao, ncm, cfop, quantidade * 2, receita_bruta * 2, icms * 2, ipi * 2,
+                        pis_cofins * 2, valor_liquido * 2, arquivo, doc_id FROM saidas""")
+    d.execute("UPDATE saidas SET periodo = '2025-01' WHERE periodo = '2025-11' AND id % 3 = 0")
+    d.commit(); d.close()
+    assert tarefas.processar(pasta) == 0
+    c = tarefas.abrir_resultado(pasta)
+    agg = banco.ler(c, "SELECT * FROM resultado_agregado")
+    b = _ler_base(c, Configuracao())                     # base inteira de uma vez
+    c.close()
+    assert b["periodo"].nunique() == 3
+    inteira = pd.concat([_agrega(b, calcular_ano(b, p), int(p["ano"]), _dimensoes(b)) for _, p in Configuracao().parametros_anos().iterrows()])
+    chave = ["dimensao", "chave", "ano"]
+    x = agg.set_index(chave)[["linhas"] + SOMAS].sort_index()
+    y = inteira.set_index(chave)[["linhas"] + SOMAS].sort_index()
+    pd.testing.assert_frame_equal(x, y, check_dtype=False, rtol=1e-9, atol=1e-6)

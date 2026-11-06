@@ -50,11 +50,29 @@ def macos_por_unidade(descricao: pd.Series) -> pd.Series:
 def montar_base(con, cfg: Configuracao, so_com_custo: bool = False) -> pd.DataFrame:
     calcular_custos(con, cfg)
     gc.collect()                                   # o custo deixa muita memória livre para trás: devolve antes da base
+    preparar_importados(con, cfg)
+    return _ler_base(con, cfg, so_com_custo)
+
+
+def _ler_base(con, cfg: Configuracao, so_com_custo: bool = True, periodo: str | None = None) -> pd.DataFrame:
+    """Linhas de venda com custo e enquadramento; `periodo` = só um mês (a projeção roda mês a mês para caber na memória)."""
     ben = ", ".join(f"b.{c} AS {a}" if c != a else f"b.{c}" for c, a in COLS_BENEFICIO.items())
-    filtro = " WHERE c.com_custo = 1" if so_com_custo else ""    # filtra no banco (sem copiar a base inteira na memória)
+    cond = (["c.com_custo = 1"] if so_com_custo else []) + (["COALESCE(s.periodo, '') = ?"] if periodo is not None else [])
+    filtro = (" WHERE " + " AND ".join(cond)) if cond else ""    # filtra no banco (sem copiar a base inteira na memória)
     b = banco.ler(con, f"SELECT {COLS_VENDA}, {ben} FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id "
-                       f"LEFT JOIN beneficios b ON b.item = s.item{filtro}")
-    return aplicar_importados(con, cfg, _prepara_base(b), recalcular=True)
+                       f"LEFT JOIN beneficios b ON b.item = s.item{filtro}", (periodo,) if periodo is not None else ())
+    return aplicar_importados(con, cfg, _prepara_base(b))
+
+
+def preparar_importados(con, cfg: Configuracao) -> None:
+    """Parcela importada de todos os itens do IS com fator de importação (tabela importados_item, com a categoria do item)."""
+    isel = cfg.imposto_seletivo()
+    cats = [c for c, f in zip(isel["categoria"], isel["fator_importado"]) if abs(float(f) - 1) > 1e-9]
+    ben = banco.ler(con, "SELECT item, categoria_is FROM beneficios WHERE aliquota_is > 0") if banco.existe(con, "beneficios") else pd.DataFrame()
+    ben = ben[ben["categoria_is"].isin(cats)].drop_duplicates("item") if len(ben) else ben
+    sh = share_importado(con, cfg, ben["item"].tolist() if len(ben) else [])
+    sh = sh.merge(ben, on="item", how="left") if len(sh) else sh.assign(categoria_is=pd.Series(dtype=object))
+    banco.gravar(con, "importados_item", sh, substituir=True)
 
 
 def share_importado(con, cfg: Configuracao, itens) -> pd.DataFrame:
@@ -120,7 +138,9 @@ def aplicar_importados(con, cfg: Configuracao, b: pd.DataFrame, recalcular: bool
     sub = b.loc[m, ["item", "periodo"]].fillna("")
     s = pd.Series(pd.MultiIndex.from_frame(sub).map(mes), index=sub.index)
     # item sem nenhuma compra com origem informada (ex.: código de item de outro sistema): parcela média da categoria do IS
-    ic = sh[sh["periodo"] == ""].merge(b.loc[m, ["item", "categoria_is"]].drop_duplicates("item"), on="item")
+    ic = sh[sh["periodo"] == ""]
+    if "categoria_is" not in ic or ic["categoria_is"].isna().all():
+        ic = ic.drop(columns="categoria_is", errors="ignore").merge(b.loc[m, ["item", "categoria_is"]].drop_duplicates("item"), on="item")
     g = ic.groupby("categoria_is")[["importado", "compras"]].sum()
     cat = (g["importado"] / g["compras"].where(g["compras"] > 0)).fillna(0.0)
     s = s.fillna(sub["item"].map(item)).fillna(b.loc[m, "categoria_is"].map(cat)).fillna(0.0)
@@ -241,25 +261,40 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
     fechar = con is None
     con = con or banco.conectar(); cfg = cfg or Configuracao()
     if progresso: progresso(0.05, "Calculando custo médio e cruzando com as vendas…")
-    b = montar_base(con, cfg, so_com_custo=True)
+    calcular_custos(con, cfg)
+    gc.collect()                                   # o custo deixa muita memória livre para trás: devolve antes da projeção
+    preparar_importados(con, cfg)
     resumo_custo = banco.ler(con, """SELECT c.status_custo, COUNT(*) AS linhas, SUM(s.receita_bruta) AS receita_bruta
                                      FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id GROUP BY c.status_custo""")
     banco.gravar(con, "resumo_custo", resumo_custo, substituir=True)
     tipi = cfg.tipi()
-    dims = _dimensoes(b)
     params = cfg.parametros_anos()
-    partes = []
-    for i, (_, p) in enumerate(params.iterrows()):
-        if progresso: progresso(0.1 + 0.8 * i / len(params), f"Projetando {int(p['ano'])}…")
-        partes.append(_agrega(b, calcular_ano(b, p), int(p["ano"]), dims))
+    # projeção MÊS A MÊS: o agregado é somável, então o resultado é o mesmo da base inteira, com uma fração da memória
+    # (a base inteira de milhões de linhas forçava o Windows a crescer o arquivo de paginação e enchia o disco)
+    periodos = [r[0] for r in con.execute("""SELECT DISTINCT COALESCE(s.periodo, '') FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id
+                                             WHERE c.com_custo = 1 ORDER BY 1""")]
+    chave = ["dimensao", "chave", "ano"]
+    agg, n, desc_item = None, 0, {}
+    for k, per in enumerate(periodos):
+        if progresso: progresso(0.1 + 0.8 * k / max(len(periodos), 1), f"Projetando 2025–2033 – mês {k + 1} de {len(periodos)}…")
+        b = _ler_base(con, cfg, True, per)
+        if b.empty:
+            continue
+        n += len(b)
+        for it, ds in b.drop_duplicates("item")[["item", "descricao"]].itertuples(index=False):
+            desc_item.setdefault(it, ds)
+        dims = _dimensoes(b)
+        parte = pd.concat([_agrega(b, calcular_ano(b, p), int(p["ano"]), dims) for _, p in params.iterrows()], ignore_index=True)
+        del b, dims
+        agg = parte if agg is None else pd.concat([agg, parte], ignore_index=True).groupby(chave, sort=False).sum(numeric_only=True).reset_index()
+        del parte
         gc.collect()
-    agg = pd.concat(partes, ignore_index=True)
+    if agg is None:
+        raise RuntimeError("Nenhuma venda com custo para simular.")
     agg = _indicadores(agg, int(params["ano"].min()))
-    desc_item = b.drop_duplicates("item").set_index("item")["descricao"]
-    agg["descricao"] = _descricoes(agg, tipi, desc_item)
+    agg["descricao"] = _descricoes(agg, tipi, pd.Series(desc_item, dtype=object))
     banco.gravar(con, "resultado_agregado", agg, substituir=True)
-    validos = b["periodo"].fillna("")
-    validos = validos[~validos.isin(["", "INVALIDO"])]
+    validos = pd.Series([p_ for p_ in periodos if p_ not in ("", "INVALIDO")], dtype=object)
     meses = int(validos.nunique()) or 1
     fator = fator_dre(cfg, meses)
     dre = montar_dre(agg[agg["dimensao"] == "total"], fator)
@@ -268,11 +303,11 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
     banco.gravar(con, "dre", dre, substituir=True)
     banco.gravar(con, "conciliacao_base", conciliar_base(con, cfg, agg), substituir=True)
     con.execute("CREATE INDEX IF NOT EXISTS ix_res_dim ON resultado_agregado(dimensao, ano)")
-    banco.marcar_etapa(con, "3_resultado", "concluída", f"{len(b):,} linhas com custo × {len(params)} anos em {time.time() - t0:,.1f} s".replace(",", "."))
+    banco.marcar_etapa(con, "3_resultado", "concluída", f"{n:,} linhas com custo × {len(params)} anos em {time.time() - t0:,.1f} s".replace(",", "."))
     if progresso: progresso(1.0, "Concluído")
     if fechar:
         con.close()
-    return dict(linhas=len(b), anos=len(params), segundos=time.time() - t0)
+    return dict(linhas=n, anos=len(params), segundos=time.time() - t0)
 
 
 def atualizar_itens(con, cfg: Configuracao, antes: pd.DataFrame, depois: pd.DataFrame, itens: list[str], progresso=None) -> dict:

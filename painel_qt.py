@@ -1734,6 +1734,7 @@ class Painel(QMainWindow):
                 self.abas.setCurrentIndex(2)
             else:
                 self.status.setText("O processamento parou — veja o log.")
+                self._le_resumo(); self._mostrado = None; self._atualiza()     # a versão anterior pode ter sido apagada antes de gerar a nova
                 QMessageBox.critical(self, "Processar", "O processamento não terminou. Veja o motivo no log.\n\n" + "\n".join(self.buffer[-3:]))
         elif job == "triagem":
             if rc == 0:
