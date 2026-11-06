@@ -8,3 +8,4 @@ decimal_csv;,;Separador decimal dos CSV exportados
 custo_janela_meses;0;Custo da venda: compra do mesmo mês ou, se não houver, a mais recente antes dela. Limite de meses para voltar (0 = sem limite)
 icms_st_retido_credita;0;Compras com ST: 0 = ICMS-ST retido fica no custo (premissa do estudo Cliente), 1 = vira crédito de ICMS
 uf_padrao;;UF usada para as lojas sem UF (sem operação interna com UF e sem UF informada no painel) (ex.: BA)
+ano_comparacao;2027;Ano da comparação principal da apresentação (2025 x este ano)

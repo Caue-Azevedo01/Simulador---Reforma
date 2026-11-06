@@ -539,3 +539,81 @@ def test_trava_de_processamento(tmp_path):
         assert outro.wait(timeout=10) is not None and tarefas.processamento_em_andamento(tmp_path) is None
     finally:
         outro.kill()
+
+
+def test_cfop_que_nao_e_venda_e_conciliacao(tmp_path):
+    """Saídas que não são venda (transferência, devolução de compra…) ficam fora; a conciliação fecha com a DRE do ano-base."""
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador import documentos, tarefas
+    from simulador.analises import ponte_margem
+    pasta = tmp_path / "proj"
+    pasta.mkdir()
+    _projeto_importado(pasta, gerar_ex(tmp_path / "originais"))
+    assert tarefas.processar(pasta) == 0
+    c = tarefas.abrir_resultado(pasta)
+    rb_base = banco.ler(c, "SELECT receita_bruta FROM resultado_agregado WHERE dimensao='total' AND ano=2025")["receita_bruta"][0]
+    c.close()
+    # natureza pelos 3 últimos dígitos; fora da tabela: x1xx/x4xx = venda, o resto fica fora
+    nat = documentos.natureza_cfops(["5102", "6405", "5152", "5929", "6202", "5999", "", "5949"]).set_index("cfop")
+    assert list(nat.loc[["5102", "6405", "", "5152", "5929", "6202", "5999", "5949"], "simular"]) == [1, 1, 1, 0, 0, 0, 0, 0]
+    # transferência entre lojas e devolução de compra entram no banco como Saídas
+    d = documentos.conectar(pasta)
+    d.execute("""INSERT INTO saidas(loja, cnpj, periodo, uf, item, descricao, ncm, cfop, quantidade, receita_bruta, icms, ipi, pis_cofins,
+                                    valor_liquido, arquivo, doc_id)
+                 SELECT loja, cnpj, periodo, uf, item, descricao, ncm, CASE WHEN id % 2 THEN '5152' ELSE '6202' END, quantidade,
+                        receita_bruta, icms, ipi, pis_cofins, valor_liquido, arquivo, doc_id FROM saidas LIMIT 6""")
+    d.commit(); d.close()
+    r = documentos.resumo_vendas(pasta)
+    assert set(r.loc[r["simular"] == 0, "cfop"]) == {"5152", "6202"}
+    assert documentos.cfops_fora(pasta) == ["5152", "6202"]
+    assert tarefas.processar(pasta) == 0
+    c = tarefas.abrir_resultado(pasta)
+    tot = banco.ler(c, "SELECT * FROM resultado_agregado WHERE dimensao='total'").set_index("ano")
+    assert tot.loc[2025, "receita_bruta"] == pytest.approx(rb_base)          # a receita simulada não muda
+    cc = banco.ler(c, "SELECT * FROM conciliacao_base ORDER BY ordem").set_index("etapa")
+    assert cc.loc["Saídas importadas (todos os CFOPs)", "linhas"] == 36
+    fora = cc.loc[[e for e in cc.index if e.startswith("(−) Transfer") or e.startswith("(−) Devolu")], "receita_bruta"].sum()
+    assert cc.loc["(=) Vendas realizadas do período", "receita_bruta"] == pytest.approx(cc.loc["Saídas importadas (todos os CFOPs)", "receita_bruta"] + fora)
+    dif = cc.loc["Diferença (deve ser zero)", ["receita_bruta", "icms", "pis_cofins", "ipi", "receita_liquida", "cmv", "lucro_bruto"]]
+    assert np.allclose(dif.astype(float), 0, atol=0.01)
+    # ponte da margem: a soma dos efeitos é a variação do lucro (resíduo ~0), em todas as visões
+    agg = banco.ler(c, "SELECT * FROM resultado_agregado")
+    c.close()
+    for dim in ("total", "grupo", "capitulo", "categoria_tratamento"):
+        for a1 in (2027, 2033):
+            p = ponte_margem(agg, dim, 2025, a1)
+            assert np.allclose(p["ef_outros"], 0, atol=0.01), (dim, a1)
+    assert agg.query("dimensao == 'categoria_tratamento'")["chave"].str.contains(r"\|Imposto Seletivo$").any()
+    # o usuário pode incluir um CFOP: volta a entrar
+    documentos.informar_cfops(pasta, {"5152": 1})
+    assert documentos.cfops_fora(pasta) == ["6202"]
+    assert tarefas.processar(pasta) == 0
+    c = tarefas.abrir_resultado(pasta)
+    assert banco.ler(c, "SELECT receita_bruta FROM resultado_agregado WHERE dimensao='total' AND ano=2025")["receita_bruta"][0] > rb_base
+    c.close()
+
+
+def test_is_importados_fator_1_45(tmp_path):
+    """Bebidas com compra de origem estrangeira (CST do ICMS 1/2/6/7): IS × (1 + parcela importada × 0,45), mês a mês."""
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador import documentos, tarefas
+    pasta = tmp_path / "proj"
+    pasta.mkdir()
+    _projeto_importado(pasta, gerar_ex(tmp_path / "originais"))
+    d = documentos.conectar(pasta)
+    d.execute("UPDATE entradas SET cst_icms = '000'")
+    d.execute("UPDATE entradas SET cst_icms = '200' WHERE item = '1006' AND rowid IN (SELECT rowid FROM entradas WHERE item = '1006' LIMIT 1)")
+    d.commit(); d.close()
+    assert tarefas.processar(pasta) == 0
+    c = tarefas.abrir_resultado(pasta)
+    sh = banco.ler(c, "SELECT * FROM importados_item WHERE item = '1006'")
+    assert 0 < sh.query("periodo == ''")["share"].iloc[0] < 1
+    cat = banco.ler(c, "SELECT ano, imposto_seletivo, is_importado FROM resultado_agregado WHERE dimensao='categoria_is' "
+                       "AND chave='Bebidas Açucaradas'").set_index("ano")
+    c.close()
+    assert cat.loc[2025, "is_importado"] == 0 and cat.loc[2028, "is_importado"] > 0
+    s = sh.set_index("periodo")["share"]
+    share = s.get("2025-12", s[""])                       # as vendas do exemplo são de dez/2025
+    assert cat.loc[2028, "is_importado"] == pytest.approx((cat.loc[2028, "imposto_seletivo"] - cat.loc[2028, "is_importado"]) * 0.45 * share)
+    # cigarros (fator 1,00) não têm adicional
+    assert Configuracao().imposto_seletivo().set_index("categoria").loc["Cigarros e cigarrilhas", "fator_importado"] == 1

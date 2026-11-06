@@ -238,6 +238,19 @@ def _uso_validado(pasta: Path):
 TRIAGEM_DB, TRIAGEM_JSON = "triagem.db", "triagem.json"
 
 
+def _anexa_selecao(con, pasta: Path, cfg: Configuracao, doc_ids: list[int], periodos: list[str] | None, avisar: bool = False) -> None:
+    """Liga o dados.db (documentos, meses e CFOPs de venda) e grava a seleção, para reabrir o resultado com a mesma base."""
+    fora = documentos.cfops_fora(pasta, doc_ids, cfg)
+    banco.anexar_dados(con, documentos.caminho_dados(pasta), doc_ids, periodos, fora)
+    banco.gravar(con, "selecao", pd.DataFrame([dict(doc_ids=json.dumps(doc_ids), periodos=json.dumps(periodos or []),
+                                                    cfops_fora=json.dumps(fora))]), substituir=True)
+    if avisar and fora:
+        n, v = con.execute("SELECT COUNT(*), SUM(receita_bruta) FROM saidas_importadas WHERE COALESCE(cfop, '') IN ("
+                           + ",".join("'" + c + "'" for c in fora) + ")").fetchone()
+        print(f"   {n:,} linhas de Saídas que não são venda ficaram fora (R$ {v or 0:,.2f}) – CFOPs ".replace(",", "X").replace(".", ",").replace("X", ".")
+              + ", ".join(fora[:15]) + ("…" if len(fora) > 15 else ""))
+
+
 def triagem(pasta: Path, periodos: list[str] | None = None) -> int:
     return _com_trava(pasta, lambda: _triagem(pasta, periodos))
 
@@ -259,8 +272,7 @@ def _triagem(pasta: Path, periodos: list[str] | None = None) -> int:
     novo = pasta / f"triagem.novo.{os.getpid()}.db"
     con = banco.conectar(novo, base=False)
     doc_ids = [int(x) for x in uso["doc_id"]]
-    banco.anexar_dados(con, documentos.caminho_dados(pasta), doc_ids, periodos)
-    banco.gravar(con, "selecao", pd.DataFrame([dict(doc_ids=json.dumps(doc_ids), periodos=json.dumps(periodos or []))]), substituir=True)
+    _anexa_selecao(con, pasta, cfg, doc_ids, periodos)
     if not con.execute("SELECT 1 FROM saidas LIMIT 1").fetchone():
         con.close(); novo.unlink(missing_ok=True)
         print("ERRO: nenhuma venda nos meses escolhidos.")
@@ -312,8 +324,7 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
     novo = pasta / f"simulador.novo.{os.getpid()}.db"      # nome próprio: um temporário preso por outro processo não bloqueia
     con = banco.conectar(novo, base=False)
     doc_ids = [int(x) for x in uso["doc_id"]]
-    banco.anexar_dados(con, dados, doc_ids, periodos)
-    banco.gravar(con, "selecao", pd.DataFrame([dict(doc_ids=json.dumps(doc_ids), periodos=json.dumps(periodos or []))]), substituir=True)
+    _anexa_selecao(con, pasta, cfg, doc_ids, periodos, avisar=True)
     importacao = {t: dict(linhas=int(g["linhas"].sum()), arquivos=[dict(arquivo=r.nome, aba="", linhas=int(r.linhas), situacao="OK",
                                                                        avisos=json.loads(r.avisos or "[]")) for r in g.itertuples()])
                   for t, g in uso.groupby("tipo")}
@@ -389,7 +400,7 @@ def _revisar(pasta: Path) -> int:
         passo(5, "Reaplicando o enquadramento dos itens…")
         cols = {r[1] for r in con.execute("PRAGMA table_info(resultado_agregado)")}
         cols_b = {r[1] for r in con.execute("PRAGMA table_info(beneficios)")}
-        if "receita_req_margem" not in cols or "base_is" not in cols_b:     # resultado de versão anterior do simulador
+        if "is_importado" not in cols or "base_is" not in cols_b:     # resultado de versão anterior do simulador
             print("ERRO: VERSAO – o resultado é de uma versão anterior do simulador: clique em Processar (as revisões salvas são aplicadas).")
             return 9
         antes = banco.ler(con, "SELECT * FROM beneficios")
@@ -435,7 +446,8 @@ def abrir_resultado(pasta: Path):
     dados = documentos.caminho_dados(pasta)
     if dados.exists() and banco.existe(con, "selecao"):
         sel = banco.ler(con, "SELECT * FROM selecao").iloc[0]
-        banco.anexar_dados(con, dados, json.loads(sel["doc_ids"]), json.loads(sel["periodos"]) or None)
+        fora = json.loads(sel["cfops_fora"]) if "cfops_fora" in sel and sel["cfops_fora"] else None
+        banco.anexar_dados(con, dados, json.loads(sel["doc_ids"]), json.loads(sel["periodos"]) or None, fora)
     return con
 
 

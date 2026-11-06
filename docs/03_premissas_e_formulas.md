@@ -82,6 +82,39 @@ IS (a) = custo de compra líquido × alíquota IS × is_vigente(a)      (só nos
 - É monofásico e sem crédito: entra no custo.
 - Entra também na base do crédito de IBS/CBS, porque integra a base do fornecedor.
 - A coluna `excluir_descricao_regex` permite excluir itens pela descrição. Exemplo: `\b(ZERO|DIET)\b` exclui as versões zero.
+- **Importados (art. 8º da MP):** na importação, a alíquota ad valorem é multiplicada pelo fator de ajuste da coluna `fator_importado`
+  (1,45 bebidas alcoólicas e açucaradas; 1,17 veículos, embarcações e aeronaves; 1,00 demais). O simulador aplica o fator na
+  **parcela importada das compras de cada item, mês a mês** (sazonalidade das vendas):
+  ```
+  parcela importada (item, mês) = compras de origem estrangeira ÷ compras do item no mês     (valor contábil, CFOPs de compra)
+  origem estrangeira            = 1º dígito do CST do ICMS da entrada = 1, 2, 6 ou 7
+  IS = base × alíquota × (1 + parcela importada × (fator_importado − 1)) + parcela específica
+  ```
+  Só contam os arquivos de compras que informam a origem no CST (algum 1º dígito diferente de 0). No mês sem compra, ou cujo
+  arquivo não traz a origem, vale a parcela do item em todas as compras com origem; item sem nenhuma compra com origem
+  informada (ex.: código de item de outro sistema), a parcela média da categoria do IS. A parcela fica na tabela `importados_item`;
+  o adicional, na coluna `is_importado` do resultado.
+
+## 4.1 Só vendas: natureza das Saídas pelo CFOP (`config/cfop_vendas.csv`)
+
+Relatórios fiscais de saída trazem também operações que não são venda. Elas não têm margem e inflariam a receita:
+transferência entre lojas (5152, 5409, 6152…), devolução de compra (5202, 5411, 6202…), remessas e retornos, vasilhame
+(5920/5921), bonificação, ajustes de estoque e o **5929** (documento fiscal de operação já registrada no ECF: a venda já está no
+cupom, então somar o 5929 duplica a receita).
+
+- A natureza vem dos 3 últimos dígitos do CFOP (5/6/7xxx) na tabela; `simular` = 1 entra, 0 fica fora.
+- CFOP fora da tabela: x1xx e x4xx contam como venda; o resto fica fora. Sem CFOP: entra.
+- Antes de processar, o painel mostra as vendas importadas por mês e por CFOP (receita, ICMS, PIS/COFINS, IPI) e deixa marcar ou
+  desmarcar cada CFOP. A escolha fica no projeto (tabela `cfops_projeto` do `dados.db`) e vale sobre a tabela.
+- **Conciliação com o realizado** (tabela `conciliacao_base`, aba “Conciliação realizado” e slide da apresentação):
+  ```
+  Saídas importadas (todos os CFOPs)
+  (−) não são venda, por natureza do CFOP
+  (−) itens excluídos no painel
+  (=) vendas realizadas do período
+  (−) vendas sem custo de compra apurado
+  (=) base simulada  =  DRE do ano-base do simulador   (diferença zero em receita, ICMS, PIS/COFINS, IPI, receita líquida, CMV e lucro)
+  ```
 
 ## 5. Filtro de compras
 
@@ -188,6 +221,26 @@ t(a)        = di ÷ (rb − dpc) · fator_icms(a)                 (ICMS "por den
 RB_req(a)   = (CMV(a) + LB_2025) · (1 ÷ (1 − t(a)) + aCBS + aIBS) + dpc · pc(a)
 Variação    = Σ RB_req ÷ Σ rb − 1                              (por grupo, capítulo, UF, SKU…)
 ```
+
+## 9.1 Ponte da margem por efeito (ano-base × ano de comparação)
+
+O ano de comparação da apresentação é `ano_comparacao` em `parametros_gerais.csv` (2027). Com o preço mantido, a receita bruta é a
+mesma e a variação do lucro bruto se decompõe exatamente:
+```
+ΔLucro = −ΔPIS/COFINS débito − (CBS + IBS débito)     troca de alíquota sobre a venda (negativo = aumento de carga; positivo = redução)
+         − ΔIPI (venda + custo)                         fim do IPI (em 2027, janeiro ainda com IPI nos produtos do IS)
+         − ΔImposto Seletivo                            IS sem crédito
+         − ΔICMS débito                                 transição do ICMS (zero em 2027)
+         + outros                                       resíduo (≈ 0)
+efeito em p.p. = efeito em R$ ÷ receita bruta
+```
+Calculada por empresa, grupo de cClassTrib, categoria (capítulo da NCM) e **subcategoria = categoria × tratamento** (alíquota zero,
+redução de 60%, alíquota padrão ou Imposto Seletivo; dimensão `categoria_tratamento`). Aba “Margem por categoria” do Excel e
+slides de ponte e de categoria/subcategoria da apresentação (`src/simulador/analises.py`).
+
+**Premissa de risco – IPI em janeiro/2027:** o IS começa em 02/02/2027 e, por hipótese, o IPI dos produtos do IS continua em
+janeiro. A apresentação quantifica o efeito no lucro de 2027 se o IPI zerar em 1º/01 sem IS até 02/02, se o IS valer desde 1º/01,
+se o decreto levar os fatores de conversão a 1,00 e sem o adicional dos importados.
 
 ## 10. DRE e reconciliação (tabela `dre`)
 

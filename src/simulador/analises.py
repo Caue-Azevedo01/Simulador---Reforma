@@ -1,0 +1,64 @@
+"""Análises sobre o resultado agregado, comuns ao Excel e à apresentação.
+
+Ponte da margem bruta entre o ano-base e o ano de comparação (2027, por padrão), por efeito. Como o preço ao consumidor é mantido,
+a receita bruta é a mesma nos dois anos e a variação do lucro bruto se decompõe exatamente nas variações dos tributos:
+
+  ΔLucro bruto = − ΔPIS/COFINS débito − (CBS + IBS débito)      -> troca de alíquota sobre a venda (aumento ou redução de carga)
+                 − ΔIPI (venda e custo)                          -> fim do IPI (exceto janeiro/2027 nos produtos do IS)
+                 − ΔImposto Seletivo                              -> IS sem crédito no custo
+                 − ΔICMS débito                                   -> transição do ICMS (zero em 2027)
+                 + outros (resíduo; deve ser ~0)
+Em pontos percentuais: cada efeito ÷ receita bruta.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+EFEITOS = [("ef_aliquota", "PIS/COFINS → CBS/IBS"), ("ef_ipi", "Fim do IPI"), ("ef_is", "Imposto Seletivo"), ("ef_icms", "ICMS"),
+           ("ef_outros", "Outros")]
+
+
+def ano_comparacao(cfg, anos) -> int:
+    """Ano da comparação principal (parametros_gerais: ano_comparacao, padrão 2027); se não houver na projeção, o último ano."""
+    try:
+        a = int(float(str(cfg.gerais().get("ano_comparacao", "2027")).replace(",", ".")))
+    except ValueError:
+        a = 2027
+    anos = sorted(int(x) for x in anos)
+    return a if a in anos else anos[-1]
+
+
+def ponte_margem(agg: pd.DataFrame, dim: str, a0: int, a1: int) -> pd.DataFrame:
+    """Uma linha por chave da dimensão: receita, lucro e margem nos dois anos e os efeitos (R$ e p.p. da receita bruta)."""
+    d = agg[agg["dimensao"] == dim]
+    b0 = d[d["ano"] == a0].set_index("chave"); b1 = d[d["ano"] == a1].set_index("chave").reindex(b0.index)
+    v = lambda df, c: df[c].astype(float).fillna(0.0) if c in df else pd.Series(0.0, index=df.index)
+    out = pd.DataFrame(index=b0.index)
+    out["descricao"] = b0["descricao"].fillna("") if "descricao" in b0 else ""
+    out["receita_bruta"] = v(b0, "receita_bruta")
+    out["lucro_bruto_0"], out["lucro_bruto_1"] = v(b0, "lucro_bruto"), v(b1, "lucro_bruto")
+    out["ef_aliquota"] = -(v(b1, "pis_cofins_debito") - v(b0, "pis_cofins_debito")) - (v(b1, "cbs_debito") + v(b1, "ibs_debito")
+                                                                                       - v(b0, "cbs_debito") - v(b0, "ibs_debito"))
+    out["ef_ipi"] = -(v(b1, "ipi_debito") - v(b0, "ipi_debito")) - (v(b1, "ipi_custo") - v(b0, "ipi_custo"))
+    out["ef_is"] = -(v(b1, "imposto_seletivo") - v(b0, "imposto_seletivo"))
+    out["ef_icms"] = -(v(b1, "icms_debito") - v(b0, "icms_debito"))
+    out["variacao_lucro"] = out["lucro_bruto_1"] - out["lucro_bruto_0"]
+    out["ef_outros"] = out["variacao_lucro"] - out[[c for c, _ in EFEITOS if c != "ef_outros"]].sum(axis=1)
+    out["is_importado"] = v(b1, "is_importado")
+    rb = out["receita_bruta"].where(out["receita_bruta"] != 0, np.nan)
+    out["margem_0"], out["margem_1"] = out["lucro_bruto_0"] / rb, out["lucro_bruto_1"] / rb
+    for c, _ in EFEITOS:
+        out[c + "_pp"] = out[c] / rb
+    out["variacao_margem_pp"] = out["margem_1"] - out["margem_0"]
+    out["variacao_preco_margem"] = b1["variacao_preco_margem"] if "variacao_preco_margem" in b1 else np.nan
+    e = out["ef_aliquota_pp"].fillna(0)                 # faixa neutra: menos de 0,05 p.p. da receita
+    out["direcao"] = np.where(e < -0.0005, "Aumento de carga", np.where(e > 0.0005, "Redução de carga", "Neutro"))
+    return out.reset_index().rename(columns={"index": "chave"})
+
+
+def separa_categoria(df: pd.DataFrame) -> pd.DataFrame:
+    """Chave 'capítulo|tratamento' (dimensão categoria_tratamento) em duas colunas."""
+    p = df["chave"].astype(str).str.split("|", n=1)
+    df.insert(1, "categoria", p.str[0]); df.insert(2, "tratamento", p.str[1].fillna(""))
+    return df

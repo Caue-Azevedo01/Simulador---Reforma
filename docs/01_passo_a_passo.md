@@ -19,7 +19,9 @@
    tratadas, vão para o banco do projeto (`dados.db`): CFOP de saída nas Saídas, loja sem dígito verificador e período (data ou
    nome do arquivo). As demais colunas não são guardadas. O arquivo original **não é copiado** e nunca é apagado pelo painel.
    Para usar outra coluna, remova o documento e adicione de novo (ou "Conferir colunas…": o documento é reimportado).
-3. **Processar:** escolha os **meses de vendas** a simular (lista instantânea, lida do banco). As compras servem só para o custo
+3. **Processar:** antes de processar, o painel mostra o **resumo das vendas importadas** por mês, por CFOP e mês × CFOP (linhas,
+   receita, ICMS, PIS/COFINS, IPI), separando o que não é venda (transferência, devolução de compra, remessa, cupom já registrado
+   no ECF – ver `config/cfop_vendas.csv`). Marque os CFOPs e os **meses de vendas** a simular; o resumo pode ser exportado em Excel. As compras servem só para o custo
    das mercadorias vendidas: todas as que estão no banco, até o mês de cada venda, valem (compra do mês ou a mais recente antes).
    O processamento lê direto do banco, sem abrir os arquivos de novo; reprocessar (outros parâmetros, política ou meses) não
    reimporta nada.

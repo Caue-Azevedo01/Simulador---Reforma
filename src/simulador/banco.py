@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS itens_excluidos (
     excluido_em TEXT, aplicado_em TEXT);
 CREATE TABLE IF NOT EXISTS lojas_uf (
     loja TEXT PRIMARY KEY, uf TEXT, origem TEXT, atualizado_em TEXT);
+CREATE TABLE IF NOT EXISTS cfops_projeto (
+    cfop TEXT PRIMARY KEY, simular INTEGER, atualizado_em TEXT);
 """
 ESQUEMA = ESQUEMA_CONTROLE + ESQUEMA_BASE
 INDICES = [
@@ -165,12 +167,15 @@ def existe(con: sqlite3.Connection, tabela: str) -> bool:
                        "SELECT 1 FROM sqlite_temp_master WHERE type IN ('table', 'view') AND name=?", (tabela, tabela)).fetchone() is not None
 
 
-def anexar_dados(con: sqlite3.Connection, dados: Path | str, doc_ids: list[int] | None = None, periodos: list[str] | None = None) -> None:
+def anexar_dados(con: sqlite3.Connection, dados: Path | str, doc_ids: list[int] | None = None, periodos: list[str] | None = None,
+                 cfops_fora: list[str] | None = None) -> None:
     """Liga o banco de resultados ao dados.db do projeto: as tabelas entradas/saidas/cadastro passam a ser views (TEMP) sobre ele.
 
     - doc_ids: só os documentos em uso (None = todos);
     - periodos: meses das Saídas a simular (None = todos). As Entradas NÃO são filtradas por mês: qualquer compra até o mês
       da venda serve de base de custo.
+    - cfops_fora: CFOPs de Saídas que não são venda (transferência, devolução de compra, remessa, cupom já registrado no ECF…):
+      ficam fora de `saidas` e `saidas_todas`; `saidas_importadas` guarda tudo o que foi importado (conciliação com o realizado).
     O código que lê "FROM saidas" funciona igual, sem saber de onde vêm os dados.
     """
     con.execute("ATTACH DATABASE ? AS d", (str(dados),))
@@ -179,9 +184,12 @@ def anexar_dados(con: sqlite3.Connection, dados: Path | str, doc_ids: list[int] 
     tem = lambda t: con.execute("SELECT 1 FROM d.sqlite_master WHERE type = 'table' AND name = ?", (t,)).fetchone() is not None
     # itens excluídos da simulação pelo usuário (linhas indevidas): somem das Saídas; saidas_todas guarda todas (atualização parcial)
     excl = "item NOT IN (SELECT item FROM d.itens_excluidos WHERE ativo = 1)" if tem("itens_excluidos") else ""
+    fora = ("COALESCE(cfop, '') NOT IN (" + ",".join("'" + str(c).replace("'", "") + "'" for c in cfops_fora) + ")") if cfops_fora else ""
     for t in TABELAS_BASE:
         cond = [c for c in (docs, meses if t == "saidas" else "") if c]
         if t == "saidas":
+            con.execute("CREATE TEMP VIEW saidas_importadas AS SELECT * FROM d.saidas" + (" WHERE " + " AND ".join(cond) if cond else ""))
+            cond += [fora] if fora else []
             con.execute("CREATE TEMP VIEW saidas_todas AS SELECT * FROM d.saidas" + (" WHERE " + " AND ".join(cond) if cond else ""))
         if t in ("saidas", "cadastro"):
             cond += [excl] if excl else []

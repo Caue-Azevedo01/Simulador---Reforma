@@ -54,6 +54,19 @@ class Configuracao:
         df["base_calculo"] = df["base_calculo"].str.strip().str.lower().replace("", "custo") if "base_calculo" in df else "custo"
         df["percentual_base"] = _num(df["percentual_base"]).replace(0, 1.0) if "percentual_base" in df else 1.0
         df["especifica_rs"] = _num(df["especifica_rs"]) if "especifica_rs" in df else 0.0
+        # fator de ajuste da importação (MP 1.399/2026, art. 8º): 1,45 bebidas, 1,17 veículos/embarcações/aeronaves, 1,00 demais.
+        # Aplicado na parcela das compras do item de origem estrangeira (1º dígito do CST do ICMS = 1, 2, 6 ou 7)
+        df["fator_importado"] = _num(df["fator_importado"]).replace(0, 1.0) if "fator_importado" in df else 1.0
+        return df
+
+    def cfop_vendas(self) -> pd.DataFrame:
+        """Natureza das Saídas pelos 3 últimos dígitos do CFOP (5/6/7xxx): o que é venda entra na simulação (simular = 1)."""
+        arq = self.pasta / "cfop_vendas.csv"
+        if not arq.exists():
+            return pd.DataFrame(columns=["cfop_final", "natureza", "simular", "descricao"])
+        df = _csv("cfop_vendas.csv", self.pasta)
+        df["cfop_final"] = df["cfop_final"].str.strip().str.zfill(3)
+        df["simular"] = _num(df["simular"]).astype(int)
         return df
 
     def cfop_compras(self) -> pd.DataFrame:

@@ -8,6 +8,7 @@ import pandas as pd
 import xlsxwriter
 
 from . import banco
+from .analises import EFEITOS, ano_comparacao, ponte_margem, separa_categoria
 from .config import Configuracao
 from .exportacao import tabela
 
@@ -17,6 +18,7 @@ DIMENSOES = [("grupo", "Por grupo", "Grupo (cClassTrib)"), ("capitulo", "Por tip
              ("item", "Por item", "Código do Item")]
 COLUNAS_ANO = [("receita_bruta", "Receita bruta"), ("receita_liquida", "Receita líquida"), ("cmv", "CMV"), ("lucro_bruto", "Lucro bruto"),
                ("margem_bruta", "Margem bruta"), ("tributo_recolher", "Tributo a recolher"), ("imposto_seletivo", "Imposto Seletivo"),
+               ("is_importado", "IS – adicional dos importados (fator 1,45)"),
                ("carga_com_is", "Carga c/ IS (% receita)"), ("variacao_lucro_vs_base", "Variação do lucro vs ano-base"),
                ("variacao_teorica_preco", "Variação de preço p/ manter o lucro"),
                ("variacao_preco_margem", "Variação de preço p/ manter a margem")]
@@ -25,7 +27,8 @@ COLUNAS_BENEFICIOS = {"item": "Código do Item", "descricao": "Descrição", "nc
                       "cclasstrib_regra": "cClassTrib previsto p/ NCM", "cclasstrib_final": "cClassTrib simulado", "grupo": "Grupo",
                       "reducao_final": "Redução", "anexo": "Anexo", "artigo_lc214": "Artigo LC 214", "categoria_is": "Categoria do IS",
                       "aliquota_is": "Alíquota IS", "cst": "CST", "base_legal": "Base legal informada", "revisao": "Revisão do usuário"}
-PERCENTUAIS = ("Margem", "Carga", "Variação de preço", "Redução", "Alíquota", "% ", "CBS", "IBS", "Fator ICMS")
+PERCENTUAIS = ("Margem", "Carga", "Variação de preço", "Redução", "Alíquota", "% ", "CBS", "IBS", "Fator ICMS", "Efeito", "Δ margem",
+               "Parcela importada")
 
 
 def _por_dimensao(con, dim: str, rotulo: str) -> pd.DataFrame:
@@ -56,6 +59,13 @@ def _por_dimensao(con, dim: str, rotulo: str) -> pd.DataFrame:
                               "Grupo": ben["grupo"], "Categoria do IS": ben["categoria_is"]}).reindex(out[rotulo].values)
         for k, c in enumerate(ident.columns):
             out.insert(2 + k, c, ident[c].fillna("").values)
+    if dim == "categoria_is":            # IS e adicional dos importados (fator de ajuste 1,45 na parcela importada das compras)
+        for ano in [a for a in sorted(d["ano"].unique()) if a > a0]:
+            s = d[d["ano"] == ano].set_index("chave")
+            if float(s["imposto_seletivo"].abs().sum()) > 0:
+                out[f"Imposto Seletivo {ano}"] = s["imposto_seletivo"].reindex(lb.index).values
+                if "is_importado" in s:
+                    out[f"IS adicional importados {ano}"] = s["is_importado"].reindex(lb.index).values
     if dim == "item":
         out["Por que a margem é negativa"] = motivos_margem_negativa(con, d, out[rotulo].values, a0)
     return out.sort_values(rotulo) if dim == "periodo" else out.sort_values(f"Receita bruta {a0}", ascending=False)
@@ -228,6 +238,59 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
         _escreve(wb, ws, df.head(1_048_000), 0, fmt)
         ws.freeze_panes(1, 1)
 
+    # ---- ponte da margem por categoria e tratamento (ano-base x ano de comparação)
+    agg = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao IN ('total', 'capitulo', 'categoria_tratamento', 'grupo')")
+    if len(agg):
+        a0 = int(agg["ano"].min()); a1 = ano_comparacao(cfg, agg["ano"].unique())
+        ws = wb.add_worksheet("Margem por categoria")
+        ws.write(0, 0, f"Margem bruta {a0} x {a1} por categoria (capítulo da NCM) e tratamento tributário – efeitos em pontos percentuais "
+                       "da receita bruta", fmt["tit"])
+        ws.write(1, 0, "Preço ao consumidor mantido: a variação da margem é a soma dos efeitos. PIS/COFINS → CBS/IBS = troca de alíquota sobre a "
+                       "venda (negativo = aumento de carga; positivo = redução). Tratamento: grupo do cClassTrib ou Imposto Seletivo.", fmt["sub"])
+
+        def bloco(dim, chave_rot):
+            df = ponte_margem(agg, dim, a0, a1)
+            if df.empty:
+                return df
+            if dim == "categoria_tratamento":
+                df = separa_categoria(df)
+            cols = {"chave": chave_rot, "categoria": "Categoria (cap. NCM)", "tratamento": "Tratamento", "descricao": "Descrição",
+                    "receita_bruta": f"Receita bruta {a0}", "margem_0": f"Margem {a0}"}
+            cols.update({c + "_pp": f"Efeito {rot} (p.p.)" for c, rot in EFEITOS})
+            cols.update({"margem_1": f"Margem {a1}", "variacao_margem_pp": "Δ margem (p.p.)", "direcao": "Troca de alíquota",
+                         "lucro_bruto_0": f"Lucro bruto {a0}", "lucro_bruto_1": f"Lucro bruto {a1}", "variacao_lucro": f"Variação do lucro {a1} x {a0}"})
+            cols.update({c: f"{rot} (R$)" for c, rot in EFEITOS})
+            cols.update({"is_importado": f"IS adicional importados {a1}", "variacao_preco_margem": f"Variação de preço p/ manter a margem {a1}"})
+            df = df[[c for c in cols if c in df.columns]].rename(columns=cols)
+            if dim == "categoria_tratamento":
+                df = df.drop(columns=[chave_rot])
+            return df.sort_values(f"Receita bruta {a0}", ascending=False)
+
+        lin = 3
+        for dim, rot, titulo in (("total", "Empresa", "Empresa"), ("grupo", "Grupo (cClassTrib)", "Por grupo de cClassTrib"),
+                                 ("capitulo", "Categoria (cap. NCM)", "Por categoria"),
+                                 ("categoria_tratamento", "Chave", "Por categoria e tratamento (subcategoria)")):
+            df = bloco(dim, rot)
+            if len(df):
+                lin = _escreve(wb, ws, df, lin, fmt, titulo)
+        ws.freeze_panes(4, 1)
+
+    # ---- conciliação com o realizado (ano-base)
+    if banco.existe(con, "conciliacao_base"):
+        cc = banco.ler(con, "SELECT * FROM conciliacao_base ORDER BY ordem")
+        fat = float(banco.ler(con, "SELECT fator_dre FROM base_info")["fator_dre"].iloc[0]) if banco.existe(con, "base_info") else 1.0
+        for c in ("receita_bruta", "icms", "pis_cofins", "ipi", "receita_liquida", "cmv", "lucro_bruto"):
+            cc[c] = cc[c] * fat
+        cc = cc.drop(columns="ordem").rename(columns={"etapa": "Etapa", "detalhe": "Detalhe", "linhas": "Linhas de venda", "receita_bruta": "Receita bruta",
+                                                      "icms": "ICMS", "pis_cofins": "PIS/COFINS", "ipi": "IPI", "receita_liquida": "Receita líquida",
+                                                      "cmv": "CMV", "lucro_bruto": "Lucro bruto"})
+        ws = wb.add_worksheet("Conciliação realizado")
+        ws.write(0, 0, "Do realizado (notas de saída importadas) à base simulada e à DRE do ano-base", fmt["tit"])
+        ws.write(1, 0, "Linhas que não são venda (transferências, devoluções de compra, remessas, cupom já registrado no ECF…) saem pela natureza do "
+                       "CFOP (config/cfop_vendas.csv ou escolha no painel). CMV e lucro bruto só existem para as vendas com custo.", fmt["sub"])
+        _escreve(wb, ws, cc, 3, fmt)
+        ws.set_column(0, 0, 42); ws.set_column(1, 1, 60)
+
     # ---- benefícios
     if banco.existe(con, "beneficios"):
         ben = banco.ler(con, "SELECT * FROM beneficios ORDER BY situacao, faturamento DESC")
@@ -253,10 +316,11 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
     ws.write(0, 0, "Cronograma da transição usado na simulação (config/parametros_anos.csv)", fmt["tit"])
     lin = _escreve(wb, ws, par, 2, fmt)
     isel = cfg.imposto_seletivo()
-    isel = isel[[c for c in ("categoria", "valores", "excluir_ncm", "aliquota_inicial", "fator", "aliquota", "base_calculo", "percentual_base",
-                             "especifica_rs", "observacao") if c in isel]].rename(
+    isel = isel[[c for c in ("categoria", "valores", "excluir_ncm", "aliquota_inicial", "fator", "aliquota", "fator_importado", "base_calculo",
+                             "percentual_base", "especifica_rs", "observacao") if c in isel]].rename(
         columns={"categoria": "Categoria", "valores": "NCM (prefixos)", "excluir_ncm": "Exceto NCM", "aliquota_inicial": "Alíquota inicial",
-                 "fator": "Fator de conversão", "aliquota": "Alíquota IS", "base_calculo": "Base de cálculo (custo / varejo)",
+                 "fator": "Fator de conversão", "aliquota": "Alíquota IS", "fator_importado": "Fator de ajuste do importado (art. 8º)",
+                 "base_calculo": "Base de cálculo (custo / varejo)",
                  "percentual_base": "% do preço de varejo na base", "especifica_rs": "Parcela específica (R$ por vintena)",
                  "observacao": "Base legal / observação"})
     for c in ("Alíquota inicial", "Fator de conversão"):

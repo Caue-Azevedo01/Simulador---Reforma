@@ -296,19 +296,97 @@ def informar_lojas_uf(pasta: Path | str, ufs: dict[str, str]) -> None:
         con.close()
 
 
-def resumo_meses(pasta: Path | str, doc_ids: list[int] | None = None) -> pd.DataFrame:
+def resumo_meses(pasta: Path | str, doc_ids: list[int] | None = None, tipos: tuple[str, ...] = ("saidas", "entradas")) -> pd.DataFrame:
     """Linhas e valor por mês, de Saídas (receita bruta) e Entradas (valor contábil ou líquido), direto do banco (SQL)."""
     if not caminho_dados(pasta).exists():
         return pd.DataFrame(columns=["tipo", "periodo", "linhas", "valor"])
     filtro = "" if doc_ids is None else f" WHERE doc_id IN ({','.join(str(int(x)) for x in doc_ids) or 'NULL'})"
     con = conectar(pasta)
     try:
-        return banco.ler(con, f"""
-            SELECT 'saidas' AS tipo, COALESCE(periodo, '') AS periodo, COUNT(*) AS linhas, SUM(receita_bruta) AS valor FROM saidas{filtro}
-            GROUP BY 2
-            UNION ALL
-            SELECT 'entradas', COALESCE(periodo, ''), COUNT(*), SUM(COALESCE(NULLIF(vl_contabil, 0), vl_liquido)) FROM entradas{filtro}
-            GROUP BY 2
-            ORDER BY 1, 2""")
+        partes = {"saidas": f"""SELECT 'saidas' AS tipo, COALESCE(periodo, '') AS periodo, COUNT(*) AS linhas, SUM(receita_bruta) AS valor
+                                FROM saidas{filtro} GROUP BY 2""",
+                  "entradas": f"""SELECT 'entradas' AS tipo, COALESCE(periodo, '') AS periodo, COUNT(*) AS linhas,
+                                  SUM(COALESCE(NULLIF(vl_contabil, 0), vl_liquido)) AS valor FROM entradas{filtro} GROUP BY 2"""}
+        return banco.ler(con, " UNION ALL ".join(partes[t_] for t_ in tipos) + " ORDER BY 1, 2")
     finally:
         con.close()
+
+
+# ---------------- natureza das Saídas pelo CFOP (o que é venda entra na simulação)
+NATUREZA_SEM_CFOP = "CFOP não informado"
+
+
+def natureza_cfops(cfops, cfg=None, informados: dict[str, int] | None = None) -> pd.DataFrame:
+    """CFOP -> natureza, simular (1/0), descrição e origem da regra ('regra' = config/cfop_vendas.csv, 'usuário' = painel).
+
+    Pelos 3 últimos dígitos (5/6/7xxx). Fora da tabela: x1xx e x4xx contam como venda; o resto é "outras saídas" (fora).
+    Sem CFOP: entra (não há como classificar).
+    """
+    from .config import Configuracao
+    cfg = cfg or Configuracao()
+    tab = cfg.cfop_vendas().drop_duplicates("cfop_final").set_index("cfop_final")
+    informados = informados or {}
+    linhas = []
+    for c in sorted({str(x or "").strip() for x in cfops}):
+        if not c.isdigit() or len(c) != 4:
+            nat, sim, desc = NATUREZA_SEM_CFOP, 1, ""
+        elif c[1:] in tab.index:
+            r = tab.loc[c[1:]]
+            nat, sim, desc = r["natureza"], int(r["simular"]), r["descricao"]
+        elif c[0] in "567" and c[1] in "14":
+            nat, sim, desc = "Venda", 1, "Venda (regra geral: CFOP x1xx/x4xx)"
+        else:
+            nat, sim, desc = "Outras saídas (CFOP não listado)", 0, "Não é venda pela regra geral – inclua em config/cfop_vendas.csv se for"
+        origem = "regra"
+        if c in informados:
+            sim, origem = int(informados[c]), "usuário"
+        linhas.append(dict(cfop=c, natureza=nat, simular=sim, descricao=desc, origem=origem))
+    return pd.DataFrame(linhas, columns=["cfop", "natureza", "simular", "descricao", "origem"])
+
+
+def cfops_informados(pasta: Path | str) -> dict[str, int]:
+    if not caminho_dados(pasta).exists():
+        return {}
+    con = conectar(pasta)
+    try:
+        return {c: int(s) for c, s in con.execute("SELECT cfop, simular FROM cfops_projeto ORDER BY cfop").fetchall()}
+    finally:
+        con.close()
+
+
+def informar_cfops(pasta: Path | str, escolhas: dict[str, int | None]) -> None:
+    """Simular (1) ou não (0) cada CFOP no projeto; None apaga a escolha (volta a valer a regra)."""
+    agora = datetime.now().isoformat(timespec="seconds")
+    con = conectar(pasta)
+    try:
+        for c, s in escolhas.items():
+            con.execute("DELETE FROM cfops_projeto WHERE cfop = ?", (str(c),))
+            if s is not None:
+                con.execute("INSERT INTO cfops_projeto(cfop, simular, atualizado_em) VALUES (?, ?, ?)", (str(c), int(s), agora))
+        con.commit()
+    finally:
+        con.close()
+
+
+def resumo_vendas(pasta: Path | str, doc_ids: list[int] | None = None, cfg=None) -> pd.DataFrame:
+    """Saídas importadas por mês e CFOP (linhas, receita, ICMS, PIS/COFINS, IPI), com a natureza e se entram na simulação."""
+    cols = ["periodo", "cfop", "linhas", "receita_bruta", "icms", "pis_cofins", "ipi", "natureza", "simular", "descricao", "origem"]
+    if not caminho_dados(pasta).exists():
+        return pd.DataFrame(columns=cols)
+    filtro = "" if doc_ids is None else f" WHERE doc_id IN ({','.join(str(int(x)) for x in doc_ids) or 'NULL'})"
+    con = conectar(pasta)
+    try:
+        r = banco.ler(con, f"""SELECT COALESCE(periodo, '') AS periodo, COALESCE(cfop, '') AS cfop, COUNT(*) AS linhas,
+                                      SUM(receita_bruta) AS receita_bruta, SUM(icms) AS icms, SUM(pis_cofins) AS pis_cofins, SUM(ipi) AS ipi
+                               FROM saidas{filtro} GROUP BY 1, 2 ORDER BY 1, 2""")
+        inf = {c: int(s) for c, s in con.execute("SELECT cfop, simular FROM cfops_projeto").fetchall()}
+    finally:
+        con.close()
+    nat = natureza_cfops(r["cfop"], cfg, inf)
+    return r.merge(nat, on="cfop", how="left")[cols]
+
+
+def cfops_fora(pasta: Path | str, doc_ids: list[int] | None = None, cfg=None) -> list[str]:
+    """CFOPs das Saídas em uso que não entram na simulação (não são venda, pela regra ou pela escolha do usuário)."""
+    r = resumo_vendas(pasta, doc_ids, cfg)
+    return sorted(r.loc[r["simular"] == 0, "cfop"].unique().tolist())

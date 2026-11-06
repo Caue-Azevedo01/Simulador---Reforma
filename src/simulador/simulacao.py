@@ -27,7 +27,9 @@ from .custo import calcular_custos
 
 SOMAS = ["receita_bruta", "icms_debito", "pis_cofins_debito", "ipi_debito", "cbs_debito", "ibs_debito", "receita_liquida", "custo_compra", "ipi_custo",
          "imposto_seletivo", "cmv", "icms_credito", "pis_cofins_credito", "cbs_credito", "ibs_credito", "tributo_recolher", "lucro_bruto",
-         "receita_req_preco", "receita_req_margem", "cbs_ibs_teste"]
+         "receita_req_preco", "receita_req_margem", "cbs_ibs_teste", "is_importado"]
+ORIGEM_ESTRANGEIRA = ("1", "2", "6", "7")         # 1º dígito do CST do ICMS: mercadoria estrangeira (importação direta ou no mercado interno)
+TRATAMENTO_IS = "Imposto Seletivo"
 
 
 COLS_VENDA = """s.id, s.loja, s.periodo, s.uf, s.item, s.descricao, s.ncm AS ncm_venda, s.quantidade, s.receita_bruta AS rb, s.icms AS di,
@@ -52,7 +54,79 @@ def montar_base(con, cfg: Configuracao, so_com_custo: bool = False) -> pd.DataFr
     filtro = " WHERE c.com_custo = 1" if so_com_custo else ""    # filtra no banco (sem copiar a base inteira na memória)
     b = banco.ler(con, f"SELECT {COLS_VENDA}, {ben} FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id "
                        f"LEFT JOIN beneficios b ON b.item = s.item{filtro}")
-    return _prepara_base(b)
+    return aplicar_importados(con, cfg, _prepara_base(b), recalcular=True)
+
+
+def share_importado(con, cfg: Configuracao, itens) -> pd.DataFrame:
+    """Parcela das compras de origem estrangeira por item e mês (valor contábil das compras para revenda), tabela `importados_item`.
+
+    periodo = '' é a parcela do item em todas as compras (usada no mês sem compra). Só para itens das categorias do IS com fator de
+    importação diferente de 1 (bebidas: 1,45).
+    """
+    vazio = pd.DataFrame(columns=["item", "periodo", "compras", "importado", "share"])
+    if not len(itens) or not banco.existe(con, "entradas"):
+        return vazio
+    cols = {r[1] for r in con.execute("PRAGMA table_info(entradas)")}
+    if "cst_icms" not in cols:
+        return vazio
+    con.execute("DROP TABLE IF EXISTS temp.itens_is")
+    con.execute("CREATE TEMP TABLE itens_is (item TEXT PRIMARY KEY)")
+    con.executemany("INSERT OR IGNORE INTO temp.itens_is VALUES (?)", [(str(i),) for i in itens])
+    cfops = ",".join("'" + str(int(c)) + "'" for c in cfg.cfop_compras()["cfop"])
+    est = ",".join("'" + o + "'" for o in ORIGEM_ESTRANGEIRA)
+    valor = "COALESCE(NULLIF(vl_contabil, 0), vl_liquido)" if "vl_contabil" in cols else "vl_liquido"
+    # só os arquivos de compras que informam a origem no CST (algum 1º dígito diferente de 0); nos outros a origem vem sempre "0"
+    # e zeraria a parcela importada: os meses deles ficam com a parcela média do item
+    com_origem = ""
+    if "arquivo" in cols:
+        arqs = [r[0] for r in con.execute("""SELECT arquivo FROM entradas GROUP BY arquivo
+                                              HAVING MAX(LENGTH(TRIM(cst_icms)) = 3 AND SUBSTR(TRIM(cst_icms), 1, 1) <> '0') = 1""")]
+        if not arqs:
+            return vazio
+        com_origem = " AND arquivo IN (" + ",".join("'" + str(a).replace("'", "''") + "'" for a in arqs) + ")"
+    e = banco.ler(con, f"""SELECT item, COALESCE(periodo, '') AS periodo, SUM({valor}) AS compras,
+                                  SUM(CASE WHEN LENGTH(TRIM(cst_icms)) = 3 AND SUBSTR(TRIM(cst_icms), 1, 1) IN ({est})
+                                           THEN {valor} ELSE 0 END) AS importado
+                           FROM entradas WHERE item IN (SELECT item FROM temp.itens_is) AND cfop IN ({cfops}){com_origem} GROUP BY 1, 2""")
+    if e.empty:
+        return vazio
+    tot = e.groupby("item", as_index=False)[["compras", "importado"]].sum().assign(periodo="")
+    e = pd.concat([e, tot[e.columns]], ignore_index=True)
+    e["share"] = np.where(e["compras"] > 0, e["importado"] / e["compras"].where(e["compras"] > 0, 1), 0.0).clip(0, 1)
+    return e
+
+
+def aplicar_importados(con, cfg: Configuracao, b: pd.DataFrame, recalcular: bool = False) -> pd.DataFrame:
+    """Fator de ajuste da importação do IS (MP 1.399/2026, art. 8º) na parcela importada das compras de cada item, mês a mês
+    (sazonalidade): alíquota efetiva = alíquota × (1 + parcela importada × (fator − 1)). Sem compra no mês, vale a parcela do item."""
+    b["fator_imp"] = 1.0; b["share_imp"] = 0.0
+    isel = cfg.imposto_seletivo()
+    fat = dict(zip(isel["categoria"], isel["fator_importado"]))
+    cats = [c for c, f in fat.items() if abs(float(f) - 1) > 1e-9]
+    m = b["categoria_is"].isin(cats).to_numpy() & (b["aliquota_is"].to_numpy(float) > 0)
+    if not m.any():
+        return b
+    itens = pd.unique(b.loc[m, "item"])
+    if recalcular or not banco.existe(con, "importados_item"):
+        sh = share_importado(con, cfg, itens)
+        banco.gravar(con, "importados_item", sh, substituir=True)
+    else:
+        sh = banco.ler(con, "SELECT * FROM importados_item")
+    if sh.empty:
+        return b
+    sh["periodo"] = sh["periodo"].fillna("")
+    mes = sh[sh["periodo"] != ""].set_index(["item", "periodo"])["share"]
+    item = sh[sh["periodo"] == ""].set_index("item")["share"]
+    sub = b.loc[m, ["item", "periodo"]].fillna("")
+    s = pd.Series(pd.MultiIndex.from_frame(sub).map(mes), index=sub.index)
+    # item sem nenhuma compra com origem informada (ex.: código de item de outro sistema): parcela média da categoria do IS
+    ic = sh[sh["periodo"] == ""].merge(b.loc[m, ["item", "categoria_is"]].drop_duplicates("item"), on="item")
+    g = ic.groupby("categoria_is")[["importado", "compras"]].sum()
+    cat = (g["importado"] / g["compras"].where(g["compras"] > 0)).fillna(0.0)
+    s = s.fillna(sub["item"].map(item)).fillna(b.loc[m, "categoria_is"].map(cat)).fillna(0.0)
+    b.loc[m, "share_imp"] = s.to_numpy(float)
+    b.loc[m, "fator_imp"] = b.loc[m, "categoria_is"].map(fat).astype(float).to_numpy()
+    return b
 
 
 def _prepara_base(b: pd.DataFrame) -> pd.DataFrame:
@@ -69,6 +143,10 @@ def _prepara_base(b: pd.DataFrame) -> pd.DataFrame:
         b.loc[esp, "vintenas"] = b.loc[esp, "quantidade"].fillna(0).to_numpy(float) * macos_por_unidade(b.loc[esp, "descricao"]).to_numpy()
     p = b["periodo"].fillna("").astype(str)          # mês da venda (1–12); sem mês válido = 13 (o ano todo)
     b["mes_venda"] = pd.to_numeric(p.str[5:7].where(p.str.fullmatch(r"\d{4}-\d{2}"), "13"), errors="coerce").fillna(13).astype("int8")
+    b["tratamento"] = np.where(b["categoria_is"].to_numpy() != "", TRATAMENTO_IS, b["grupo"].fillna("").to_numpy())
+    for c, v in (("fator_imp", 1.0), ("share_imp", 0.0)):
+        if c not in b:
+            b[c] = v
     return b
 
 
@@ -89,7 +167,11 @@ def calcular_ano(b: pd.DataFrame, p: pd.Series) -> dict[str, np.ndarray]:
     # IS: ad valorem sobre o custo de compra ou, nos cigarros, sobre o valor de referência (15% do preço de varejo = receita da venda),
     # mais a parcela específica por vintena; isf zera os meses antes do início (2027: janeiro)
     base_is = np.where(b["base_is"].to_numpy() == "varejo", rb * b["perc_base_is"].to_numpy(float), cliq)
-    isv = (base_is * b["aliquota_is"].to_numpy(float) + b["is_especifica"].to_numpy(float) * b["vintenas"].to_numpy(float)) * isf
+    # importados (bebidas): fator de ajuste do art. 8º na parcela das compras de origem estrangeira do item no mês
+    adic = (b["share_imp"].to_numpy(float) * (b["fator_imp"].to_numpy(float) - 1)) if "share_imp" in b and "fator_imp" in b else 0.0
+    adv = base_is * b["aliquota_is"].to_numpy(float)
+    isimp = adv * adic * isf
+    isv = (adv * (1 + adic) + b["is_especifica"].to_numpy(float) * b["vintenas"].to_numpy(float)) * isf
     ipic = b["ipi"].to_numpy(float) * ip
     cmv = custo + ipic + isv
     icc, pcc = b["ci"].to_numpy(float) * f, b["cpc"].to_numpy(float) * pc
@@ -113,7 +195,7 @@ def calcular_ano(b: pd.DataFrame, p: pd.Series) -> dict[str, np.ndarray]:
     return dict(receita_bruta=rb, icms_debito=icmsd, pis_cofins_debito=pcd, ipi_debito=ipis, cbs_debito=cbsd, ibs_debito=ibsd, receita_liquida=V,
                 custo_compra=custo, ipi_custo=ipic, imposto_seletivo=isv, cmv=cmv, icms_credito=icc, pis_cofins_credito=pcc, cbs_credito=cbsc,
                 ibs_credito=ibsc, tributo_recolher=rec, lucro_bruto=lb, receita_req_preco=rb_req, receita_req_margem=rb_marg,
-                cbs_ibs_teste=(p["cbs"] + p["ibs"]) * (1 - red) * teste * V, aliq_cbs=ac, aliq_ibs=ai)
+                cbs_ibs_teste=(p["cbs"] + p["ibs"]) * (1 - red) * teste * V, is_importado=isimp * np.ones_like(rb), aliq_cbs=ac, aliq_ibs=ai)
 
 
 def _agrega(b: pd.DataFrame, r: dict, ano: int, dims: dict[str, pd.Series]) -> pd.DataFrame:
@@ -131,6 +213,7 @@ def _agrega(b: pd.DataFrame, r: dict, ano: int, dims: dict[str, pd.Series]) -> p
 def _dimensoes(b: pd.DataFrame) -> dict[str, pd.Series]:
     return {"total": pd.Series("TOTAL", index=b.index), "grupo": b["grupo"], "capitulo": b["capitulo"], "uf": b["uf"].replace("", "N/I"),
             "categoria_is": b["categoria_is"].replace("", "Fora do IS"), "item": b["item"],
+            "categoria_tratamento": b["capitulo"].astype(str) + "|" + b["tratamento"].astype(str),
             "periodo": b["periodo"].fillna("").replace({"": "Não informado", "INVALIDO": "Não informado"})}
 
 
@@ -144,6 +227,13 @@ def _indicadores(agg: pd.DataFrame, ano_base: int) -> pd.DataFrame:
     base25 = agg[agg["ano"] == ano_base].set_index(["dimensao", "chave"])["lucro_bruto"]
     agg["variacao_lucro_vs_base"] = agg["lucro_bruto"] - pd.MultiIndex.from_frame(agg[["dimensao", "chave"]]).map(base25).values
     return agg
+
+
+def _descricoes(agg: pd.DataFrame, tipi: dict, desc_item: pd.Series) -> np.ndarray:
+    cap = agg["chave"].astype(str).str.split("|").str[0]
+    return np.where(agg["dimensao"] == "capitulo", agg["chave"].map(tipi),
+                    np.where(agg["dimensao"] == "item", agg["chave"].map(desc_item),
+                             np.where(agg["dimensao"] == "categoria_tratamento", cap.map(tipi), "")))
 
 
 def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=None) -> dict:
@@ -166,7 +256,7 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
     agg = pd.concat(partes, ignore_index=True)
     agg = _indicadores(agg, int(params["ano"].min()))
     desc_item = b.drop_duplicates("item").set_index("item")["descricao"]
-    agg["descricao"] = np.where(agg["dimensao"] == "capitulo", agg["chave"].map(tipi), np.where(agg["dimensao"] == "item", agg["chave"].map(desc_item), ""))
+    agg["descricao"] = _descricoes(agg, tipi, desc_item)
     banco.gravar(con, "resultado_agregado", agg, substituir=True)
     validos = b["periodo"].fillna("")
     validos = validos[~validos.isin(["", "INVALIDO"])]
@@ -176,6 +266,7 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
     banco.gravar(con, "base_info", pd.DataFrame([dict(meses=meses, periodo_inicial=validos.min() if len(validos) else "",
                                                        periodo_final=validos.max() if len(validos) else "", fator_dre=fator)]), substituir=True)
     banco.gravar(con, "dre", dre, substituir=True)
+    banco.gravar(con, "conciliacao_base", conciliar_base(con, cfg, agg), substituir=True)
     con.execute("CREATE INDEX IF NOT EXISTS ix_res_dim ON resultado_agregado(dimensao, ano)")
     banco.marcar_etapa(con, "3_resultado", "concluída", f"{len(b):,} linhas com custo × {len(params)} anos em {time.time() - t0:,.1f} s".replace(",", "."))
     if progresso: progresso(1.0, "Concluído")
@@ -207,7 +298,7 @@ def atualizar_itens(con, cfg: Configuracao, antes: pd.DataFrame, depois: pd.Data
     partes = [agg[["dimensao", "chave", "ano"] + somas]]
     for k, (sinal, ben) in enumerate(((-1, antes), (1, depois))):
         cols = ben[["item"] + list(COLS_BENEFICIO)].drop_duplicates("item").rename(columns=COLS_BENEFICIO)
-        b = _prepara_base(vendas.merge(cols, on="item", how="inner"))     # item excluído: sem linha em `depois`, não soma nada
+        b = aplicar_importados(con, cfg, _prepara_base(vendas.merge(cols, on="item", how="inner")))   # item excluído: sem linha em `depois`
         dims = _dimensoes(b)
         for i, (_, p) in enumerate(params.iterrows()):
             if progresso: progresso(0.1 + 0.4 * k + 0.4 * i / len(params), f"Recalculando {int(p['ano'])}…")
@@ -220,16 +311,72 @@ def atualizar_itens(con, cfg: Configuracao, antes: pd.DataFrame, depois: pd.Data
     novo = _indicadores(novo, int(params["ano"].min()))
     desc = agg.drop_duplicates(["dimensao", "chave"]).set_index(["dimensao", "chave"])["descricao"]
     novo["descricao"] = pd.MultiIndex.from_frame(novo[["dimensao", "chave"]]).map(desc).values
-    tipi = novo["chave"].map(cfg.tipi())
-    novo["descricao"] = novo["descricao"].where(novo["descricao"].notna(), tipi.where(novo["dimensao"] == "capitulo")).fillna("")
+    desc_nova = pd.Series(_descricoes(novo, cfg.tipi(), pd.Series(dtype=object)), index=novo.index)
+    novo["descricao"] = novo["descricao"].where(novo["descricao"].notna(), desc_nova).fillna("")
     banco.gravar(con, "resultado_agregado", novo[agg.columns], substituir=True)
     con.execute("CREATE INDEX IF NOT EXISTS ix_res_dim ON resultado_agregado(dimensao, ano)")
     fator = float(banco.ler(con, "SELECT fator_dre FROM base_info")["fator_dre"].iloc[0])
     banco.gravar(con, "dre", montar_dre(novo[novo["dimensao"] == "total"], fator), substituir=True)
+    if banco.existe(con, "conciliacao_base"):
+        banco.gravar(con, "conciliacao_base", conciliar_base(con, cfg, novo), substituir=True)
     banco.marcar_etapa(con, "3_resultado", "concluída",
                        f"atualizado para {len(itens)} item(ns) revisado(s) ({len(vendas):,} linhas)".replace(",", "."))
     if progresso: progresso(1.0, "Concluído")
     return dict(itens=len(itens), linhas=len(vendas), segundos=time.time() - t0)
+
+
+CONC_COLS = ["linhas", "receita_bruta", "icms", "pis_cofins", "ipi", "receita_liquida", "cmv", "lucro_bruto"]
+
+
+def conciliar_base(con, cfg: Configuracao, agg: pd.DataFrame) -> pd.DataFrame:
+    """Do realizado (todas as Saídas importadas nos meses escolhidos) à base simulada e à DRE do ano-base, linha a linha do P&L.
+
+    Etapas: importado -> (−) CFOPs que não são venda, por natureza -> (−) itens excluídos -> (=) vendas realizadas -> (−) vendas sem
+    custo -> (=) base simulada; por fim a DRE do ano-base do simulador e a diferença (deve ser zero).
+    """
+    from .documentos import natureza_cfops
+    soma = ("COUNT(*) AS linhas, SUM(s.receita_bruta) AS receita_bruta, SUM(s.icms) AS icms, SUM(s.pis_cofins) AS pis_cofins, "
+            "SUM(s.ipi) AS ipi")
+    lin = []
+
+    def add(etapa, detalhe, r, sinal=1):
+        d = {k: (float(r[k]) if r.get(k) is not None and not pd.isna(r.get(k)) else (0.0 if k in ("linhas", "receita_bruta", "icms", "pis_cofins", "ipi") else np.nan)) * sinal
+             for k in CONC_COLS}
+        if r.get("receita_liquida") is None:
+            d["receita_liquida"] = d["receita_bruta"] - d["icms"] - d["pis_cofins"] - d["ipi"]
+        lin.append(dict(ordem=len(lin), etapa=etapa, detalhe=detalhe, **d))
+
+    tot = lambda sql: banco.ler(con, sql).iloc[0].to_dict()
+    orig = "saidas_importadas" if banco.existe(con, "saidas_importadas") else ("saidas_todas" if banco.existe(con, "saidas_todas") else "saidas")
+    add("Saídas importadas (todos os CFOPs)", "Notas de saída dos documentos e meses em uso", tot(f"SELECT {soma} FROM {orig} s"))
+    if orig == "saidas_importadas":
+        por = banco.ler(con, f"SELECT COALESCE(s.cfop, '') AS cfop, {soma} FROM saidas_importadas s "
+                             "WHERE s.id NOT IN (SELECT id FROM saidas_todas) GROUP BY 1")
+        if len(por):
+            nat = natureza_cfops(por["cfop"], cfg).set_index("cfop")["natureza"]
+            por["natureza"] = por["cfop"].map(nat).fillna("Outras saídas").replace({"Venda": "CFOP de venda desmarcado no painel"})
+            for n, g in sorted(por.groupby("natureza"), key=lambda x: -x[1]["receita_bruta"].sum()):
+                add(f"(−) {n}", "CFOP " + ", ".join(sorted(g["cfop"])), g.sum(numeric_only=True).to_dict(), -1)
+    if banco.existe(con, "saidas_todas"):
+        ex = tot(f"SELECT {soma} FROM saidas_todas s WHERE s.id NOT IN (SELECT id FROM saidas)")
+        if ex["linhas"]:
+            add("(−) Itens excluídos da simulação", "Excluídos pelo usuário no painel (linhas indevidas)", ex, -1)
+    add("(=) Vendas realizadas do período", "Base de vendas do projeto (realizado)", tot(f"SELECT {soma} FROM saidas s"))
+    sem = tot(f"SELECT {soma} FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id WHERE c.com_custo = 0")
+    add("(−) Vendas sem custo de compra apurado", "Fora da simulação: item sem compra localizada", sem, -1)
+    base = tot(f"""SELECT {soma}, SUM(c.cliq + c.pcnc + c.ipi) AS cmv FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id
+                   WHERE c.com_custo = 1""")
+    base = {k: (0.0 if v is None else v) for k, v in base.items()}
+    base["receita_liquida"] = base["receita_bruta"] - base["icms"] - base["pis_cofins"] - base["ipi"]
+    base["lucro_bruto"] = base["receita_liquida"] - base["cmv"]
+    add("(=) Base simulada", "Vendas com custo – entram na simulação", base)
+    a0 = int(agg["ano"].min())
+    t0 = agg[(agg["dimensao"] == "total") & (agg["ano"] == a0)].iloc[0]
+    sim = dict(linhas=t0["linhas"], receita_bruta=t0["receita_bruta"], icms=t0["icms_debito"], pis_cofins=t0["pis_cofins_debito"],
+               ipi=t0["ipi_debito"], receita_liquida=t0["receita_liquida"], cmv=t0["cmv"], lucro_bruto=t0["lucro_bruto"])
+    add(f"DRE {a0} do simulador", "Total da simulação no ano-base", sim)
+    add("Diferença (deve ser zero)", "Base simulada − DRE do simulador", {k: base.get(k, 0) - sim[k] for k in CONC_COLS})
+    return pd.DataFrame(lin)
 
 
 def fator_dre(cfg: Configuracao, meses: int) -> float:

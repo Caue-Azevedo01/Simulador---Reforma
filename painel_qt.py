@@ -535,30 +535,42 @@ class ConferenciaColunas(QDialog):
 
 # ====================================================================================================================
 class SelecaoMeses(QDialog):
-    """Meses de VENDAS a simular, lidos do banco (instantâneo). As compras só servem de base de custo."""
+    """Antes de processar: resumo das vendas importadas (mês, CFOP, faturamento) e escolha dos meses e dos CFOPs a simular.
+
+    Os meses e CFOPs vêm do banco (instantâneo). As compras só servem de base de custo. CFOP que não é venda (transferência,
+    devolução de compra, remessa, cupom já registrado no ECF…) sai da simulação pela regra de config/cfop_vendas.csv; o usuário
+    pode marcar/desmarcar cada CFOP (fica gravado no projeto).
+    """
 
     def __init__(self, pai, pasta: str, doc_ids: list[int]):
         super().__init__(pai)
-        self.setWindowTitle("Meses a processar")
-        self.resize(960, 600)
+        self.setWindowTitle("Resumo das vendas e meses a processar")
+        self.resize(1180, 680)
         from simulador import documentos
-        r = documentos.resumo_meses(pasta, doc_ids)
-        sai = r[r["tipo"] == "saidas"].set_index("periodo")
+        self.pasta, self.doc_ids = pasta, doc_ids
+        r = documentos.resumo_meses(pasta, doc_ids, tipos=("entradas",))     # as Saídas vêm do resumo por mês e CFOP
+        self.vendas = documentos.resumo_vendas(pasta, doc_ids)
         ent = r[r["tipo"] == "entradas"].set_index("periodo")
         meses_e = sorted(p for p in ent.index if len(p) == 7)
         lay = QVBoxLayout(self)
-        t = QLabel("Escolha os meses de VENDAS a simular"); t.setObjectName("secao"); lay.addWidget(t)
+        t = QLabel("Resumo das vendas importadas e meses a simular"); t.setObjectName("secao"); lay.addWidget(t)
         cobre = (f"Compras no banco: {mes_txt(meses_e[0])} a {mes_txt(meses_e[-1])} ({fmt_int(ent['linhas'].sum())} linhas)"
                  if meses_e else "Nenhuma compra no banco")
         s = QLabel(cobre + " – servem só para levantar o custo das mercadorias vendidas: o custo de cada venda vem da compra do mesmo "
-                           "mês ou da mais recente antes dela.")
+                           "mês ou da mais recente antes dela. Nas Saídas, só os CFOPs de venda entram na simulação (aba “Por CFOP”).")
         s.setObjectName("subtitulo"); s.setWordWrap(True); lay.addWidget(s)
-        self.meses = sorted(sai.index, key=lambda x: (x == "", x))
-        self.tab = QTableWidget(len(self.meses), 6)
-        self.tab.setHorizontalHeaderLabels(["Processar", "Mês", "Vendas (linhas)", "Receita bruta", "Compras no mês (linhas)", "Custo a partir de"])
+        self.lbl_tot = QLabel(""); self.lbl_tot.setWordWrap(True); self.lbl_tot.setStyleSheet(f"font-weight: 700; color: {NAVY};")
+        lay.addWidget(self.lbl_tot)
+        self.abas = QTabWidget(); lay.addWidget(self.abas, 1)
+        self._desenhando = True
+        # ---- aba 1: meses
+        self.meses = sorted(self.vendas["periodo"].unique(), key=lambda x: (x == "", x))
+        self.tab = QTableWidget(len(self.meses), 8)
+        self.tab.setHorizontalHeaderLabels(["Processar", "Mês", "Vendas (linhas)", "Receita importada (todos os CFOPs)", "Fora: não é venda",
+                                            "Receita de vendas (a simular)", "Compras no mês (linhas)", "Custo a partir de"])
         self.tab.verticalHeader().setVisible(False)
-        for j, w in enumerate((80, 100, 130, 170, 170)):
-            self.tab.setColumnWidth(j, w)
+        for k, w in enumerate((75, 85, 115, 190, 150, 190, 150)):
+            self.tab.setColumnWidth(k, w)
         self.tab.horizontalHeader().setStretchLastSection(True)
         for i, p in enumerate(self.meses):
             ck = QTableWidgetItem(); ck.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled); ck.setCheckState(Qt.Checked)
@@ -567,19 +579,80 @@ class SelecaoMeses(QDialog):
             origem = ("compras do próprio mês" if p in ent.index else
                       (f"compra mais recente (até {mes_txt(antes[-1])})" if antes else "⚠ sem compra até este mês")) if p else "linhas sem data"
             self.tab.setItem(i, 1, item_tab(mes_txt(p), negrito=True))
-            self.tab.setItem(i, 2, item_tab(fmt_int(sai.loc[p, "linhas"]), Qt.AlignRight))
-            self.tab.setItem(i, 3, item_tab(fmt_rs(float(sai.loc[p, "valor"] or 0)), Qt.AlignRight))
-            self.tab.setItem(i, 4, item_tab(fmt_int(ent.loc[p, "linhas"]) if p in ent.index else "", Qt.AlignRight))
-            self.tab.setItem(i, 5, item_tab(origem, cor=VERMELHO if origem.startswith("⚠") else None))
+            self.tab.setItem(i, 6, item_tab(fmt_int(ent.loc[p, "linhas"]) if p in ent.index else "", Qt.AlignRight))
+            self.tab.setItem(i, 7, item_tab(origem, cor=VERMELHO if origem.startswith("⚠") else None))
         self.tab.itemChanged.connect(lambda *_: self._resumo())
-        lay.addWidget(self.tab, 1)
+        self.abas.addTab(self.tab, "Por mês")
+        # ---- aba 2: CFOP (marcar o que entra)
+        cf = (self.vendas.groupby(["cfop", "natureza", "descricao", "simular", "origem"], dropna=False)
+              [["linhas", "receita_bruta", "icms", "pis_cofins", "ipi"]].sum().reset_index().sort_values("receita_bruta", ascending=False))
+        self.cf = cf.reset_index(drop=True)
+        self.regra = {r_.cfop: int(r_.simular) for r_ in documentos.natureza_cfops(self.cf["cfop"]).itertuples()}
+        w2 = QWidget(); l2 = QVBoxLayout(w2); l2.setContentsMargins(0, 6, 0, 0)
+        dica = QLabel("Marque os CFOPs que são venda e devem entrar na simulação. A sugestão vem da natureza do CFOP "
+                      "(config/cfop_vendas.csv); o que você mudar fica gravado no projeto (origem “usuário”).")
+        dica.setWordWrap(True); dica.setObjectName("subtitulo"); l2.addWidget(dica)
+        self.tab_cf = QTableWidget(len(self.cf), 10)
+        self.tab_cf.setHorizontalHeaderLabels(["Simular", "CFOP", "Natureza", "Linhas", "Receita bruta", "% da receita", "ICMS", "PIS/COFINS", "IPI",
+                                               "Descrição / origem"])
+        self.tab_cf.verticalHeader().setVisible(False)
+        for k, w in enumerate((65, 60, 250, 95, 150, 85, 130, 120, 100)):
+            self.tab_cf.setColumnWidth(k, w)
+        self.tab_cf.horizontalHeader().setStretchLastSection(True)
+        tot_rb = float(self.cf["receita_bruta"].sum() or 0)
+        for i, r_ in self.cf.iterrows():
+            ck = QTableWidgetItem(); ck.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+            ck.setCheckState(Qt.Checked if int(r_["simular"]) else Qt.Unchecked)
+            self.tab_cf.setItem(i, 0, ck)
+            cor = None if int(r_["simular"]) else VERMELHO
+            self.tab_cf.setItem(i, 1, item_tab(r_["cfop"] or "—", negrito=True))
+            self.tab_cf.setItem(i, 2, item_tab(r_["natureza"], cor=cor))
+            self.tab_cf.setItem(i, 3, item_tab(fmt_int(r_["linhas"]), Qt.AlignRight))
+            self.tab_cf.setItem(i, 4, item_tab(fmt_rs(float(r_["receita_bruta"] or 0)), Qt.AlignRight))
+            self.tab_cf.setItem(i, 5, item_tab(fmt_pct(float(r_["receita_bruta"] or 0) / tot_rb if tot_rb else 0), Qt.AlignRight))
+            for k, c in ((6, "icms"), (7, "pis_cofins"), (8, "ipi")):
+                self.tab_cf.setItem(i, k, item_tab(fmt_rs(float(r_[c] or 0)), Qt.AlignRight))
+            self.tab_cf.setItem(i, 9, item_tab(f"{r_['descricao']}" + ("   ·   escolhido no painel" if r_["origem"] == "usuário" else ""), cor=TEXTO2))
+        self.tab_cf.itemChanged.connect(lambda *_: self._resumo())
+        l2.addWidget(self.tab_cf, 1)
+        self.abas.addTab(w2, "Por CFOP")
+        # ---- aba 3: mês × CFOP (receita bruta)
+        piv = self.vendas.pivot_table(index="cfop", columns="periodo", values="receita_bruta", aggfunc="sum", fill_value=0.0)
+        piv = piv.reindex(self.cf["cfop"]).reindex(columns=self.meses).fillna(0.0)
+        self.tab_pv = QTableWidget(len(piv) + 1, len(self.meses) + 3)
+        self.tab_pv.setHorizontalHeaderLabels(["CFOP", "Natureza"] + [mes_txt(m) for m in self.meses] + ["Total"])
+        self.tab_pv.verticalHeader().setVisible(False)
+        self.tab_pv.setColumnWidth(0, 60); self.tab_pv.setColumnWidth(1, 210)
+        nat = dict(zip(self.cf["cfop"], self.cf["natureza"]))
+        sim = dict(zip(self.cf["cfop"], self.cf["simular"]))
+        for i, (c, row) in enumerate(piv.iterrows()):
+            cor = None if int(sim.get(c, 1)) else VERMELHO
+            self.tab_pv.setItem(i, 0, item_tab(c or "—", negrito=True))
+            self.tab_pv.setItem(i, 1, item_tab(nat.get(c, ""), cor=cor))
+            for k, m in enumerate(self.meses):
+                v = float(row[m])
+                self.tab_pv.setItem(i, 2 + k, item_tab(fmt_num(v / 1e3, 0) if v else "", Qt.AlignRight, cor=cor))
+            self.tab_pv.setItem(i, 2 + len(self.meses), item_tab(fmt_num(float(row.sum()) / 1e3, 0), Qt.AlignRight, cor=cor, negrito=True))
+        n = len(piv)
+        self.tab_pv.setItem(n, 0, item_tab("Total", negrito=True)); self.tab_pv.setItem(n, 1, item_tab("todos os CFOPs (R$ mil)", negrito=True))
+        for k, m in enumerate(self.meses):
+            self.tab_pv.setItem(n, 2 + k, item_tab(fmt_num(float(piv[m].sum()) / 1e3, 0), Qt.AlignRight, negrito=True))
+        self.tab_pv.setItem(n, 2 + len(self.meses), item_tab(fmt_num(float(piv.values.sum()) / 1e3, 0), Qt.AlignRight, negrito=True))
+        for k in range(len(self.meses) + 1):
+            self.tab_pv.setColumnWidth(2 + k, 90)
+        self.abas.addTab(self.tab_pv, "Mês × CFOP (R$ mil)")
+        self._desenhando = False
+        for tb in (self.tab, self.tab_cf, self.tab_pv):          # valores em uma linha só (sem quebrar o "R$")
+            tb.setWordWrap(False)
+        # ---- rodapé
         rod = QHBoxLayout()
-        b1 = QPushButton("Marcar todos"); b1.clicked.connect(lambda: self._todos(True))
+        b1 = QPushButton("Marcar todos os meses"); b1.clicked.connect(lambda: self._todos(True))
         b2 = QPushButton("Desmarcar todos"); b2.clicked.connect(lambda: self._todos(False))
+        b3 = QPushButton("Exportar resumo (Excel)…"); b3.clicked.connect(self._exportar)
         self.lbl = QLabel("")
-        self.btn = QPushButton("▶  Processar meses marcados"); self.btn.setObjectName("primario"); self.btn.clicked.connect(self.accept)
+        self.btn = QPushButton("▶  Processar meses marcados"); self.btn.setObjectName("primario"); self.btn.clicked.connect(self._aceitar)
         bc = QPushButton("Cancelar"); bc.clicked.connect(self.reject)
-        for w in (b1, b2):
+        for w in (b1, b2, b3):
             rod.addWidget(w)
         rod.addWidget(self.lbl, 1); rod.addWidget(self.btn); rod.addWidget(bc)
         lay.addLayout(rod)
@@ -592,18 +665,79 @@ class SelecaoMeses(QDialog):
     def marcados(self) -> list[str]:
         return [p for i, p in enumerate(self.meses) if self.tab.item(i, 0).checkState() == Qt.Checked]
 
+    def cfops_marcados(self) -> dict[str, int]:
+        return {self.cf.loc[i, "cfop"]: int(self.tab_cf.item(i, 0).checkState() == Qt.Checked) for i in range(self.tab_cf.rowCount())}
+
     def _resumo(self):
-        n = len(self.marcados())
+        if self._desenhando:
+            return
+        self._desenhando = True
+        sim = self.cfops_marcados()
+        v = self.vendas.assign(entra=self.vendas["cfop"].map(sim).fillna(1).astype(int))
+        por = v.groupby("periodo").agg(linhas=("linhas", "sum"), rb=("receita_bruta", "sum"))
+        ven = v[v["entra"] == 1].groupby("periodo")["receita_bruta"].sum()
+        for i, p in enumerate(self.meses):
+            tot, vv = float(por.loc[p, "rb"] or 0), float(ven.get(p, 0.0) or 0)
+            self.tab.setItem(i, 2, item_tab(fmt_int(por.loc[p, "linhas"]), Qt.AlignRight))
+            self.tab.setItem(i, 3, item_tab(fmt_rs(tot), Qt.AlignRight))
+            self.tab.setItem(i, 4, item_tab(fmt_rs(tot - vv) if tot - vv > 0.005 else "", Qt.AlignRight, cor=VERMELHO))
+            self.tab.setItem(i, 5, item_tab(fmt_rs(vv), Qt.AlignRight, negrito=True))
+        for i in range(self.tab_cf.rowCount()):
+            entra = self.tab_cf.item(i, 0).checkState() == Qt.Checked
+            self.tab_cf.item(i, 2).setForeground(QBrush(QColor(TEXTO if entra else VERMELHO)))
+        mes = set(self.marcados())
+        sel = v[v["periodo"].isin(mes)]
+        rb_tot, rb_ven = float(sel["receita_bruta"].sum() or 0), float(sel.loc[sel["entra"] == 1, "receita_bruta"].sum() or 0)
+        n_fora = sum(1 for x in sim.values() if not x)
+        self.lbl_tot.setText(f"Meses marcados: receita importada {fmt_rs(rb_tot)}   ·   fora da simulação (não é venda, {n_fora} CFOP): "
+                             f"{fmt_rs(rb_tot - rb_ven)}   ·   vendas a simular {fmt_rs(rb_ven)}")
+        n = len(mes)
         self.lbl.setText(f"{n} de {len(self.meses)} mês(es) marcados")
-        self.btn.setEnabled(n > 0)
+        self.btn.setEnabled(n > 0 and rb_ven > 0)
+        for tb in (self.tab, self.tab_cf):
+            for k in range(tb.columnCount() - 1):
+                tb.resizeColumnToContents(k)
+        self._desenhando = False
 
     def periodos(self) -> list[str] | None:
         """None = todos os meses (sem filtro)."""
         m = self.marcados()
         return None if len(m) == len(self.meses) else [p for p in m if p]
 
+    def _aceitar(self):
+        """Grava as escolhas de CFOP que diferem da regra (as iguais à regra apagam a escolha anterior)."""
+        from simulador import documentos
+        esc = {c: (None if s == self.regra.get(c, 1) else s) for c, s in self.cfops_marcados().items()}
+        try:
+            documentos.informar_cfops(self.pasta, esc)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.critical(self, "CFOPs", f"Não foi possível gravar a escolha dos CFOPs:\n{e}")
+            return
+        self.accept()
 
-# ====================================================================================================================
+    def _exportar(self):
+        arq, _ = QFileDialog.getSaveFileName(self, "Exportar resumo das vendas", os.path.join(self.pasta, "Resumo das vendas por CFOP.xlsx"),
+                                             "Excel (*.xlsx)")
+        if not arq:
+            return
+        import pandas as pd
+        sim = self.cfops_marcados()
+        v = self.vendas.assign(simular=self.vendas["cfop"].map(sim).fillna(1).astype(int))
+        cols = {"periodo": "Mês", "cfop": "CFOP", "natureza": "Natureza", "simular": "Entra na simulação (1/0)", "linhas": "Linhas",
+                "receita_bruta": "Receita bruta", "icms": "ICMS", "pis_cofins": "PIS/COFINS", "ipi": "IPI", "descricao": "Descrição do CFOP"}
+        try:
+            with pd.ExcelWriter(arq) as xw:
+                v[list(cols)].rename(columns=cols).to_excel(xw, sheet_name="Mês x CFOP", index=False)
+                (v.groupby(["cfop", "natureza", "simular"])[["linhas", "receita_bruta", "icms", "pis_cofins", "ipi"]].sum().reset_index()
+                 .sort_values("receita_bruta", ascending=False).rename(columns=cols).to_excel(xw, sheet_name="Por CFOP", index=False))
+                v.pivot_table(index=["cfop", "natureza", "simular"], columns="periodo", values="receita_bruta", aggfunc="sum",
+                              fill_value=0, margins=True, margins_name="Total").to_excel(xw, sheet_name="Receita mês x CFOP")
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.critical(self, "Exportar", f"Não foi possível gravar o arquivo:\n{e}")
+            return
+        QMessageBox.information(self, "Exportar", f"Resumo gravado em:\n{arq}")
+
+
 def apagar_projeto(pasta: str) -> list[str]:
     """Apaga a pasta do projeto, com o banco (dados.db e simulador.db). Encerra antes o processamento que estiver rodando.
 
@@ -1301,6 +1435,9 @@ class Painel(QMainWindow):
         a["regra_uf"] = "loja-operacoes-internas"            # UF da loja (não a do cliente/fornecedor): resultados anteriores ficam desatualizados
         if getattr(self, "_ufs_inf", None):                  # UF das lojas informada pelo usuário muda o resultado
             a["lojas_uf"] = sorted(self._ufs_inf.items())
+        a["regra_cfop"] = "so-vendas"                        # Saídas que não são venda (CFOP) ficam fora: resultados anteriores ficam desatualizados
+        if getattr(self, "_cfops_inf", None):               # CFOPs marcados/desmarcados no painel
+            a["cfops"] = sorted(self._cfops_inf.items())
         return a
 
     def _le_ufs_informadas(self):
@@ -1309,6 +1446,11 @@ class Painel(QMainWindow):
             self._ufs_inf = documentos.lojas_uf_informadas(pasta_projeto(self.proj)) if self.proj else {}
         except Exception:  # noqa: BLE001
             self._ufs_inf = {}
+        try:
+            from simulador import documentos
+            self._cfops_inf = documentos.cfops_informados(pasta_projeto(self.proj)) if self.proj else {}
+        except Exception:  # noqa: BLE001
+            self._cfops_inf = {}
 
     def uf_lojas(self):
         if not self.proj:
@@ -1444,10 +1586,17 @@ class Painel(QMainWindow):
                 return
             if caixa.clickedButton() is not b_meses:
                 return
-        dlg = SelecaoMeses(self, pasta_projeto(self.proj), ids)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        self.status.setText("Lendo o resumo das vendas importadas (mês e CFOP)…"); QApplication.processEvents()
+        try:
+            dlg = SelecaoMeses(self, pasta_projeto(self.proj), ids)
+        finally:
+            QApplication.restoreOverrideCursor()
+            self.status.setText("")
         if dlg.exec() != QDialog.Accepted:
             return
         periodos = dlg.periodos()
+        self._le_ufs_informadas()                    # relê UF e CFOPs escolhidos (entram na assinatura do processamento)
         self.proj["periodos"] = periodos or []
         self._salva()
         self._roda_processamento(periodos, etapa="triagem")
