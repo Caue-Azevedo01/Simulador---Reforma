@@ -1015,14 +1015,23 @@ class Painel(QMainWindow):
         bar = QHBoxLayout()
         for txt, fn, prim in (("📄  Adicionar arquivos…", self.add_arquivos, True), ("📁  Adicionar pasta…", self.add_pasta, False),
                               ("Conferir colunas…", self.conferir, False), ("Importar pendentes", self.importar_pendentes, False),
-                              ("Remover selecionados", self.remover, False), ("UF das lojas…", self.uf_lojas, False),
-                              ("Itens importados (IS)…", self.itens_importados, False), ("Balancete contábil (ECD)…", self.balancete, False),
-                              ("📋  Planilhas modelo…", self.gerar_modelos, False)):
+                              ("Remover selecionados", self.remover, False), ("📋  Planilhas modelo…", self.gerar_modelos, False)):
             b = QPushButton(txt); b.clicked.connect(fn)
             if prim:
                 b.setObjectName("primario")
             bar.addWidget(b)
         bar.addStretch(1)
+        lay.addLayout(bar)
+        # segunda linha: complementos do projeto (cabem em telas menores e mostram a situação de cada um)
+        bar = QHBoxLayout()
+        rot = QLabel("Complementos do projeto:"); rot.setStyleSheet(f"font-weight: 700; color: {NAVY};")
+        bar.addWidget(rot)
+        for txt, fn in (("UF das lojas…", self.uf_lojas), ("Itens importados (IS)…", self.itens_importados),
+                        ("Balancete contábil (ECD)…", self.balancete)):
+            b = QPushButton(txt); b.clicked.connect(fn)
+            bar.addWidget(b)
+        self.lbl_compl = QLabel(""); self.lbl_compl.setObjectName("subtitulo")
+        bar.addWidget(self.lbl_compl, 1)
         lay.addLayout(bar)
         chk = QFrame(); chk.setObjectName("cartao"); cl = QGridLayout(chk); cl.setContentsMargins(16, 10, 16, 10)
         self.check = {}
@@ -1476,6 +1485,19 @@ class Painel(QMainWindow):
             self._compl_inf = documentos.complementos_assinatura(pasta_projeto(self.proj)) if self.proj else {}
         except Exception:  # noqa: BLE001
             self._compl_inf = {}
+        if hasattr(self, "lbl_compl"):
+            partes = []
+            if self._ufs_inf:
+                partes.append(f"UF informada em {len(self._ufs_inf)} loja(s)")
+            imp = (self._compl_inf or {}).get("itens_importados")
+            partes.append(f"✔ {fmt_int(imp[0])} itens importados" if imp else "itens importados: não informado")
+            try:
+                from simulador import documentos
+                meses = sorted(documentos.contabil_mensal(pasta_projeto(self.proj))["periodo"].unique()) if self.proj else []
+            except Exception:  # noqa: BLE001
+                meses = []
+            partes.append(f"✔ balancete {mes_txt(meses[0])} a {mes_txt(meses[-1])}" if meses else "balancete: não informado")
+            self.lbl_compl.setText("   ·   ".join(partes) if self.proj else "")
 
     def uf_lojas(self):
         if not self.proj:
