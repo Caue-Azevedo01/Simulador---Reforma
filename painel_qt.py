@@ -362,6 +362,10 @@ class ConferenciaColunas(QDialog):
                 t["mapa"], t["origem"] = dict(d["mapa"]), dict(d["origem"])
             else:
                 t["origem"] = {c: ("usuário" if t["mapa"].get(c) else o) for c, o in d["origem"].items()}
+                for c, v in d["mapa"].items():          # campo que não existia quando as colunas foram conferidas (ex.: situação do documento)
+                    if c not in t["mapa"] and v:
+                        t["mapa"][c] = v
+                        t["origem"][c] = d["origem"].get(c, "sugestão")
         return self.det[k]
 
     def _faltando(self, i):
