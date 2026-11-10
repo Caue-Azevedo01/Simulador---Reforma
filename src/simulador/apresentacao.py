@@ -717,18 +717,21 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         s = d.slide("Resultados por categoria", f"Margem {a0} x {F} por categoria: o que explica a variação",
                     "Efeitos em pontos percentuais da receita bruta da categoria – 10 maiores categorias")
         lin = []
+        rb_cat = float(pc["receita_bruta"].sum()) or 1.0          # share de vendas da categoria no total
         for c in top10:
             r_ = pc.loc[c]
-            lin.append([f"{c} – {curto(r_['descricao'], 30)}", mi(r_["receita_bruta"]), pp(r_["margem_0"]), sg(r_["ef_aliquota_pp"])[:-1],
+            lin.append([f"{c} – {curto(r_['descricao'], 28)}", mi(r_["receita_bruta"]), pp(r_["receita_bruta"] / rb_cat), pp(r_["margem_0"]),
+                        sg(r_["ef_aliquota_pp"])[:-1],
                         sg(r_["ef_ipi_pp"])[:-1], sg(r_["ef_is_pp"])[:-1], sg(r_["ef_icms_pp"] + r_["ef_outros_pp"])[:-1], pp(r_["margem_1"]),
                         sg(r_["variacao_margem_pp"])[:-1], r_["direcao"]])
-        d.tabela(s, 0.6, 1.9, 12.1, 0.4 * (len(lin) + 1), ["Categoria", f"Receita {a0}", f"Mg {a0}", "Alíquota", "IPI", "IS", "Outros", f"Mg {F}",
-                                                          "Δ p.p.", "Troca de alíquota"], lin,
-                 [3.4, 1.15, 0.85, 0.95, 0.8, 0.8, 0.85, 0.85, 0.85, 1.6], size=10,
+        d.tabela(s, 0.6, 1.9, 12.1, 0.4 * (len(lin) + 1), ["Categoria", f"Receita {a0}", "Share", f"Mg {a0}", "Alíquota", "IPI", "IS", "Outros",
+                                                          f"Mg {F}", "Δ p.p.", "Troca de alíquota"], lin,
+                 [3.35, 1.1, 0.7, 0.8, 0.9, 0.75, 0.75, 0.8, 0.8, 0.8, 1.35], size=10,
                  cores=lambda i, j: (RED if lin[i][j].startswith(("−", "Aumento")) else (GREEN if lin[i][j].startswith(("+", "Redução")) else None))
-                 if j in (3, 4, 5, 6, 8, 9) else None)
-        d.leitura(s, min(2.1 + 0.4 * (len(lin) + 1), 6.3), "Alíquota = PIS/COFINS → CBS/IBS sobre o mesmo preço (aumento ou redução de carga); IPI = fim do IPI; "
-                  "IS = Imposto Seletivo sem crédito; Outros = ICMS e demais. A abertura por tratamento (subcategoria) está no próximo slide.", "Leitura: ")
+                 if j in (4, 5, 6, 7, 9, 10) else None)
+        d.leitura(s, min(2.1 + 0.4 * (len(lin) + 1), 6.0), "Alíquota = PIS/COFINS → CBS/IBS sobre o mesmo preço (aumento ou redução de carga); IPI = fim do IPI; "
+                  "IS = Imposto Seletivo sem crédito; Outros = ICMS e demais. Share = participação da categoria na receita bruta. "
+                  + "Sem elasticidade: preço, volume e share de vendas por categoria de {a0} mantidos (repasse em categorias elásticas tende a reduzir volume – ver slide de disclaimer).".format(a0=a0), "Leitura: ")
 
         # ------------------------------------------------------------ subcategorias: categoria × tratamento
         sc = ponte_margem(agg, "categoria_tratamento", a0, F)
@@ -739,23 +742,26 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                 r_ = pc.loc[c]
                 sub = sc[sc["categoria"] == c].sort_values("receita_bruta", ascending=False)
                 sub = sub[sub["receita_bruta"] >= 0.01 * r_["receita_bruta"]]
-                if lin and len(lin) + 1 + len(sub) > 16:          # cabe no slide: até ~16 linhas
+                if lin and len(lin) + 1 + len(sub) > 15:          # cabe no slide: até 15 linhas
                     break
-                lin.append([f"{c} – {curto(r_['descricao'], 34)}", mi(r_["receita_bruta"]), pp(r_["margem_0"]), sg(r_["ef_aliquota_pp"])[:-1],
+                lin.append([f"{c} – {curto(r_['descricao'], 32)}", mi(r_["receita_bruta"]), pp(r_["receita_bruta"] / rb_cat), pp(r_["margem_0"]),
+                            sg(r_["ef_aliquota_pp"])[:-1],
                             sg(r_["ef_ipi_pp"])[:-1], sg(r_["ef_is_pp"])[:-1], pp(r_["margem_1"]), sg(r_["variacao_margem_pp"])[:-1]])
                 nivel.append(0)
                 for r2 in sub.itertuples():
-                    lin.append([f"     {r2.tratamento}", mi(r2.receita_bruta), pp(r2.margem_0), sg(r2.ef_aliquota_pp)[:-1], sg(r2.ef_ipi_pp)[:-1],
+                    lin.append([f"     {r2.tratamento}", mi(r2.receita_bruta), pp(r2.receita_bruta / rb_cat), pp(r2.margem_0),
+                                sg(r2.ef_aliquota_pp)[:-1], sg(r2.ef_ipi_pp)[:-1],
                                 sg(r2.ef_is_pp)[:-1], pp(r2.margem_1), sg(r2.variacao_margem_pp)[:-1]])
                     nivel.append(1)
             n = len(lin)
             s = d.slide("Resultados por categoria", f"Subcategorias: margem {a0} x {F} por tratamento tributário",
                         "Cada categoria aberta pelo tratamento do item: alíquota zero, redução de 60%, alíquota padrão (aumento de carga) e Imposto Seletivo")
-            d.tabela(s, 0.6, 1.85, 12.1, 0.27 * (n + 1), ["Categoria / tratamento", f"Receita {a0}", f"Mg {a0}", "Alíquota", "IPI", "IS",
+            d.tabela(s, 0.6, 1.85, 12.1, 0.27 * (n + 1), ["Categoria / tratamento", f"Receita {a0}", "Share", f"Mg {a0}", "Alíquota", "IPI", "IS",
                                                                   f"Mg {F}", "Δ p.p."], lin,
-                     [4.6, 1.3, 1.0, 1.05, 0.95, 0.95, 1.0, 1.25], size=9 if n > 16 else 10, destaque=lambda i: nivel[i] == 0,
-                     cores=lambda i, j: (RED if lin[i][j].startswith("−") else (GREEN if lin[i][j].startswith("+") else None)) if j in (3, 4, 5, 7) else None)
-            d.tb(s, 0.6, min(1.95 + 0.29 * (n + 1), 6.6), 12.1, 0.35, "Maiores categorias que cabem no slide; tratamentos com menos de 1% da receita da categoria omitidos. "
+                     [3.9, 1.25, 0.8, 0.95, 1.0, 0.9, 0.9, 0.95, 1.45], size=9 if n > 16 else 10, destaque=lambda i: nivel[i] == 0,
+                     cores=lambda i, j: (RED if lin[i][j].startswith("−") else (GREEN if lin[i][j].startswith("+") else None)) if j in (4, 5, 6, 8) else None)
+            d.tb(s, 0.6, min(1.9 + 0.305 * (n + 1), 6.35), 12.1, 0.6, "Sem elasticidade: preço, volume e share de vendas por categoria de {a0} mantidos (repasse em categorias elásticas tende a reduzir volume – ver slide de disclaimer). ".format(a0=a0) + "Share = participação na receita bruta total. "
+                 "Maiores categorias que cabem no slide; tratamentos com menos de 1% da receita da categoria omitidos. "
                  "Todas as categorias e tratamentos na aba “Margem por categoria”.", size=10, italic=True, color=MUTED)
 
         # ------------------------------------------------------------ preço para manter a margem do ano-base
