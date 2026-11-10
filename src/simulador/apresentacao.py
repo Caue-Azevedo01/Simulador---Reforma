@@ -306,7 +306,10 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
             agg[c] = agg[c] * fator
     tot = agg[agg["dimensao"] == "total"].set_index("ano").sort_index()
     anos = list(tot.index); a0, a1 = anos[0], anos[-1]
-    F = ano_comparacao(cfg, anos)                   # ano da comparação principal (2027): toda a apresentação compara a0 x F
+    F = ano_comparacao(cfg, anos)                   # ano da comparação principal (2027)
+    anos_cmp = [F] + ([a1] if a1 != F else [])       # comparações: a0 x 2027 x 2033 (regime pleno)
+    A3 = [a0] + anos_cmp
+    a3txt = " x ".join(str(a) for a in A3)
     dre = banco.ler(con, "SELECT ordem, linha, ano, valor FROM dre")
     D = dre.pivot_table(index=["ordem", "linha"], columns="ano", values="valor").reset_index()
     rb = float(tot.loc[a0, "receita_bruta"])
@@ -534,13 +537,14 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
             d.leitura(s, min(2.1 + 0.36 * (len(lin) + 1), 6.0), " ".join(txt), "Leitura: ")
 
     # ---------------------------------------------------------------- resumo executivo
-    s = d.slide("Resumo executivo", f"Lucro bruto de {mi(lb[a0])} em {a0} para {mi(lb[F])} em {F} ({sg(lb[F] / lb[a0] - 1)})",
-                f"Preço ao consumidor mantido – valores em {un} – comparação {a0} (realizado) x {F} (CBS cheia, fim do PIS/COFINS e IPI, entrada do IS)")
-    dlb = lb[F] - lb[a0]
-    for i, (v, rot, cor) in enumerate([(mi(lb[a0]), f"Lucro bruto {a0} (realizado) – margem {pp(mg[a0])}", NAVY),
-                                       (mi(lb[F]), f"Lucro bruto {F} – margem {pp(mg[F])}", RED if dlb < 0 else NAVY),
-                                       (("+" if dlb > 0 else "") + mi(dlb), f"Variação {F} x {a0} ({sg(mg[F] - mg[a0])[:-1]} p.p. de margem)", RED if dlb < 0 else GREEN)]):
-        d.cartao(s, 0.6 + i * 4.1, 1.95, 3.9, 1.6, v, rot, cor=cor, tam=30)
+    s = d.slide("Resumo executivo", "Lucro bruto: " + " → ".join(f"{mi(lb[a])} em {a}" for a in A3),
+                f"Preço mantido, {un} – {a0} realizado; {F}: CBS cheia, fim do PIS/COFINS e IPI, entrada do IS"
+                + (f"; {a1}: ICMS extinto e IBS/CBS plenos" if a1 != F else ""))
+    for i, a in enumerate(A3):
+        dlb = lb[a] - lb[a0]
+        rot = (f"Lucro bruto {a} (realizado) – margem {pp(mg[a])}" if a == a0 else
+               f"Lucro bruto {a} – margem {pp(mg[a])}; {('+' if dlb > 0 else '') + mi(dlb)} ({sg(mg[a] - mg[a0])[:-1]} p.p.) x {a0}")
+        d.cartao(s, 0.6 + i * 4.1, 1.95, 3.9, 1.6, mi(lb[a]), rot, cor=NAVY if a == a0 or dlb >= 0 else RED, tam=30)
     pg = ponte_margem(agg, "total", a0, F).iloc[0]
     txt = [f"Troca de alíquota sobre a venda (PIS/COFINS → CBS/IBS): {mi(pg['ef_aliquota'])} ({sg(pg['ef_aliquota_pp'])[:-1]} p.p.). "
            f"Fim do IPI: {('+' if pg['ef_ipi'] > 0 else '') + mi(pg['ef_ipi'])}.",
@@ -578,15 +582,16 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         cores_g = {"Alíquota Padrão": NAVY, "Alíquota Zero": GREEN, "Redução 60%": GOLD}
         for k, pt in enumerate(ch.plots[0].series[0].points):
             pt.format.fill.solid(); pt.format.fill.fore_color.rgb = cores_g.get(grp.iloc[k]["chave"], SERIES[k % len(SERIES)])
-        gF = agg[(agg["dimensao"] == "grupo") & (agg["ano"] == F)].set_index("chave")
-        lin = [[g.chave, mi(g.receita_bruta), pp(g.receita_bruta / rb), pp(g.margem_bruta), pp(gF["margem_bruta"].get(g.chave, np.nan))]
+        mgg = agg[agg["dimensao"] == "grupo"].pivot_table(index="chave", columns="ano", values="margem_bruta")
+        lin = [[g.chave, mi(g.receita_bruta), pp(g.receita_bruta / rb)] + [pp(mgg.loc[g.chave, a]) if a in mgg.columns else "–" for a in A3]
                for g in grp.itertuples()]
-        d.tabela(s, 7.0, 2.1, 5.75, 0.5 * (len(lin) + 1), ["Grupo", "Receita bruta", "% receita", f"Mg {a0}", f"Mg {F}"], lin, [1.95, 1.2, 0.9, 0.85, 0.85])
+        d.tabela(s, 7.0, 2.1, 5.75, 0.5 * (len(lin) + 1), ["Grupo", "Receita bruta", "% receita"] + [f"Mg {a}" for a in A3], lin,
+                 [1.75, 1.1, 0.8] + [2.1 / len(A3)] * len(A3))
         d.tb(s, 7.0, 2.25 + 0.5 * (len(lin) + 1), 5.75, 2.2, "Alíquota zero: Cesta Básica (Anexo I) e hortícolas, frutas e ovos (Anexo XV). Redução de 60%: alimentos (Anexo VII), "
              "higiene e limpeza (Anexo VIII) e demais anexos. O enquadramento por item está na aba Benefícios da planilha.", size=12)
 
     # ---------------------------------------------------------------- trajetória
-    s = d.slide("Resultados da simulação", f"A margem bruta vai de {pp(mg[a0])} em {a0} a {pp(mg[F])} em {F}",
+    s = d.slide("Resultados da simulação", f"A margem bruta vai de {pp(mg[a0])} em {a0} a " + " e ".join(f"{pp(mg[a])} em {a}" for a in anos_cmp),
                 f"Margem bruta e carga tributária total (com IS), % da receita bruta – preço ao consumidor mantido; trajetória até {a1} como referência")
     d.grafico(s, XL_CHART_TYPE.LINE_MARKERS, 0.5, 1.85, 12.3, 4.9, [str(a) for a in anos],
               {"Margem bruta": mg.values, "Carga tributária c/ IS": tot["carga_com_is"].values}, cores=[NAVY, GOLD])
@@ -600,12 +605,13 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
             if r.empty:
                 continue
             r = r.iloc[0]; nome = r["linha"]
-            v0, v1 = float(r.get(a0, 0.0) or 0.0), float(r.get(F, 0.0) or 0.0)
+            vals = [float(r.get(a, 0.0) or 0.0) for a in A3]
+            v0 = vals[0]
             pct = "Margem" in nome or "%" in nome
             fm = (lambda v: pp(v)) if pct else (lambda v: "–" if abs(v) < 0.05e6 else br(v / 1e6))
-            dv = (sg(v1 - v0)[:-1] + " p.p.") if pct else ("–" if abs(v1 - v0) < 0.05e6 else ("+" if v1 > v0 else "−") + br(abs(v1 - v0) / 1e6))
-            dp_ = "" if pct or abs(v0) < 0.05e6 else sg(v1 / v0 - 1)
-            out.append([nome, fm(v0), fm(v1), dv, dp_])
+            dvs = [(sg(v1 - v0)[:-1] + " p.p.") if pct else ("–" if abs(v1 - v0) < 0.05e6 else ("+" if v1 > v0 else "−") + br(abs(v1 - v0) / 1e6))
+                   for v1 in vals[1:]]
+            out.append([nome] + [fm(v) for v in vals] + dvs)
         return out
 
     cab = dre.drop_duplicates("ordem").sort_values("ordem")
@@ -618,25 +624,27 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         if atual and "Conferência" not in nomes[o]:
             secoes.setdefault(atual, []).append(o)
     sec1, sec2, sec3 = secoes.get("1", []), secoes.get("2", []), secoes.get("3", [])
-    for titulo, sub, ords in [(f"DRE: lucro bruto de {mi(lb[a0])} em {a0} para {mi(lb[F])} em {F}",
+    for titulo, sub, ords in [(f"DRE: lucro bruto de {mi(lb[a0])} em {a0}, " + " e ".join(f"{mi(lb[a])} em {a}" for a in anos_cmp),
                                f"Visão contábil – {a0} = realizado da base simulada (conciliado com as notas); tributos sobre vendas deduzidos da receita", sec1),
-                              (f"Reconciliação {a0} x {F}: custo de compra, créditos e tributo a recolher",
+                              (f"Reconciliação {a3txt}: custo de compra, créditos e tributo a recolher",
                                "Compra bruta (nota fiscal) − créditos recuperáveis = CMV; apuração fiscal como memória, fora da DRE", sec2 + sec3)]:
         lin = linhas_dre(ords)
         if not lin:
             continue
         s = d.slide("Resultados da simulação", titulo, sub)
         n = len(lin)
-        d.tabela(s, 0.6, 1.9, 12.1, min(4.9, 0.36 * (n + 1)), [f"R$ mi ({un_txt})", f"{a0} (realizado)", str(F), f"Variação {F} x {a0}", "Var. %"], lin,
-                 [5.3, 1.75, 1.75, 1.9, 1.4], size=12 if n <= 10 else 11,
+        cab_d = [f"R$ mi ({un_txt})", f"{a0} (realizado)"] + [str(a) for a in anos_cmp] + [f"Var. {a} x {a0}" for a in anos_cmp]
+        larg_d = [4.3] + [1.4] * len(A3) + [1.5] * len(anos_cmp)
+        larg_d = [l_ * 12.1 / sum(larg_d) for l_ in larg_d]
+        d.tabela(s, 0.6, 1.9, 12.1, min(4.9, 0.36 * (n + 1)), cab_d, lin, larg_d, size=12 if n <= 10 else 11,
                  destaque=lambda i, lin=lin: lin[i][0].startswith(("(=)", "Receita bruta", "Lucro")),
-                 cores=lambda i, j, lin=lin: (RED if lin[i][j].startswith("−") else (GREEN if lin[i][j].startswith("+") else None)) if j >= 3 else None)
+                 cores=lambda i, j, lin=lin: (RED if lin[i][j].startswith("−") else (GREEN if lin[i][j].startswith("+") else None)) if j > len(A3) else None)
         if ords is sec1:
             d.leitura(s, 6.25, f"a receita bruta é a mesma (preço mantido). Em {F} saem o PIS/COFINS e o IPI e entram a CBS/IBS por fora; no CMV sai o IPI "
-                               f"e entra o IS. O custo de compra líquido é constante por hipótese – a reconciliação com os créditos está no próximo slide.")
+                               f"e entra o IS" + (f"; em {a1} o ICMS é extinto e o IBS é pleno" if a1 != F else "")
+                               + ". O custo de compra líquido é constante por hipótese – a reconciliação com os créditos está no próximo slide.")
 
     # ---------------------------------------------------------------- ponte da margem (empresa e grupos): 2025 x 2027 e 2025 x 2033
-    anos_cmp = [F] + ([a1] if a1 != F else [])
     for AF in anos_cmp:
         pt_ = ponte_margem(agg, "total", a0, AF).iloc[0]
         ef = [(rot, float(pt_[c + "_pp"])) for c, rot in EFEITOS if abs(float(pt_[c + "_pp"])) >= 0.0005]
@@ -669,17 +677,25 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
             d.tb(s, 1.4, y + 0.06, 4.7, 0.96, [[(tit, {"bold": True, "color": NAVY, "size": 13})], [(txt.format(a0=a0), {"size": 10})]], size=11)
         top = shc.head(10)
         resto = shc.iloc[10:]
-        lin = [[f"{r_.chave} – {curto(r_.descricao, 24)}", pp(r_.share), pp(r_.share_acumulado), pp(r_.margem_0), pp(r_.margem_1),
-                sg(r_.variacao_preco_margem), pp(r_.share_is, 0) if r_.share_is >= 0.005 else "–"] for r_ in top.itertuples()]
+        capm = agg[agg["dimensao"] == "capitulo"].pivot_table(index="chave", columns="ano", values="margem_bruta")
+        capp = agg[agg["dimensao"] == "capitulo"].pivot_table(index="chave", columns="ano", values="variacao_preco_margem")
+        mgc = lambda c, a: pp(capm.loc[c, a]) if c in capm.index and a in capm.columns else "–"
+        lin = [[f"{r_.chave} – {curto(r_.descricao, 18)}", pp(r_.share), pp(r_.share_acumulado)] + [mgc(r_.chave, a) for a in A3]
+               + [sg(capp.loc[r_.chave, a]) if r_.chave in capp.index and a in capp.columns else "–" for a in anos_cmp]
+               + [pp(r_.share_is, 0) if r_.share_is >= 0.005 else "–"] for r_ in top.itertuples()]
         if len(resto):
             rr = resto["receita_bruta"].sum()
-            lin.append([f"Demais ({len(resto)} categorias)", pp(rr / shc["receita_bruta"].sum()), "100,0%",
-                        pp((resto["margem_0"] * resto["receita_bruta"]).sum() / rr), pp((resto["margem_1"] * resto["receita_bruta"]).sum() / rr), "", ""])
+            mg_r = lambda a: pp(sum(capm.loc[c, a] * w for c, w in zip(resto["chave"], resto["receita_bruta"]) if c in capm.index) / rr)
+            lin.append([f"Demais ({len(resto)})", pp(rr / shc["receita_bruta"].sum()), "100,0%"] + [mg_r(a) for a in A3]
+                       + [""] * len(anos_cmp) + [""])
         d.tb(s, 6.45, 1.9, 6.35, 0.35, f"Share de vendas por categoria ({a0}, mantido na projeção)", size=13, bold=True, color=NAVY)
-        d.tabela(s, 6.45, 2.3, 6.35, 0.36 * (len(lin) + 1), ["Categoria", "Share", "Acum.", f"Mg {a0}", f"Mg {F}", "Preço p/ mg", "% no IS"], lin,
-                 [2.35, 0.65, 0.65, 0.65, 0.65, 0.8, 0.6], size=9, destaque=lambda i: lin[i][0].startswith("Demais"),
-                 cores=lambda i, j: (RED if lin[i][j].startswith("+") else (GREEN if lin[i][j].startswith("−") else None)) if j == 5 else None)
-        d.tb(s, 6.45, min(2.4 + 0.36 * (len(lin) + 1), 6.55), 6.35, 0.4, f"Preço p/ mg = variação de preço em {F} para manter a margem de {a0}, "
+        cab_s = ["Categoria", "Share", "Acum."] + [f"Mg {a}" for a in A3] + [f"Preço {a}" for a in anos_cmp] + ["% IS"]
+        larg_s = [1.75, 0.5, 0.52] + [0.52] * len(A3) + [0.55] * len(anos_cmp) + [0.42]
+        larg_s = [l_ * 6.35 / sum(larg_s) for l_ in larg_s]
+        jp = list(range(3 + len(A3), 3 + len(A3) + len(anos_cmp)))
+        d.tabela(s, 6.45, 2.3, 6.35, 0.36 * (len(lin) + 1), cab_s, lin, larg_s, size=8, destaque=lambda i: lin[i][0].startswith("Demais"),
+                 cores=lambda i, j: (RED if lin[i][j].startswith("+") else (GREEN if lin[i][j].startswith("−") else None)) if j in jp else None)
+        d.tb(s, 6.45, min(2.4 + 0.36 * (len(lin) + 1), 6.55), 6.35, 0.4, f"Preço = variação de preço no ano para manter a margem de {a0}, "
              "com volume constante. % no IS = parte da receita da categoria sujeita ao Imposto Seletivo. Todas as categorias na aba "
              "“Share e elasticidade”.", size=9, italic=True, color=MUTED)
 
@@ -689,34 +705,34 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         piv = g.pivot_table(index="chave", columns="ano", values="margem_bruta")
         ordem = grp["chave"].tolist()
         piv = piv.reindex(ordem)
-        s = d.slide("Resultados da simulação", f"Margem bruta por grupo de cClassTrib: {a0} x {F}", "% do faturamento do grupo – preço ao consumidor mantido")
-        d.grafico(s, XL_CHART_TYPE.COLUMN_CLUSTERED, 0.5, 1.85, 8.0, 5.0, piv.index, {str(a): piv[a] for a in (a0, F) if a in piv.columns},
-                  cores=[MUTED, NAVY])
-        pgm = g[g["ano"] == F].set_index("chave").reindex(ordem)
-        lin = [[k, sg(pgm.loc[k, "variacao_preco_margem"]), sg(pgm.loc[k, "variacao_teorica_preco"])] for k in pgm.index]
-        d.tb(s, 8.8, 1.9, 4.0, 0.4, f"Variação de preço necessária em {F}", size=13, bold=True, color=NAVY)
-        d.tabela(s, 8.8, 2.4, 4.0, 0.45 * (len(lin) + 1), ["Grupo", "Manter margem", "Manter lucro"], lin, [1.7, 1.15, 1.15],
+        s = d.slide("Resultados da simulação", f"Margem bruta por grupo de cClassTrib: {a3txt}", "% do faturamento do grupo – preço ao consumidor mantido")
+        ch = d.grafico(s, XL_CHART_TYPE.COLUMN_CLUSTERED, 0.5, 1.85, 8.0, 5.0, piv.index, {str(a): piv[a] for a in A3 if a in piv.columns},
+                       cores=[MUTED, NAVY, GOLD])
+        ch.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW
+        pvm = g.pivot_table(index="chave", columns="ano", values="variacao_preco_margem").reindex(ordem)
+        lin = [[k] + [sg(pvm.loc[k, a]) for a in anos_cmp] for k in pvm.index]
+        d.tb(s, 8.8, 1.9, 4.0, 0.4, f"Variação de preço p/ manter a margem de {a0}", size=13, bold=True, color=NAVY)
+        d.tabela(s, 8.8, 2.4, 4.0, 0.45 * (len(lin) + 1), ["Grupo"] + [str(a) for a in anos_cmp], lin, [1.8] + [2.2 / len(anos_cmp)] * len(anos_cmp),
                  cores=lambda i, j: (RED if lin[i][j].startswith("+") else GREEN) if j else None)
 
     # ---------------------------------------------------------------- tipo mercadológico (capítulo NCM)
     cap = agg[agg["dimensao"] == "capitulo"]
     if len(cap):
-        b0 = cap[cap["ano"] == a0].set_index("chave"); bF = cap[cap["ano"] == F].set_index("chave")
+        b0 = cap[cap["ano"] == a0].set_index("chave")
+        bA = {a: cap[cap["ano"] == a].set_index("chave") for a in A3}
         top = b0.sort_values("receita_bruta", ascending=False).head(12).index
-        dl = ((bF.loc[top, "lucro_bruto"] - b0.loc[top, "lucro_bruto"]) / 1e6).sort_values()
-        rot = [f"{c} – {curto(b0.loc[c, 'descricao'], 34)}" for c in dl.index]
-        s = d.slide("Resultados por categoria", f"Variação do lucro bruto em {F} x {a0} nas 12 maiores categorias",
+        dls = {a: ((bA[a]["lucro_bruto"].reindex(top) - b0.loc[top, "lucro_bruto"]) / 1e6) for a in anos_cmp}
+        ordem_c = dls[F].sort_values().index
+        rot = [f"{c} – {curto(b0.loc[c, 'descricao'], 34)}" for c in ordem_c]
+        s = d.slide("Resultados por categoria", f"Variação do lucro bruto em {' e '.join(str(a) for a in anos_cmp)} x {a0} nas 12 maiores categorias",
                     f"Categoria = tipo mercadológico (capítulo da NCM, 2 primeiros dígitos) – R$ mi ({un_txt})")
-        ch = d.grafico(s, XL_CHART_TYPE.BAR_CLUSTERED, 0.4, 1.8, 7.6, 5.1, rot, {"Variação do lucro bruto": dl.values}, fmt="#,##0.0", legenda=False)
+        ch = d.grafico(s, XL_CHART_TYPE.BAR_CLUSTERED, 0.4, 1.8, 7.6, 5.1, rot, {f"{a} x {a0}": dls[a].reindex(ordem_c).values for a in anos_cmp},
+                       fmt="#,##0.0", cores=[NAVY, GOLD])
         ch.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW
-        for k, pt in enumerate(ch.plots[0].series[0].points):
-            pt.format.fill.solid(); pt.format.fill.fore_color.rgb = RED if dl.values[k] < 0 else NAVY
-        nao_inverter(ch.plots[0].series[0])
-        lin = [[f"{c} – {curto(b0.loc[c, 'descricao'], 20)}", mi(b0.loc[c, "receita_bruta"]), pp(b0.loc[c, "margem_bruta"]),
-                pp(bF.loc[c, "margem_bruta"]) if c in bF.index else "–",
-                (sg(bF.loc[c, "margem_bruta"] - b0.loc[c, "margem_bruta"])[:-1]) if c in bF.index else "–"] for c in top[:10]]
-        d.tabela(s, 8.2, 1.85, 4.6, 4.6, ["Categoria", "Receita", f"Mg {a0}", f"Mg {F}", "Δ p.p."], lin, [1.9, 0.9, 0.6, 0.6, 0.6], size=9,
-                 cores=lambda i, j: (RED if lin[i][4].startswith("−") else GREEN) if j == 4 else None)
+        mgA = lambda c, a: pp(bA[a].loc[c, "margem_bruta"]) if c in bA[a].index else "–"
+        lin = [[f"{c} – {curto(b0.loc[c, 'descricao'], 18)}", mi(b0.loc[c, "receita_bruta"])] + [mgA(c, a) for a in A3] for c in top[:10]]
+        d.tabela(s, 8.2, 1.85, 4.6, 4.6, ["Categoria", "Receita"] + [f"Mg {a}" for a in A3], lin,
+                 [1.7, 0.9] + [2.0 / len(A3)] * len(A3), size=9)
         d.tb(s, 8.2, 6.5, 4.6, 0.45, "Abertura completa na aba “Margem por categoria” da planilha.", size=10, italic=True, color=MUTED)
 
         # ------------------------------------------------------------ ponte por categoria e subcategorias: 2025 x 2027 e 2025 x 2033
@@ -779,24 +795,21 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         if "variacao_preco_margem" in agg:
             vm = lambda dim, ano: agg[(agg["dimensao"] == dim) & (agg["ano"] == ano)].set_index("chave")["variacao_preco_margem"]
             top8 = list(b0.sort_values("receita_bruta", ascending=False).head(10).index)
-            vF = vm("capitulo", F).reindex(top8)
-            ordem = vF.sort_values().index
-            s = d.slide("Resultados por categoria", f"Quanto o preço precisa variar em {F} para manter a margem de {a0}",
+            vA = {a: vm("capitulo", a).reindex(top8) for a in anos_cmp}
+            ordem = vA[F].sort_values().index
+            s = d.slide("Resultados por categoria", f"Quanto o preço precisa variar em {' e '.join(str(a) for a in anos_cmp)} para manter a margem de {a0}",
                         f"Variação teórica do preço ao consumidor que preserva a margem bruta de {a0} – 10 maiores categorias e visões gerais")
             rot = [f"{c} – {curto(b0.loc[c, 'descricao'], 30)}" for c in ordem]
-            ch = d.grafico(s, XL_CHART_TYPE.BAR_CLUSTERED, 0.4, 1.8, 7.6, 5.0, rot, {str(F): vF.reindex(ordem).values}, fmt="+0.0%;-0.0%",
-                           cores=[NAVY], legenda=False)
+            ch = d.grafico(s, XL_CHART_TYPE.BAR_CLUSTERED, 0.4, 1.8, 7.6, 5.0, rot, {str(a): vA[a].reindex(ordem).values for a in anos_cmp},
+                           fmt="+0.0%;-0.0%", cores=[NAVY, GOLD])
             ch.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW
-            for k, pt in enumerate(ch.plots[0].series[0].points):
-                pt.format.fill.solid(); pt.format.fill.fore_color.rgb = RED if vF.reindex(ordem).values[k] > 0 else GREEN
-            nao_inverter(ch.plots[0].series[0])
-            tg = vm("total", F)
-            gr_F, is_F = vm("grupo", F), vm("categoria_is", F)
-            lin = [["Empresa (total)", sg(float(tg.iloc[0]))]]
-            lin += [[g_, sg(float(gr_F.get(g_, np.nan)))] for g_ in gr_F.index]
-            cis_top = [k for k in cis0.sort_values(ascending=False).index[:4] if k in is_F.index]
-            lin += [[curto(f"IS – {k}", 34), sg(float(is_F.get(k, np.nan)))] for k in cis_top]
-            d.tabela(s, 8.2, 1.85, 4.6, 0.38 * (len(lin) + 1), ["Visão", str(F)], lin, [3.4, 1.2], size=10,
+            tA = {a: vm("total", a) for a in anos_cmp}; gA = {a: vm("grupo", a) for a in anos_cmp}; iA = {a: vm("categoria_is", a) for a in anos_cmp}
+            lin = [["Empresa (total)"] + [sg(float(tA[a].iloc[0])) for a in anos_cmp]]
+            lin += [[g_] + [sg(float(gA[a].get(g_, np.nan))) for a in anos_cmp] for g_ in gA[F].index]
+            cis_top = [k for k in cis0.sort_values(ascending=False).index[:4] if k in iA[F].index]
+            lin += [[curto(f"IS – {k}", 30)] + [sg(float(iA[a].get(k, np.nan))) for a in anos_cmp] for k in cis_top]
+            d.tabela(s, 8.2, 1.85, 4.6, 0.38 * (len(lin) + 1), ["Visão"] + [str(a) for a in anos_cmp], lin,
+                     [2.6] + [2.0 / len(anos_cmp)] * len(anos_cmp), size=10,
                      destaque=lambda i: i == 0, cores=lambda i, j: (RED if lin[i][j].startswith("+") else GREEN) if j else None)
             d.tb(s, 8.2, min(1.95 + 0.38 * (len(lin) + 1), 6.0), 4.6, 0.85,
                  "Positivo = aumento necessário; negativo = há espaço para reduzir o preço sem perder margem. Todas as visões, ano a ano, "
@@ -808,47 +821,67 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         piv = uf.pivot_table(index="ano", columns="chave", values="margem_bruta")
         rec = uf[uf["ano"] == a0].set_index("chave")["receita_bruta"].sort_values(ascending=False)
         ufs = list(rec.index[:5])
-        s = d.slide("Resultados por estado", f"Margem bruta por UF: {a0} x {F}", "% do faturamento – preço ao consumidor mantido")
-        d.grafico(s, XL_CHART_TYPE.COLUMN_CLUSTERED, 0.5, 1.85, 7.2, 5.0, ufs, {str(a0): [piv.loc[a0, u] for u in ufs], str(F): [piv.loc[F, u] for u in ufs]},
-                  cores=[MUTED, NAVY])
-        lin = [[u, mi(rec[u]), pp(rec[u] / rec.sum()), pp(piv.loc[a0, u]), pp(piv.loc[F, u]), sg(piv.loc[F, u] - piv.loc[a0, u])[:-1]] for u in ufs]
-        d.tabela(s, 7.9, 1.95, 4.9, 0.5 * (len(lin) + 1), ["UF", "Receita", "%", f"Mg {a0}", f"Mg {F}", "Δ p.p."], lin, [0.6, 1.2, 0.7, 0.8, 0.8, 0.8], size=11)
+        s = d.slide("Resultados por estado", f"Margem bruta por UF: {a3txt}", "% do faturamento – preço ao consumidor mantido")
+        d.grafico(s, XL_CHART_TYPE.COLUMN_CLUSTERED, 0.5, 1.85, 7.2, 5.0, ufs, {str(a): [piv.loc[a, u] for u in ufs] for a in A3}, cores=[MUTED, NAVY, GOLD])
+        lin = [[u, mi(rec[u]), pp(rec[u] / rec.sum())] + [pp(piv.loc[a, u]) for a in A3] for u in ufs]
+        d.tabela(s, 7.9, 1.95, 4.9, 0.5 * (len(lin) + 1), ["UF", "Receita", "%"] + [f"Mg {a}" for a in A3], lin,
+                 [0.55, 1.1, 0.6] + [2.65 / len(A3)] * len(A3), size=11)
 
     # ---------------------------------------------------------------- top itens
     it = agg[agg["dimensao"] == "item"]
     if len(it):
-        i0 = it[it["ano"] == a0].set_index("chave"); iF = it[it["ano"] == F].set_index("chave")
-        k = pd.DataFrame({"desc": i0["descricao"], "rb": i0["receita_bruta"], "m0": i0["margem_bruta"], "m1": iF["margem_bruta"].reindex(i0.index),
-                          "dl": iF["lucro_bruto"].reindex(i0.index) - i0["lucro_bruto"]}).dropna(subset=["dl"])
-        s = d.slide("Resultados por item", f"Top 10 itens: maiores ganhos e perdas de lucro bruto em {F}",
-                    f"Variação do lucro bruto {F} x {a0}, R$ mil ({un_txt}) por item – preço ao consumidor mantido")
-        for j, (nome, df, c) in enumerate([("Maiores impactos positivos", k.sort_values("dl", ascending=False).head(10), NAVY),
-                                           ("Maiores impactos negativos", k.sort_values("dl").head(10), RED)]):
+        iA = {a: it[it["ano"] == a].set_index("chave") for a in A3}
+        i0 = iA[a0]
+        k = pd.DataFrame({"desc": i0["descricao"], "rb": i0["receita_bruta"]})
+        for a in A3:
+            k[f"m{a}"] = iA[a]["margem_bruta"].reindex(i0.index)
+        for a in anos_cmp:
+            k[f"d{a}"] = iA[a]["lucro_bruto"].reindex(i0.index) - i0["lucro_bruto"]
+        k = k.dropna(subset=[f"d{F}"])
+        s = d.slide("Resultados por item", f"Top 10 itens: maiores ganhos e perdas de lucro bruto em {F} (e {a1})" if a1 != F else
+                    f"Top 10 itens: maiores ganhos e perdas de lucro bruto em {F}",
+                    f"Variação do lucro bruto x {a0}, R$ mil ({un_txt}) por item; ordem pela variação de {F} – preço ao consumidor mantido")
+        dlt = lambda v: "–" if pd.isna(v) or abs(v) < 500 else ("+" if v > 0 else "−") + br(abs(v) / 1e3, 0)
+        for j, (nome, df, c) in enumerate([("Maiores impactos positivos", k.sort_values(f"d{F}", ascending=False).head(10), NAVY),
+                                           ("Maiores impactos negativos", k.sort_values(f"d{F}").head(10), RED)]):
             x0 = 0.6 + j * 6.15
             d.tb(s, x0, 1.8, 5.95, 0.35, nome, size=14, bold=True, color=c)
-            lin = [[str(r.desc)[:34], ("+" if r.dl > 0 else "") + br(r.dl / 1e3, 0), pp(r.m0), pp(r.m1)] for r in df.itertuples()]
-            d.tabela(s, x0, 2.2, 5.95, 4.4, ["Item", "Δ (R$ mil)", f"Mg {a0}", f"Mg {F}"], lin, [3.35, 0.9, 0.85, 0.85], size=10,
-                     cores=lambda i, jj, c=c: c if jj in (1, 3) else None)
+            lin = [[str(r["desc"])[:26]] + [dlt(r[f"d{a}"]) for a in anos_cmp] + [pp(r[f"m{a}"]) if pd.notna(r[f"m{a}"]) else "–" for a in A3]
+                   for _, r in df.iterrows()]
+            cab_i = ["Item"] + [f"Δ {a}" for a in anos_cmp] + [f"Mg {a}" for a in A3]
+            larg_i = [2.25] + [0.65] * len(anos_cmp) + [0.6] * len(A3)
+            larg_i = [l_ * 5.95 / sum(larg_i) for l_ in larg_i]
+            d.tabela(s, x0, 2.2, 5.95, 4.4, cab_i, lin, larg_i, size=9,
+                     cores=lambda i, jj, lin=lin: (RED if lin[i][jj].startswith("−") else (NAVY if lin[i][jj].startswith("+") else None))
+                     if 1 <= jj <= len(anos_cmp) else None)
 
     # ---------------------------------------------------------------- Imposto Seletivo
     cis = agg[(agg["dimensao"] == "categoria_is") & (agg["chave"] != "Fora do IS")]
     if len(cis) and float(tot["imposto_seletivo"].max()) > 0:
         aliq = isel.set_index("categoria")["aliquota"]
-        c0 = cis[cis["ano"] == a0].set_index("chave"); cF = cis[cis["ano"] == F].set_index("chave")
-        s = d.slide("Imposto Seletivo", f"Imposto Seletivo: {mi(tot.loc[F, 'imposto_seletivo'])} sem crédito em {F} (MP 1.399/2026)",
-                    f"Impacto por categoria ({un}) – o IS chega embutido no custo de compra; de 02/02/2027 em diante; importados com fator 1,45")
-        lin = [[k_, pp(aliq.get(k_, 0), casas(aliq.get(k_, 0))), mi(c0.loc[k_, "receita_bruta"]), mi(cF.loc[k_, "imposto_seletivo"]),
-                (mi(cF.loc[k_, "is_importado"]) if "is_importado" in cF and abs(cF.loc[k_, "is_importado"]) >= 0.05e6 else "–"),
-                pp(c0.loc[k_, "margem_bruta"]), pp(cF.loc[k_, "margem_bruta"]), sg(cF.loc[k_, "variacao_preco_margem"])]
+        cA = {a: cis[cis["ano"] == a].set_index("chave") for a in A3}
+        c0, cF = cA[a0], cA[F]
+        s = d.slide("Imposto Seletivo", f"Imposto Seletivo sem crédito: {mi(tot.loc[F, 'imposto_seletivo'])} em {F}"
+                    + (f" e {mi(tot.loc[a1, 'imposto_seletivo'])} em {a1}" if a1 != F else ""),
+                    f"MP 1.399/2026 – impacto por categoria ({un}); o IS chega embutido no custo de compra, de 02/02/2027 em diante; importados × 1,45")
+        gv = lambda a, k_, col: cA[a].loc[k_, col] if k_ in cA[a].index else np.nan
+        lin = [[k_, pp(aliq.get(k_, 0), casas(aliq.get(k_, 0))), mi(c0.loc[k_, "receita_bruta"])]
+               + [mi(gv(a, k_, "imposto_seletivo")) for a in anos_cmp]
+               + [(mi(cF.loc[k_, "is_importado"]) if "is_importado" in cF and abs(cF.loc[k_, "is_importado"]) >= 0.05e6 else "–")]
+               + [pp(gv(a, k_, "margem_bruta")) for a in A3] + [sg(gv(a, k_, "variacao_preco_margem")) for a in anos_cmp]
                for k_ in c0.sort_values("receita_bruta", ascending=False).index if k_ in cF.index]
-        rh, tam = (0.5, 12) if len(lin) <= 5 else (0.34, 10)
-        d.tabela(s, 0.6, 1.95, 12.1, rh * (len(lin) + 1), ["Categoria", "Alíquota MP 1.399", f"Receita {a0}", f"IS {F}", "dos quais importados",
-                                                           f"Margem {a0}", f"Margem {F}", f"Preço p/ manter margem ({F})"], lin,
-                 [2.9, 1.3, 1.3, 1.15, 1.35, 1.1, 1.1, 1.9], size=tam, cores=lambda i, j: RED if j in (3, 4, 6) else None)
+        rh, tam = (0.5, 11) if len(lin) <= 5 else (0.34, 9)
+        cab_is = (["Categoria", "Alíquota", f"Receita {a0}"] + [f"IS {a}" for a in anos_cmp] + [f"Importados {F}"]
+                  + [f"Mg {a}" for a in A3] + [f"Preço {a}" for a in anos_cmp])
+        larg_is = [2.5, 0.8, 1.1] + [0.95] * len(anos_cmp) + [1.0] + [0.8] * len(A3) + [0.85] * len(anos_cmp)
+        larg_is = [l_ * 12.1 / sum(larg_is) for l_ in larg_is]
+        j_is = set(range(3, 3 + len(anos_cmp) + 1))
+        d.tabela(s, 0.6, 1.95, 12.1, rh * (len(lin) + 1), cab_is, lin, larg_is, size=tam, cores=lambda i, j: RED if j in j_is else None)
         d.leitura(s, min(2.15 + rh * (len(lin) + 1), 6.0),
                   "o IS incide sobre o custo de compra e não gera crédito. Alíquota = alíquota inicial × fator de conversão (MP 1.399/2026, "
                   "Anexos IV e V); nas compras de origem estrangeira, × 1,45 (bebidas, art. 8º), pela parcela importada de cada item no mês. "
-                  f"Em {F} o IS começa em 02/02 (janeiro ainda com IPI). Cigarros: 66,7% sobre 15% do preço de varejo + R$ 3,50 por maço.")
+                  f"Em {F} o IS começa em 02/02 (janeiro ainda com IPI); depois, ano cheio com as alíquotas de 2027 mantidas por hipótese. "
+                  "Preço = variação para manter a margem do ano-base. Cigarros: 66,7% sobre 15% do preço de varejo + R$ 3,50 por maço.")
 
     # ---------------------------------------------------------------- enquadramento (benefícios)
     if banco.existe(con, "beneficios"):
