@@ -584,7 +584,9 @@ class SelecaoMeses(QDialog):
         self.tab.itemChanged.connect(lambda *_: self._resumo())
         self.abas.addTab(self.tab, "Por mês")
         # ---- aba 2: CFOP (marcar o que entra)
-        cf = (self.vendas.groupby(["cfop", "natureza", "descricao", "simular", "origem"], dropna=False)
+        # notas canceladas (situação do documento 02 a 05) numa linha própria por CFOP, sempre fora
+        self.vendas["chave"] = self.vendas["cfop"] + self.vendas["cancelada"].map({1: " · cancelada"}).fillna("")
+        cf = (self.vendas.groupby(["chave", "cfop", "cancelada", "natureza", "descricao", "simular", "origem"], dropna=False)
               [["linhas", "receita_bruta", "icms", "pis_cofins", "ipi"]].sum().reset_index().sort_values("receita_bruta", ascending=False))
         self.cf = cf.reset_index(drop=True)
         self.regra = {r_.cfop: int(r_.simular) for r_ in documentos.natureza_cfops(self.cf["cfop"]).itertuples()}
@@ -601,8 +603,11 @@ class SelecaoMeses(QDialog):
         self.tab_cf.horizontalHeader().setStretchLastSection(True)
         tot_rb = float(self.cf["receita_bruta"].sum() or 0)
         for i, r_ in self.cf.iterrows():
-            ck = QTableWidgetItem(); ck.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+            ck = QTableWidgetItem()
+            ck.setFlags(Qt.ItemIsEnabled if int(r_["cancelada"]) else (Qt.ItemIsUserCheckable | Qt.ItemIsEnabled))
             ck.setCheckState(Qt.Checked if int(r_["simular"]) else Qt.Unchecked)
+            if int(r_["cancelada"]):
+                ck.setToolTip("Nota cancelada/denegada/inutilizada: sempre fora da simulação")
             self.tab_cf.setItem(i, 0, ck)
             cor = None if int(r_["simular"]) else VERMELHO
             self.tab_cf.setItem(i, 1, item_tab(r_["cfop"] or "—", negrito=True))
@@ -617,14 +622,14 @@ class SelecaoMeses(QDialog):
         l2.addWidget(self.tab_cf, 1)
         self.abas.addTab(w2, "Por CFOP")
         # ---- aba 3: mês × CFOP (receita bruta)
-        piv = self.vendas.pivot_table(index="cfop", columns="periodo", values="receita_bruta", aggfunc="sum", fill_value=0.0)
-        piv = piv.reindex(self.cf["cfop"]).reindex(columns=self.meses).fillna(0.0)
+        piv = self.vendas.pivot_table(index="chave", columns="periodo", values="receita_bruta", aggfunc="sum", fill_value=0.0)
+        piv = piv.reindex(self.cf["chave"]).reindex(columns=self.meses).fillna(0.0)
         self.tab_pv = QTableWidget(len(piv) + 1, len(self.meses) + 3)
         self.tab_pv.setHorizontalHeaderLabels(["CFOP", "Natureza"] + [mes_txt(m) for m in self.meses] + ["Total"])
         self.tab_pv.verticalHeader().setVisible(False)
         self.tab_pv.setColumnWidth(0, 60); self.tab_pv.setColumnWidth(1, 210)
-        nat = dict(zip(self.cf["cfop"], self.cf["natureza"]))
-        sim = dict(zip(self.cf["cfop"], self.cf["simular"]))
+        nat = dict(zip(self.cf["chave"], self.cf["natureza"]))
+        sim = dict(zip(self.cf["chave"], self.cf["simular"]))
         for i, (c, row) in enumerate(piv.iterrows()):
             cor = None if int(sim.get(c, 1)) else VERMELHO
             self.tab_pv.setItem(i, 0, item_tab(c or "—", negrito=True))
@@ -666,14 +671,19 @@ class SelecaoMeses(QDialog):
         return [p for i, p in enumerate(self.meses) if self.tab.item(i, 0).checkState() == Qt.Checked]
 
     def cfops_marcados(self) -> dict[str, int]:
-        return {self.cf.loc[i, "cfop"]: int(self.tab_cf.item(i, 0).checkState() == Qt.Checked) for i in range(self.tab_cf.rowCount())}
+        """CFOP -> simular (1/0), só das notas válidas (as canceladas ficam sempre fora)."""
+        return {self.cf.loc[i, "cfop"]: int(self.tab_cf.item(i, 0).checkState() == Qt.Checked) for i in range(self.tab_cf.rowCount())
+                if not int(self.cf.loc[i, "cancelada"])}
+
+    def _entra(self, sim: dict):
+        return self.vendas["cfop"].map(sim).fillna(1).astype(int) * (1 - self.vendas["cancelada"].astype(int))
 
     def _resumo(self):
         if self._desenhando:
             return
         self._desenhando = True
         sim = self.cfops_marcados()
-        v = self.vendas.assign(entra=self.vendas["cfop"].map(sim).fillna(1).astype(int))
+        v = self.vendas.assign(entra=self._entra(sim))
         por = v.groupby("periodo").agg(linhas=("linhas", "sum"), rb=("receita_bruta", "sum"))
         ven = v[v["entra"] == 1].groupby("periodo")["receita_bruta"].sum()
         for i, p in enumerate(self.meses):
@@ -689,8 +699,10 @@ class SelecaoMeses(QDialog):
         sel = v[v["periodo"].isin(mes)]
         rb_tot, rb_ven = float(sel["receita_bruta"].sum() or 0), float(sel.loc[sel["entra"] == 1, "receita_bruta"].sum() or 0)
         n_fora = sum(1 for x in sim.values() if not x)
-        self.lbl_tot.setText(f"Meses marcados: receita importada {fmt_rs(rb_tot)}   ·   fora da simulação (não é venda, {n_fora} CFOP): "
-                             f"{fmt_rs(rb_tot - rb_ven)}   ·   vendas a simular {fmt_rs(rb_ven)}")
+        rb_canc = float(sel.loc[sel["cancelada"] == 1, "receita_bruta"].sum() or 0)
+        self.lbl_tot.setText(f"Meses marcados: receita importada {fmt_rs(rb_tot)}   ·   fora: não é venda ({n_fora} CFOP) "
+                             f"{fmt_rs(rb_tot - rb_ven - rb_canc)}" + (f" e notas canceladas {fmt_rs(rb_canc)}" if rb_canc else "")
+                             + f"   ·   vendas a simular {fmt_rs(rb_ven)}")
         n = len(mes)
         self.lbl.setText(f"{n} de {len(self.meses)} mês(es) marcados")
         self.btn.setEnabled(n > 0 and rb_ven > 0)
@@ -722,7 +734,7 @@ class SelecaoMeses(QDialog):
             return
         import pandas as pd
         sim = self.cfops_marcados()
-        v = self.vendas.assign(simular=self.vendas["cfop"].map(sim).fillna(1).astype(int))
+        v = self.vendas.assign(simular=self._entra(sim))
         cols = {"periodo": "Mês", "cfop": "CFOP", "natureza": "Natureza", "simular": "Entra na simulação (1/0)", "linhas": "Linhas",
                 "receita_bruta": "Receita bruta", "icms": "ICMS", "pis_cofins": "PIS/COFINS", "ipi": "IPI", "descricao": "Descrição do CFOP"}
         try:
@@ -1000,6 +1012,7 @@ class Painel(QMainWindow):
         for txt, fn, prim in (("📄  Adicionar arquivos…", self.add_arquivos, True), ("📁  Adicionar pasta…", self.add_pasta, False),
                               ("Conferir colunas…", self.conferir, False), ("Importar pendentes", self.importar_pendentes, False),
                               ("Remover selecionados", self.remover, False), ("UF das lojas…", self.uf_lojas, False),
+                              ("Itens importados (IS)…", self.itens_importados, False), ("Balancete contábil (ECD)…", self.balancete, False),
                               ("📋  Planilhas modelo…", self.gerar_modelos, False)):
             b = QPushButton(txt); b.clicked.connect(fn)
             if prim:
@@ -1438,6 +1451,9 @@ class Painel(QMainWindow):
         a["regra_cfop"] = "so-vendas"                        # Saídas que não são venda (CFOP) ficam fora: resultados anteriores ficam desatualizados
         if getattr(self, "_cfops_inf", None):               # CFOPs marcados/desmarcados no painel
             a["cfops"] = sorted(self._cfops_inf.items())
+        a["regra_situacao_doc"] = "sem-canceladas"
+        if getattr(self, "_compl_inf", None):               # itens importados do cliente e balancete contábil
+            a["complementos"] = self._compl_inf
         return a
 
     def _le_ufs_informadas(self):
@@ -1451,6 +1467,11 @@ class Painel(QMainWindow):
             self._cfops_inf = documentos.cfops_informados(pasta_projeto(self.proj)) if self.proj else {}
         except Exception:  # noqa: BLE001
             self._cfops_inf = {}
+        try:
+            from simulador import documentos
+            self._compl_inf = documentos.complementos_assinatura(pasta_projeto(self.proj)) if self.proj else {}
+        except Exception:  # noqa: BLE001
+            self._compl_inf = {}
 
     def uf_lojas(self):
         if not self.proj:
@@ -1474,6 +1495,45 @@ class Painel(QMainWindow):
         self._log("UF das lojas: " + ", ".join(f"{l}={u or 'automática'}" for l, u in alt.items()) + " – processe de novo para refletir.")
         self._mostrado = None
         self._atualiza()
+
+    def _complemento(self, titulo: str, filtro: str, funcao, msg_ok):
+        if not self.proj or self._ocupado():
+            return
+        pasta_ini = os.path.dirname(self.itens[0].get("origem") or "") if self.itens else ""
+        arq, _ = QFileDialog.getOpenFileName(self, titulo, pasta_ini, filtro)
+        if not arq:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            res = funcao(pasta_projeto(self.proj), arq)
+        except Exception as e:  # noqa: BLE001
+            QApplication.restoreOverrideCursor()
+            QMessageBox.critical(self, titulo, f"Não foi possível importar:\n{e}")
+            return
+        QApplication.restoreOverrideCursor()
+        texto = msg_ok(res)
+        self._log(f"{titulo.rstrip('…')}: {texto}")
+        QMessageBox.information(self, titulo, texto + "\n\nClique em Processar para refletir na análise.")
+        self._le_ufs_informadas(); self._mostrado = None; self._atualiza()
+
+    def itens_importados(self):
+        """Lista do cliente com os itens que ele mesmo importa: no Imposto Seletivo, 100% importados (fator de ajuste do art. 8º)."""
+        from simulador import documentos
+        self._complemento("Itens importados (IS)…", "Planilhas (*.xlsx *.xls *.csv)", documentos.importar_itens_importados,
+                          lambda r: f"{fmt_int(r['itens'])} itens lidos (coluna “{r['coluna_item']}”), {fmt_int(r['casados'])} com venda no "
+                                    "projeto. No Imposto Seletivo, esses itens passam a ser 100% importados.")
+
+    def balancete(self):
+        """Balancete contábil (ECD) do cliente: receita, deduções e CMV por mês, para conferir a base recebida e a margem."""
+        from simulador import documentos
+
+        def msg(r):
+            if not r["meses"]:
+                return "Nenhuma conta de receita de vendas ou CMV reconhecida no balancete."
+            t_ = r["totais"]
+            return (f"{len(r['meses'])} mês(es) ({mes_txt(r['meses'][0])} a {mes_txt(r['meses'][-1])}), {r['contas']} contas: receita de "
+                    f"vendas {fmt_rs(t_.get('receita', 0))}, CMV {fmt_rs(t_.get('cmv', 0))}.")
+        self._complemento("Balancete contábil (ECD)…", "Planilhas (*.xlsx *.xls *.csv)", documentos.importar_balancete, msg)
 
     def _processado_atual(self):
         pr = (self.proj or {}).get("processado")

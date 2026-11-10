@@ -1514,6 +1514,45 @@
           "CST"
         ],
         "conteudo": "numero"
+      },
+      "situacao_doc": {
+        "modelo": "Situação do documento",
+        "obrigatorio": false,
+        "tipo": "código (SPED COD_SIT)",
+        "exemplo": "00",
+        "descricao": "Situação da nota (SPED COD_SIT / CODSITDOC): 00 regular; 02 cancelada, 03 cancelada extemporânea, 04 denegada e 05 inutilizada ficam FORA da análise",
+        "aliases": [
+          "CODSITDOC",
+          "COD_SIT",
+          "COD SIT",
+          "SITUACAO DOCUMENTO",
+          "SITUAÇÃO DO DOCUMENTO"
+        ],
+        "palavras": [
+          [
+            "CODSITDOC"
+          ],
+          [
+            "COD",
+            "SIT"
+          ],
+          [
+            "SITUACAO",
+            "DOC"
+          ],
+          [
+            "SIT",
+            "DOC"
+          ]
+        ],
+        "excluir": [
+          "NF",
+          "IPI",
+          "PIS",
+          "COFINS",
+          "ICMS",
+          "TRIB"
+        ]
       }
     }
   },

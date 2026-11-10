@@ -9,7 +9,8 @@ import xlsxwriter
 from xlsxwriter.utility import xl_col_to_name, xl_rowcol_to_cell
 
 from . import banco
-from .analises import DISCLAIMER_ELASTICIDADE, EFEITOS, ano_comparacao, ponte_margem, separa_categoria, share_categorias
+from .analises import (BASES_ANO, DISCLAIMER_ELASTICIDADE, EFEITOS, LINHAS_ANO, ano_comparacao, ponte_margem, quadro_por_ano,
+                       separa_categoria, share_categorias)
 from .config import Configuracao
 from .exportacao import tabela
 
@@ -321,6 +322,88 @@ def _memoria_calculo(wb, con, cfg: Configuracao, fmt: dict) -> None:
     ws.freeze_panes(h + 1, 2)
 
 
+def _base_por_ano(wb, con, fmt: dict) -> None:
+    """Receita e margem por ano antes do cruzamento (contabilidade do cliente e notas recebidas) e da base simulada, com fórmulas."""
+    bpa = banco.ler(con, "SELECT * FROM base_por_ano")
+    if bpa.empty:
+        return
+    ws = wb.add_worksheet("Base por ano")
+    ws.write(0, 0, "Base recebida x base utilizada, por ano – receita, deduções, CMV e margem bruta", fmt["tit"])
+    ws.write(1, 0, "Contábil = balancete (ECD) do cliente: margem bruta ANTES do cruzamento com as entradas. Notas = vendas recebidas (sem "
+                   "canceladas e sem CFOP que não é venda; sem custo). Base simulada = vendas com custo apurado. Valores com sinal.", fmt["sub"])
+    ws.set_column(0, 0, 40); ws.set_column(1, 8, 18)
+    lin = 3
+    linha_de = {}
+    for ano, q in quadro_por_ano(bpa).items():
+        ws.write(lin, 0, f"Ano {ano}", fmt["sec"]); lin += 1
+        cab = ["Linha"] + [r for _, r in BASES_ANO] + ["Notas − contábil", "Notas ÷ contábil − 1", "Cobertura (simulada ÷ notas)"]
+        for j, c in enumerate(cab):
+            ws.write(lin, j, c, fmt["hd"])
+        lin += 1
+        ini = lin
+        for k, rot, _ in LINHAS_ANO:
+            linha_de[k] = lin
+            ws.write(lin, 0, rot, fmt["lin"] if rot.startswith(("(=)", "Receita bruta", "Margem")) else None)
+            lin += 1
+        for j, (b, _) in enumerate(BASES_ANO, 1):
+            col = lambda k, j=j: xl_rowcol_to_cell(linha_de[k], j)
+            for k, _, _ in LINHAS_ANO:
+                v = q.loc[k, b]
+                r = linha_de[k]
+                if k == "receita_liquida":
+                    if pd.notna(v):
+                        ws.write_formula(r, j, "=" + "+".join(col(x) for x in ("receita_bruta", "canceladas", "icms", "pis_cofins", "ipi",
+                                                                                    "outras_deducoes")), fmt["rs"], float(v))
+                elif k == "lucro_bruto":
+                    if pd.notna(v):
+                        ws.write_formula(r, j, f"={col('receita_liquida')}+{col('cmv')}", fmt["rs"], float(v))
+                elif k == "margem":
+                    if pd.notna(v):
+                        ws.write_formula(r, j, f"=IF({col('receita_bruta')}=0,0,{col('lucro_bruto')}/{col('receita_bruta')})", fmt["pct"], float(v))
+                elif pd.notna(v):
+                    ws.write(r, j, float(v), fmt["rs"])
+                elif k == "cmv" and b == "notas":
+                    ws.write(r, j, "sem custo antes do cruzamento")
+        cc, cn, cs = (xl_col_to_name(j) for j in (1, 2, 3))
+        for k, _, _ in LINHAS_ANO:
+            r = linha_de[k] + 1
+            if k in ("margem", "cmv", "lucro_bruto"):
+                continue
+            if pd.notna(q.loc[k, "contabil"]) and pd.notna(q.loc[k, "notas"]):
+                ws.write_formula(r - 1, 4, f"={cn}{r}-{cc}{r}", fmt["rs"])
+                ws.write_formula(r - 1, 5, f"=IF({cc}{r}=0,\"\",{cn}{r}/{cc}{r}-1)", fmt["pct"])
+            if pd.notna(q.loc[k, "simulada"]) and pd.notna(q.loc[k, "notas"]):
+                ws.write_formula(r - 1, 6, f"=IF({cn}{r}=0,\"\",{cs}{r}/{cn}{r})", fmt["pct"])
+        lin += 1
+        if q["contabil"].isna().all():
+            ws.write(lin, 0, "Sem balancete contábil no projeto: importe o balancete (ECD) no painel – botão “Balancete contábil (ECD)…”.", fmt["sub"])
+            lin += 2
+    # ---- mês a mês
+    m = bpa[bpa["base"].isin(["contabil", "vendas", "simulada"])].pivot_table(index="periodo", columns="base",
+                                                                              values=["receita_bruta", "cmv"], aggfunc="sum")
+    ws.write(lin, 0, "Mês a mês – receita bruta e CMV", fmt["sec"]); lin += 1
+    cab = ["Mês", "Receita contábil", "Receita notas (vendas)", "Notas − contábil", "Receita base simulada", "Cobertura",
+           "CMV contábil", "Margem bruta contábil (antes do cruzamento)", "CMV base simulada", "Margem bruta base simulada"]
+    for j, c in enumerate(cab):
+        ws.write(lin, j, c, fmt["hd"])
+    lin += 1
+    g = lambda col, base, per: float(m[(col, base)].get(per, np.nan)) if (col, base) in m.columns else np.nan
+    for per in m.index:
+        r = lin + 1
+        ws.write(lin, 0, per)
+        for j, v in ((1, g("receita_bruta", "contabil", per)), (2, g("receita_bruta", "vendas", per)), (4, g("receita_bruta", "simulada", per)),
+                     (6, g("cmv", "contabil", per)), (8, g("cmv", "simulada", per))):
+            if pd.notna(v):
+                ws.write(lin, j, v, fmt["rs"])
+        ws.write_formula(lin, 3, f"=IF(B{r}=\"\",\"\",C{r}-B{r})", fmt["rs"])
+        ws.write_formula(lin, 5, f"=IF(C{r}=0,\"\",E{r}/C{r})", fmt["pct"])
+        ws.write_formula(lin, 7, f"=IF(OR(B{r}=\"\",G{r}=\"\"),\"\",(B{r}-G{r})/B{r})", fmt["pct"])
+        ws.write_formula(lin, 9, f"=IF(E{r}=0,\"\",(E{r}-I{r})/E{r})", fmt["pct"])
+        lin += 1
+    ws.write(lin + 1, 0, "Margem bruta mensal simplificada = (receita − CMV) ÷ receita; o quadro anual acima desconta as deduções.", fmt["sub"])
+    ws.freeze_panes(3, 1)
+
+
 def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, cliente: str = "", politica: str = "") -> Path:
     cfg = cfg or Configuracao(); destino = Path(destino)
     destino.parent.mkdir(parents=True, exist_ok=True)
@@ -443,6 +526,10 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
                  f"Margem {a0}", f"Margem {a1}", f"Variação de preço p/ manter a margem {a1}", "% da receita no Imposto Seletivo"]]
         _escreve(wb, ws, df, lin + 1, fmt, f"Share de vendas por categoria ({a0}) – mantido constante em todos os anos da projeção")
         ws.set_column(1, 1, 48)
+
+    # ---- base por ano: contábil (ECD) x notas recebidas x base simulada
+    if banco.existe(con, "base_por_ano"):
+        _base_por_ano(wb, con, fmt)
 
     # ---- conciliação com o realizado (ano-base)
     if banco.existe(con, "conciliacao_base"):

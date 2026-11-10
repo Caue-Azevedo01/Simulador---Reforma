@@ -275,3 +275,18 @@ Os meses da base ficam na tabela `base_info`. O resultado também é aberto **po
 - O mês-base é único; o recomendado é rodar o ano-calendário completo.
 - As alíquotas do IS de 2027 são as da MP 1.399/2026 (sujeita a conversão em lei); de 2028 em diante, e a alíquota de referência, são hipóteses.
 - A tabela de regras dos anexos é uma base inicial (ver `05_modulo_beneficios.md`).
+
+## 12. Notas canceladas, itens importados do cliente e base contábil
+
+- **Notas canceladas:** campo opcional "Situação do documento" nas Saídas (CODSITDOC / COD_SIT do SPED). Situação 02 (cancelada),
+  03 (cancelada extemporânea), 04 (denegada) e 05 (inutilizada) fica fora da análise, qualquer que seja o CFOP; aparece no resumo
+  antes de processar e na conciliação ("(−) Notas canceladas, denegadas ou inutilizadas").
+- **Itens importados pelo cliente** (painel: "Itens importados (IS)…"): planilha com o código do item (a coluna que mais casa com as
+  Saídas). No Imposto Seletivo, esses itens são 100% importados em todos os meses – o fator de ajuste do art. 8º (bebidas 1,45)
+  incide sobre toda a compra; os demais seguem a parcela pela origem do CST do ICMS.
+- **Balancete contábil (ECD)** (painel: "Balancete contábil (ECD)…"): período, conta, descrição, tipo (sintética/analítica), débito e
+  crédito. Por mês: receita de venda/revenda de mercadorias, deduções (ICMS, PIS/COFINS, cancelamentos e devoluções, outras) e CMV,
+  pela descrição da conta e das sintéticas acima dela (no mesmo mês – o plano de contas pode mudar no ano).
+- **Base por ano** (tabela `base_por_ano`, aba "Base por ano" com fórmulas e slide de premissa): contábil (margem bruta ANTES do
+  cruzamento com as entradas) × vendas recebidas pelas notas (sem canceladas e sem o que não é venda; sem CMV) × base simulada
+  (vendas com custo), com a diferença notas × contábil e a cobertura da base simulada, por ano e mês a mês.

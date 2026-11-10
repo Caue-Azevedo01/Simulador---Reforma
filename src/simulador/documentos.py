@@ -314,6 +314,7 @@ def resumo_meses(pasta: Path | str, doc_ids: list[int] | None = None, tipos: tup
 
 # ---------------- natureza das Saídas pelo CFOP (o que é venda entra na simulação)
 NATUREZA_SEM_CFOP = "CFOP não informado"
+NATUREZA_CANCELADA = "Nota cancelada / denegada / inutilizada"
 
 
 def natureza_cfops(cfops, cfg=None, informados: dict[str, int] | None = None) -> pd.DataFrame:
@@ -374,19 +375,172 @@ def resumo_vendas(pasta: Path | str, doc_ids: list[int] | None = None, cfg=None)
     if not caminho_dados(pasta).exists():
         return pd.DataFrame(columns=cols)
     filtro = "" if doc_ids is None else f" WHERE doc_id IN ({','.join(str(int(x)) for x in doc_ids) or 'NULL'})"
+    canc = "(" + ",".join("'" + c + "'" for c in banco.SITUACOES_FORA) + ")"
     con = conectar(pasta)
     try:
-        r = banco.ler(con, f"""SELECT COALESCE(periodo, '') AS periodo, COALESCE(cfop, '') AS cfop, COUNT(*) AS linhas,
+        r = banco.ler(con, f"""SELECT COALESCE(periodo, '') AS periodo, COALESCE(cfop, '') AS cfop,
+                                      CASE WHEN COALESCE(cod_sit, '') IN {canc} THEN 1 ELSE 0 END AS cancelada, COUNT(*) AS linhas,
                                       SUM(receita_bruta) AS receita_bruta, SUM(icms) AS icms, SUM(pis_cofins) AS pis_cofins, SUM(ipi) AS ipi
-                               FROM saidas{filtro} GROUP BY 1, 2 ORDER BY 1, 2""")
+                               FROM saidas{filtro} GROUP BY 1, 2, 3 ORDER BY 1, 2, 3""")
         inf = {c: int(s) for c, s in con.execute("SELECT cfop, simular FROM cfops_projeto").fetchall()}
     finally:
         con.close()
     nat = natureza_cfops(r["cfop"], cfg, inf)
-    return r.merge(nat, on="cfop", how="left")[cols]
+    r = r.merge(nat, on="cfop", how="left")
+    c = r["cancelada"] == 1                  # nota cancelada/denegada/inutilizada: fora sempre, qualquer que seja o CFOP
+    r.loc[c, "natureza"] = NATUREZA_CANCELADA
+    r.loc[c, "simular"] = 0
+    r.loc[c, "descricao"] = "Situação do documento 02 a 05 (cancelada, cancelada extemporânea, denegada ou inutilizada)"
+    r.loc[c, "origem"] = "situação do documento"
+    return r[cols + ["cancelada"]]
 
 
 def cfops_fora(pasta: Path | str, doc_ids: list[int] | None = None, cfg=None) -> list[str]:
     """CFOPs das Saídas em uso que não entram na simulação (não são venda, pela regra ou pela escolha do usuário)."""
     r = resumo_vendas(pasta, doc_ids, cfg)
+    r = r[r["cancelada"] == 0]                 # as canceladas saem pela situação do documento, não pelo CFOP
     return sorted(r.loc[r["simular"] == 0, "cfop"].unique().tolist())
+
+
+# ---------------- complementos do projeto: itens importados pelo cliente e balancete contábil (ECD)
+def _ler_planilha(arquivo: Path | str) -> pd.DataFrame:
+    arquivo = Path(arquivo)
+    if arquivo.suffix.lower() in (".csv", ".txt"):
+        return pd.read_csv(arquivo, sep=None, engine="python", dtype=str, encoding_errors="replace")
+    return pd.read_excel(arquivo, dtype=object)
+
+
+def importar_itens_importados(pasta: Path | str, arquivo: Path | str) -> dict:
+    """Lista de itens que o próprio cliente importa (ex.: "Vendas 2025 de Itens de Importação.xlsx"). A coluna do código é a que mais
+    casa com os itens das Saídas; descrição e valor de venda, se houver. Substitui a lista anterior. No IS, esses itens são 100%
+    importados (fator de ajuste do art. 8º sobre toda a compra)."""
+    from .leitura import chave, numero
+    df = _ler_planilha(arquivo)
+    con = conectar(pasta)
+    try:
+        vendidos = {r[0] for r in con.execute("SELECT DISTINCT item FROM saidas")}
+        melhor, n_melhor = None, 0
+        for c in df.columns:
+            v = df[c].dropna().map(chave)
+            n = int(v.isin(vendidos).sum())
+            if n > n_melhor:
+                melhor, n_melhor = c, n
+        if melhor is None:
+            raise ValueError("nenhuma coluna da planilha tem códigos de item que existam nas Saídas do projeto")
+        cols = [str(c) for c in df.columns]
+        desc = next((c for c in df.columns if c != melhor and df[c].dtype == object and df[c].astype(str).str.len().median() > 12), None)
+        val = next((c for c in df.columns if any(p in str(c).upper() for p in ("VENDA", "RECEITA", "FATUR", "VALOR"))), None)
+        it = pd.DataFrame({"item": df[melhor].map(chave), "descricao": df[desc].astype(str).str.strip() if desc is not None else "",
+                           "receita": numero(df[val]) if val is not None else 0.0})
+        it = it[it["item"] != ""].groupby("item", as_index=False).agg(descricao=("descricao", "first"), receita=("receita", "sum"))
+        it["arquivo"] = str(arquivo); it["importado_em"] = datetime.now().isoformat(timespec="seconds")
+        con.execute("DELETE FROM itens_importados")
+        banco.gravar(con, "itens_importados", it)
+        con.commit()
+        casados = int(it["item"].isin(vendidos).sum())
+    finally:
+        con.close()
+    return dict(itens=len(it), casados=casados, coluna_item=str(melhor), colunas=cols)
+
+
+def itens_importados(pasta: Path | str) -> pd.DataFrame:
+    if not caminho_dados(pasta).exists():
+        return pd.DataFrame(columns=["item", "descricao", "receita", "arquivo", "importado_em"])
+    con = conectar(pasta)
+    try:
+        return banco.ler(con, "SELECT * FROM itens_importados ORDER BY receita DESC")
+    finally:
+        con.close()
+
+
+GRUPOS_CONTABEIS = {"receita": "Receita bruta de vendas", "icms": "(−) ICMS sobre vendas", "pis_cofins": "(−) PIS/COFINS sobre vendas",
+                    "canceladas": "(−) Vendas canceladas e devoluções", "outras_deducoes": "(−) Outras deduções", "cmv": "(−) CMV"}
+
+
+def classificar_contas(df: pd.DataFrame) -> pd.Series:
+    """Grupo de cada conta do balancete, pela descrição e pelas contas sintéticas acima dela (prefixo do código, sem os zeros à
+    direita), no mesmo período (o plano de contas pode mudar no ano): receita de venda/revenda de mercadorias; deduções (ICMS,
+    PIS/COFINS, cancelamentos/devoluções, outras); CMV."""
+    grupo = pd.Series("", index=df.index, dtype=object)
+    for _, g in df.groupby(df["periodo"].fillna(""), sort=False):
+        cod = g["conta"].astype(str)
+        desc = g["descricao"].astype(str).str.upper()
+        sint = g[g["tipo"].astype(str).str.upper().str.startswith("S")].drop_duplicates("conta")
+        pref = [(str(c).rstrip("0") or str(c), str(d).upper()) for c, d in zip(sint["conta"], sint["descricao"])]
+        cache = {}
+        for ix, c, d in zip(g.index, cod, desc):
+            if c not in cache:
+                cache[c] = " | ".join(dd for k, dd in pref if c.startswith(k) and c != k.ljust(len(c), "0") and c != k)
+            acima = cache[c]
+            if ("CANCEL" in d or "DEVOL" in d) and "VENDA" in d:
+                grupo[ix] = "canceladas"
+            elif "DEDU" in acima or "IMPOSTOS INCIDENTES" in acima:
+                grupo[ix] = "icms" if "ICMS" in d else ("pis_cofins" if ("PIS" in d or "COFINS" in d) else "outras_deducoes")
+            elif ("CUSTO" in acima and "MERCADORIA" in acima) or "CMV" in acima or ("CUSTO" in d and "MERCADORIA" in d):
+                grupo[ix] = "cmv"
+            elif "RECEITA" in d and ("REVENDA" in d or "VENDA DE MERC" in d or "VENDAS DE MERC" in d or "MERCADORIA" in d):
+                grupo[ix] = "receita"
+    return grupo
+
+
+def importar_balancete(pasta: Path | str, arquivo: Path | str) -> dict:
+    """Balancete contábil mensal (ECD I150/I155: período, conta, descrição, tipo, débito, crédito). Guarda, por mês, receita de
+    venda de mercadorias, deduções e CMV (tabela contabil_mensal) para conferir a base recebida com a contabilidade do cliente."""
+    df = _ler_planilha(arquivo)
+    up = {c: str(c).upper() for c in df.columns}
+    acha = lambda *ps, fora=(): next((c for c, u in up.items() if all(p in u for p in ps) and not any(f in u for f in fora)), None)
+    col = dict(periodo=acha("PER") or acha("DATA"), conta=acha("CONTA", fora=("DESC", "NAT", "TIPO", "NÍVEL", "NIVEL")),
+               descricao=acha("DESC"), tipo=acha("TIPO"), debito=acha("DÉB") or acha("DEB"), credito=acha("CRÉD") or acha("CRED"))
+    falta = [k for k, v in col.items() if v is None]
+    if falta:
+        raise ValueError("colunas não encontradas no balancete: " + ", ".join(falta))
+    from .leitura import numero
+    b = pd.DataFrame({k: df[v] for k, v in col.items()})
+    b["tipo"] = b["tipo"].astype(str)
+    b["conta"] = b["conta"].astype(str).str.replace(r"\.0$", "", regex=True).str.replace(r"\D", "", regex=True)
+    per = pd.to_datetime(b["periodo"], errors="coerce", dayfirst=True)
+    b["periodo"] = per.dt.strftime("%Y-%m")
+    b["grupo"] = classificar_contas(b)
+    a = b[(b["grupo"] != "") & b["tipo"].str.upper().str.startswith("A") & b["periodo"].notna()].copy()
+    deb, cred = numero(a["debito"]), numero(a["credito"])
+    a["valor"] = (cred - deb).where(a["grupo"] == "receita", deb - cred)       # movimento do mês (receita a crédito; o resto a débito)
+    a["arquivo"] = str(arquivo)
+    out = a[["periodo", "grupo", "conta", "descricao", "valor", "arquivo"]]
+    con = conectar(pasta)
+    try:
+        con.execute("DELETE FROM contabil_mensal")
+        banco.gravar(con, "contabil_mensal", out)
+        con.commit()
+    finally:
+        con.close()
+    g = out.groupby("grupo")["valor"].sum()
+    return dict(meses=sorted(out["periodo"].unique().tolist()), contas=int(out["conta"].nunique()), totais=g.to_dict())
+
+
+def contabil_mensal(pasta: Path | str) -> pd.DataFrame:
+    if not caminho_dados(pasta).exists():
+        return pd.DataFrame(columns=["periodo", "grupo", "conta", "descricao", "valor", "arquivo"])
+    con = conectar(pasta)
+    try:
+        return banco.ler(con, "SELECT * FROM contabil_mensal ORDER BY periodo, grupo, conta")
+    finally:
+        con.close()
+
+
+def complementos_assinatura(pasta: Path | str) -> dict:
+    """O que dos complementos muda o resultado (para o painel saber que precisa processar de novo)."""
+    if not caminho_dados(pasta).exists():
+        return {}
+    con = conectar(pasta)
+    try:
+        imp = [r[0] for r in con.execute("SELECT item FROM itens_importados ORDER BY item")]
+        ctb = con.execute("SELECT COUNT(*), ROUND(SUM(valor), 2) FROM contabil_mensal").fetchone()
+    finally:
+        con.close()
+    out = {}
+    if imp:
+        import hashlib
+        out["itens_importados"] = [len(imp), hashlib.sha1("|".join(imp).encode()).hexdigest()[:12]]
+    if ctb and ctb[0]:
+        out["contabil"] = list(ctb)
+    return out

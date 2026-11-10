@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS entradas (
     uf TEXT, vl_contabil REAL, cst_icms TEXT, aliq_icms REAL, icms_st REAL);
 CREATE TABLE IF NOT EXISTS saidas (
     id INTEGER PRIMARY KEY, loja TEXT, cnpj TEXT, periodo TEXT, uf TEXT, item TEXT, descricao TEXT, ncm TEXT, cfop TEXT, quantidade REAL,
-    receita_bruta REAL, icms REAL, ipi REAL, pis_cofins REAL, valor_liquido REAL, arquivo TEXT);
+    receita_bruta REAL, icms REAL, ipi REAL, pis_cofins REAL, valor_liquido REAL, arquivo TEXT, cod_sit TEXT);
 CREATE TABLE IF NOT EXISTS cadastro (
     item TEXT PRIMARY KEY, descricao TEXT, ncm TEXT, cst TEXT, cclasstrib TEXT,
     reducao_informada TEXT, base_legal TEXT, ean TEXT);
@@ -46,6 +46,10 @@ CREATE TABLE IF NOT EXISTS lojas_uf (
     loja TEXT PRIMARY KEY, uf TEXT, origem TEXT, atualizado_em TEXT);
 CREATE TABLE IF NOT EXISTS cfops_projeto (
     cfop TEXT PRIMARY KEY, simular INTEGER, atualizado_em TEXT);
+CREATE TABLE IF NOT EXISTS itens_importados (
+    item TEXT PRIMARY KEY, descricao TEXT, receita REAL, arquivo TEXT, importado_em TEXT);
+CREATE TABLE IF NOT EXISTS contabil_mensal (
+    periodo TEXT, grupo TEXT, conta TEXT, descricao TEXT, valor REAL, arquivo TEXT);
 """
 ESQUEMA = ESQUEMA_CONTROLE + ESQUEMA_BASE
 INDICES = [
@@ -57,6 +61,7 @@ INDICES = [
     "CREATE INDEX IF NOT EXISTS ix_entradas_doc ON entradas(doc_id)",
 ]
 TABELAS_BASE = ("entradas", "saidas", "cadastro")
+SITUACOES_FORA = ("02", "03", "04", "05")      # SPED COD_SIT: cancelada, cancelada extemporânea, denegada, inutilizada
 
 
 def conectar(caminho: Path | str = BANCO_PADRAO, base: bool = True) -> sqlite3.Connection:
@@ -75,7 +80,7 @@ def conectar(caminho: Path | str = BANCO_PADRAO, base: bool = True) -> sqlite3.C
     # bancos criados por versões anteriores: acrescenta as colunas novas
     novas = {"entradas": {"cnpj": "TEXT", "periodo": "TEXT", "uf": "TEXT", "vl_contabil": "REAL", "cst_icms": "TEXT",
                           "aliq_icms": "REAL", "icms_st": "REAL", "doc_id": "INTEGER"},
-             "saidas": {"cnpj": "TEXT", "periodo": "TEXT", "doc_id": "INTEGER"},
+             "saidas": {"cnpj": "TEXT", "periodo": "TEXT", "doc_id": "INTEGER", "cod_sit": "TEXT"},
              "cadastro": {"doc_id": "INTEGER"},
              "documentos": {"valor": "REAL", "periodo_ini": "TEXT", "periodo_fim": "TEXT"}}
     for tabela, colunas in novas.items():
@@ -185,15 +190,18 @@ def anexar_dados(con: sqlite3.Connection, dados: Path | str, doc_ids: list[int] 
     # itens excluídos da simulação pelo usuário (linhas indevidas): somem das Saídas; saidas_todas guarda todas (atualização parcial)
     excl = "item NOT IN (SELECT item FROM d.itens_excluidos WHERE ativo = 1)" if tem("itens_excluidos") else ""
     fora = ("COALESCE(cfop, '') NOT IN (" + ",".join("'" + str(c).replace("'", "") + "'" for c in cfops_fora) + ")") if cfops_fora else ""
+    # notas canceladas, denegadas ou inutilizadas (situação do documento) nunca entram
+    tem_sit = any(r[1] == "cod_sit" for r in con.execute("PRAGMA d.table_info(saidas)"))
+    cancel = ("COALESCE(cod_sit, '') NOT IN (" + ",".join("'" + c + "'" for c in SITUACOES_FORA) + ")") if tem_sit else ""
     for t in TABELAS_BASE:
         cond = [c for c in (docs, meses if t == "saidas" else "") if c]
         if t == "saidas":
             con.execute("CREATE TEMP VIEW saidas_importadas AS SELECT * FROM d.saidas" + (" WHERE " + " AND ".join(cond) if cond else ""))
-            cond += [fora] if fora else []
+            cond += [c for c in (fora, cancel) if c]
             con.execute("CREATE TEMP VIEW saidas_todas AS SELECT * FROM d.saidas" + (" WHERE " + " AND ".join(cond) if cond else ""))
         if t in ("saidas", "cadastro"):
             cond += [excl] if excl else []
         con.execute(f"CREATE TEMP VIEW {t} AS SELECT * FROM d.{t}" + (" WHERE " + " AND ".join(cond) if cond else ""))
-    for t in ("revisoes", "lojas_uf", "itens_excluidos"):     # revisões do usuário, UF de cada loja e itens excluídos
+    for t in ("revisoes", "lojas_uf", "itens_excluidos", "itens_importados", "contabil_mensal"):   # complementos do projeto
         if con.execute("SELECT 1 FROM d.sqlite_master WHERE type = 'table' AND name = ?", (t,)).fetchone():
             con.execute(f"CREATE TEMP VIEW {t} AS SELECT * FROM d.{t}")

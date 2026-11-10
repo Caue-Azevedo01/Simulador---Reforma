@@ -153,8 +153,13 @@ def padronizar_saidas(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
                         "uf": _col(df, "uf").astype(str).str.strip().str.upper().replace("NAN", ""),
                         "item": _col(df, "item").map(chave), "descricao": _col(df, "descricao").astype(str).str.strip().str.upper(),
                         "ncm": _ncm(_col(df, "ncm")), "cfop": _col(df, "cfop").map(chave), "quantidade": numero(_col(df, "quantidade")),
-                        "receita_bruta": rb, "icms": icms, "ipi": ipi, "pis_cofins": pc, "valor_liquido": vliq})
+                        "receita_bruta": rb, "icms": icms, "ipi": ipi, "pis_cofins": pc, "valor_liquido": vliq,
+                        "cod_sit": _col(df, "situacao_doc").map(chave).map(lambda c: c.zfill(2) if c.isdigit() else c)})
     out = out[(out["item"] != "") & (out["receita_bruta"] != 0)]
+    canc = out["cod_sit"].isin(["02", "03", "04", "05"])
+    if canc.any():
+        avisos.append(f"{_br(canc.sum(), 0)} linhas de notas canceladas/denegadas/inutilizadas (situação do documento 02 a 05), "
+                      f"R$ {_br(out.loc[canc, 'receita_bruta'].sum(), 2)} – ficam fora da análise")
     dig = out["cfop"].astype(str).str[:1]
     fora = (dig != "") & ~dig.isin(["5", "6", "7"])
     if fora.any():   # relatório fiscal com entradas e saídas juntas (ex.: livro do RMS): só as saídas entram

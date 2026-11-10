@@ -93,3 +93,37 @@ def share_categorias(agg: pd.DataFrame, a0: int, a1: int) -> pd.DataFrame:
     out = out.sort_values("receita_bruta", ascending=False)
     out["share_acumulado"] = out["share"].cumsum()
     return out.reset_index().rename(columns={"index": "chave"})
+
+
+BASES_ANO = [("contabil", "Contábil (balancete ECD)"), ("notas", "Vendas recebidas (notas)"), ("simulada", "Base simulada (com custo)")]
+LINHAS_ANO = [("receita_bruta", "Receita bruta de vendas", 1), ("canceladas", "(−) Vendas canceladas e devoluções", -1),
+              ("icms", "(−) ICMS sobre vendas", -1), ("pis_cofins", "(−) PIS/COFINS sobre vendas", -1), ("ipi", "(−) IPI sobre vendas", -1),
+              ("outras_deducoes", "(−) Outras deduções", -1), ("receita_liquida", "(=) Receita líquida", 0), ("cmv", "(−) CMV", -1),
+              ("lucro_bruto", "(=) Lucro bruto", 0), ("margem", "Margem bruta (% receita bruta)", 0)]
+
+
+def quadro_por_ano(bpa: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    """{ano: quadro linha × base} com valores com sinal (deduções negativas); receita líquida, lucro e margem calculados.
+    Notas: a receita bruta inclui as canceladas (que aparecem como dedução), como na contabilidade."""
+    out = {}
+    for ano, g in bpa.groupby("ano"):
+        s = g.groupby("base")[["receita_bruta", "icms", "pis_cofins", "ipi", "canceladas", "outras_deducoes", "cmv"]].sum(min_count=1)
+        q = pd.DataFrame(index=[k for k, _, _ in LINHAS_ANO], columns=[b for b, _ in BASES_ANO], dtype=float)
+        canc_n = float(s.loc["canceladas_notas", "canceladas"]) if "canceladas_notas" in s.index else 0.0
+        for base, src in (("contabil", "contabil"), ("notas", "vendas"), ("simulada", "simulada")):
+            if src not in s.index:
+                continue
+            r = s.loc[src]
+            for k, _, sinal in LINHAS_ANO:
+                if sinal and k in r.index and pd.notna(r[k]):
+                    q.loc[k, base] = sinal * float(r[k])
+            if base == "notas":
+                q.loc["receita_bruta", base] = float(r["receita_bruta"]) + canc_n
+                q.loc["canceladas", base] = -canc_n
+                q.loc["cmv", base] = np.nan                         # sem custo antes do cruzamento com as entradas
+            q.loc["receita_liquida", base] = q.loc[["receita_bruta", "canceladas", "icms", "pis_cofins", "ipi", "outras_deducoes"], base].sum()
+            if pd.notna(q.loc["cmv", base]):
+                q.loc["lucro_bruto", base] = q.loc["receita_liquida", base] + q.loc["cmv", base]
+                q.loc["margem", base] = q.loc["lucro_bruto", base] / q.loc["receita_bruta", base] if q.loc["receita_bruta", base] else np.nan
+        out[str(ano)] = q
+    return out

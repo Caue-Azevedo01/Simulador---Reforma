@@ -21,7 +21,8 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Pt
 
 from . import banco
-from .analises import DISCLAIMER_ELASTICIDADE, EFEITOS, ano_comparacao, ponte_margem, separa_categoria, share_categorias
+from .analises import (BASES_ANO, DISCLAIMER_ELASTICIDADE, EFEITOS, LINHAS_ANO, ano_comparacao, ponte_margem, quadro_por_ano,
+                       separa_categoria, share_categorias)
 from .beneficios import SITUACOES_OK
 from .config import Configuracao
 
@@ -349,7 +350,8 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
              lin, [2.25, 1.45, 0.7, 0.6, 0.85, 0.75, 0.75, 1.05], size=10 if len(lin) <= 6 else 9)
     regras = [("Início", "02/02/2027 (noventena). Em janeiro de 2027 não há IS e o IPI desses produtos continua."),
               ("Base no modelo", "custo de compra: o IS é pago pelo fabricante ou importador e chega embutido no preço, sem crédito."),
-              ("Importados", "bebidas × 1,45 (art. 8º) na parcela das compras do item de origem estrangeira (CST 1, 2, 6, 7), mês a mês."),
+              ("Importados", "bebidas × 1,45 (art. 8º): itens da lista de importados do cliente = 100%; demais, parcela das compras "
+                             "de origem estrangeira (CST 1, 2, 6, 7), mês a mês."),
               ("2028 em diante", "alíquotas de 2027 mantidas por hipótese, até a lei (projeto até 31/05/2027)."),
               ("Cigarros", "66,7% sobre 15% do preço de varejo + R$ 3,50 por maço (vintena).")]
     for i, (t_, x_) in enumerate(regras):
@@ -487,6 +489,46 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         d.leitura(s, min(2.1 + 0.33 * (n + 1), 6.2), txt + (f"A base simulada é igual à DRE de {a0} do simulador em todas as linhas (diferença zero); "
                   if ok_dif else f"ATENÇÃO: a base simulada difere da DRE de {a0} do simulador – ver aba “Conciliação realizado”; ") +
                   "CMV e lucro bruto só existem para as vendas com custo apurado. Detalhe por CFOP na aba “Conciliação realizado”.")
+
+    # ---------------------------------------------------------------- base por ano: contábil x notas recebidas x base simulada
+    if banco.existe(con, "base_por_ano"):
+        bpa = banco.ler(con, "SELECT * FROM base_por_ano")
+        for ano, q in quadro_por_ano(bpa).items():
+            if ano == "s/ data":
+                continue
+            tem_ctb = q["contabil"].notna().any()
+            bases = [(b, r) for b, r in BASES_ANO if b != "contabil" or tem_ctb]
+            fm = lambda k, v: "–" if pd.isna(v) else (pp(v) if k == "margem" else ("–" if abs(v * fator) < 0.05e6 else br(v * fator / 1e6)))
+            lin = []
+            for k, rot, _ in LINHAS_ANO:
+                if k in ("outras_deducoes", "ipi") and q.loc[k].fillna(0).abs().max() * fator < 0.05e6:
+                    continue
+                row = [rot] + [fm(k, q.loc[k, b]) for b, _ in bases]
+                if tem_ctb:
+                    a_, n_ = q.loc[k, "contabil"], q.loc[k, "notas"]
+                    row.append("–" if k == "margem" or pd.isna(a_) or pd.isna(n_) or not a_ else sg(n_ / a_ - 1))
+                lin.append(row)
+            cab = [f"R$ mi ({un_txt}) – {ano}"] + [r for _, r in bases] + (["Notas x contábil"] if tem_ctb else [])
+            larg = [3.9] + [2.15] * len(bases) + ([1.6] if tem_ctb else [])
+            esc = 12.1 / sum(larg); larg = [l_ * esc for l_ in larg]
+            mg_c, mg_s = q.loc["margem", "contabil"], q.loc["margem", "simulada"]
+            rec_n, rec_c = q.loc["receita_bruta", "notas"], q.loc["receita_bruta", "contabil"]
+            s = d.slide("Premissas da simulação", f"Base {ano}: receita e margem antes e depois do cruzamento com as entradas",
+                        ("Contábil = balancete (ECD) do cliente; notas = vendas recebidas (sem canceladas e sem o que não é venda); base simulada = "
+                         "vendas com custo") if tem_ctb else "Notas = vendas recebidas (sem canceladas e sem o que não é venda); base simulada = vendas com custo")
+            d.tabela(s, 0.6, 1.9, 12.1, 0.36 * (len(lin) + 1), cab, lin, larg, size=11,
+                     destaque=lambda i, lin=lin: lin[i][0].startswith(("(=)", "Receita bruta", "Margem")))
+            txt = []
+            if tem_ctb and pd.notna(rec_c) and rec_c:
+                txt.append(f"as notas recebidas somam {mi(rec_n * fator)} de receita bruta, {sg(rec_n / rec_c - 1)} frente à contabilidade "
+                           f"({mi(rec_c * fator)}).")
+            if pd.notna(mg_c):
+                txt.append(f"Margem bruta contábil (antes do cruzamento): {pp(mg_c)}; na base simulada: {pp(mg_s)}.")
+            elif not tem_ctb:
+                txt.append("importe o balancete contábil (ECD) no painel para comparar a receita e a margem com a contabilidade do cliente.")
+            txt.append(f"A base simulada cobre {pp(q.loc['receita_bruta', 'simulada'] / rec_n) if rec_n else '–'} da receita das notas. "
+                       "Mês a mês e fórmulas na aba “Base por ano”.")
+            d.leitura(s, min(2.1 + 0.36 * (len(lin) + 1), 6.0), " ".join(txt), "Leitura: ")
 
     # ---------------------------------------------------------------- resumo executivo
     s = d.slide("Resumo executivo", f"Lucro bruto de {mi(lb[a0])} em {a0} para {mi(lb[F])} em {F} ({sg(lb[F] / lb[a0] - 1)})",

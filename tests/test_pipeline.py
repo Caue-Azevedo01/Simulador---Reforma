@@ -654,3 +654,67 @@ def test_projecao_mes_a_mes_igual_a_base_inteira(tmp_path):
     x = agg.set_index(chave)[["linhas"] + SOMAS].sort_index()
     y = inteira.set_index(chave)[["linhas"] + SOMAS].sort_index()
     pd.testing.assert_frame_equal(x, y, check_dtype=False, rtol=1e-9, atol=1e-6)
+
+
+def test_canceladas_itens_importados_e_balancete(tmp_path):
+    """Notas canceladas (CODSITDOC 02) ficam fora; lista de itens importados do cliente = 100% importado no IS; balancete (ECD)
+    vira a coluna contábil da base por ano (receita, deduções, CMV e margem antes do cruzamento)."""
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador import documentos, tarefas
+    from simulador.analises import quadro_por_ano
+    from simulador.importacao import padronizar_saidas
+    # leitura da situação do documento
+    df = pd.DataFrame({"loja": ["1", "1"], "periodo": ["2025-12", "2025-12"], "item": ["A", "B"], "ncm": ["22030000"] * 2, "cfop": [5102, 5102],
+                       "quantidade": [1, 1], "vl_item": [10.0, 20.0], "icms": [0, 0], "pis": [0, 0], "cofins": [0, 0], "situacao_doc": [0, 2]})
+    out, avisos = padronizar_saidas(df)
+    assert list(out["cod_sit"]) == ["00", "02"] and any("canceladas" in a for a in avisos)
+    pasta = tmp_path / "proj"
+    pasta.mkdir()
+    _projeto_importado(pasta, gerar_ex(tmp_path / "originais"))
+    assert tarefas.processar(pasta) == 0
+    c = tarefas.abrir_resultado(pasta)
+    rb_base = banco.ler(c, "SELECT receita_bruta FROM resultado_agregado WHERE dimensao='total' AND ano=2025")["receita_bruta"][0]
+    c.close()
+    d = documentos.conectar(pasta)
+    d.execute("""INSERT INTO saidas(loja, cnpj, periodo, uf, item, descricao, ncm, cfop, quantidade, receita_bruta, icms, ipi, pis_cofins,
+                                    valor_liquido, arquivo, doc_id, cod_sit)
+                 SELECT loja, cnpj, periodo, uf, item, descricao, ncm, cfop, quantidade, receita_bruta, icms, ipi, pis_cofins, valor_liquido,
+                        arquivo, doc_id, '02' FROM saidas LIMIT 5""")
+    d.execute("UPDATE entradas SET cst_icms = '000'")
+    d.commit(); d.close()
+    r = documentos.resumo_vendas(pasta)
+    assert r.loc[r["cancelada"] == 1, "simular"].eq(0).all() and r["natureza"].eq(documentos.NATUREZA_CANCELADA).any()
+    assert documentos.cfops_fora(pasta) == []                  # canceladas saem pela situação, não pelo CFOP
+    # lista de itens importados do cliente (planilha com mês, código, descrição e venda)
+    lista = tmp_path / "importados.xlsx"
+    pd.DataFrame({"Mês": ["dez"], "Produto": [1006], "Descrição": ["1006- REFRIGERANTE IMPORTADO TESTE"], "R$ Real Venda": [100.0]}).to_excel(lista, index=False)
+    res = documentos.importar_itens_importados(pasta, lista)
+    assert res["itens"] == 1 and res["casados"] == 1 and res["coluna_item"] == "Produto"
+    # balancete contábil (ECD) de dezembro
+    bal = tmp_path / "balancete.xlsx"
+    pd.DataFrame({"Período": ["01/12/2025"] * 7, "Conta": ["31", "3101", "32", "3201", "3202", "33", "3301"],
+                  "Descrição Conta": ["RECEITAS", "RECEITA REVENDA DE MERCADORIAS", "DEDUCOES DA RECEITA BRUTA", "ICMS S/ VENDAS",
+                                      "PIS S/ VENDAS", "CUSTOS DAS MERCADORIAS VENDIDAS (CMV)", "CUSTOS DAS MERCADORIAS VENDIDAS"],
+                  "Tipo Conta": ["S", "A", "S", "A", "A", "S", "A"], "Vlr Débito": [0, 0, 0, 1000, 100, 0, 6000],
+                  "Vlr Crédito": [0, 10000, 0, 0, 0, 0, 0]}).to_excel(bal, index=False)
+    rb = documentos.importar_balancete(pasta, bal)
+    assert rb["meses"] == ["2025-12"] and rb["totais"]["receita"] == 10000 and rb["totais"]["cmv"] == 6000
+    assert tarefas.processar(pasta) == 0
+    c = tarefas.abrir_resultado(pasta)
+    assert banco.ler(c, "SELECT receita_bruta FROM resultado_agregado WHERE dimensao='total' AND ano=2025")["receita_bruta"][0] == pytest.approx(rb_base)
+    cc = banco.ler(c, "SELECT * FROM conciliacao_base").set_index("etapa")
+    assert cc.loc["(−) Notas canceladas, denegadas ou inutilizadas", "linhas"] == -5
+    sh = banco.ler(c, "SELECT * FROM importados_item WHERE item = '1006'")
+    assert sh["share"].tolist() == [1.0] and sh["origem"].iloc[0].startswith("lista")
+    cat = banco.ler(c, "SELECT imposto_seletivo, is_importado FROM resultado_agregado WHERE dimensao='categoria_is' "
+                       "AND chave='Bebidas Açucaradas' AND ano=2028").iloc[0]
+    assert cat["is_importado"] == pytest.approx((cat["imposto_seletivo"] - cat["is_importado"]) * 0.45)
+    q = quadro_por_ano(banco.ler(c, "SELECT * FROM base_por_ano"))["2025"]
+    c.close()
+    assert q.loc["receita_bruta", "contabil"] == 10000 and q.loc["margem", "contabil"] == pytest.approx((10000 - 1100 - 6000) / 10000)
+    assert q.loc["canceladas", "notas"] < 0 and np.isnan(q.loc["cmv", "notas"])
+    assert q.loc["receita_bruta", "simulada"] == pytest.approx(rb_base)
+    destino = tmp_path / "Rel.xlsx"
+    assert tarefas.exportar(pasta, destino, pptx=True) == 0
+    import openpyxl
+    assert "Base por ano" in openpyxl.load_workbook(destino, read_only=True).sheetnames

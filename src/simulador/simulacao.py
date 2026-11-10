@@ -72,6 +72,15 @@ def preparar_importados(con, cfg: Configuracao) -> None:
     ben = ben[ben["categoria_is"].isin(cats)].drop_duplicates("item") if len(ben) else ben
     sh = share_importado(con, cfg, ben["item"].tolist() if len(ben) else [])
     sh = sh.merge(ben, on="item", how="left") if len(sh) else sh.assign(categoria_is=pd.Series(dtype=object))
+    sh["origem"] = "CST do ICMS das compras"
+    if banco.existe(con, "itens_importados") and len(ben):       # lista do cliente: o próprio cliente importa o item
+        lista = set(banco.ler(con, "SELECT item FROM itens_importados")["item"].astype(str))
+        alvo = ben[ben["item"].astype(str).isin(lista)]
+        if len(alvo):
+            sh = sh[~sh["item"].astype(str).isin(set(alvo["item"].astype(str)))]
+            sh = pd.concat([sh, pd.DataFrame({"item": alvo["item"], "periodo": "", "compras": np.nan, "importado": np.nan, "share": 1.0,
+                                              "categoria_is": alvo["categoria_is"], "origem": "lista de itens importados do cliente"})],
+                           ignore_index=True)
     banco.gravar(con, "importados_item", sh, substituir=True)
 
 
@@ -138,7 +147,7 @@ def aplicar_importados(con, cfg: Configuracao, b: pd.DataFrame, recalcular: bool
     sub = b.loc[m, ["item", "periodo"]].fillna("")
     s = pd.Series(pd.MultiIndex.from_frame(sub).map(mes), index=sub.index)
     # item sem nenhuma compra com origem informada (ex.: código de item de outro sistema): parcela média da categoria do IS
-    ic = sh[sh["periodo"] == ""]
+    ic = sh[(sh["periodo"] == "") & sh["compras"].notna()] if "compras" in sh else sh[sh["periodo"] == ""]
     if "categoria_is" not in ic or ic["categoria_is"].isna().all():
         ic = ic.drop(columns="categoria_is", errors="ignore").merge(b.loc[m, ["item", "categoria_is"]].drop_duplicates("item"), on="item")
     g = ic.groupby("categoria_is")[["importado", "compras"]].sum()
@@ -302,6 +311,7 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
                                                        periodo_final=validos.max() if len(validos) else "", fator_dre=fator)]), substituir=True)
     banco.gravar(con, "dre", dre, substituir=True)
     banco.gravar(con, "conciliacao_base", conciliar_base(con, cfg, agg), substituir=True)
+    banco.gravar(con, "base_por_ano", base_por_ano(con), substituir=True)
     con.execute("CREATE INDEX IF NOT EXISTS ix_res_dim ON resultado_agregado(dimensao, ano)")
     banco.marcar_etapa(con, "3_resultado", "concluída", f"{n:,} linhas com custo × {len(params)} anos em {time.time() - t0:,.1f} s".replace(",", "."))
     if progresso: progresso(1.0, "Concluído")
@@ -384,9 +394,16 @@ def conciliar_base(con, cfg: Configuracao, agg: pd.DataFrame) -> pd.DataFrame:
     tot = lambda sql: banco.ler(con, sql).iloc[0].to_dict()
     orig = "saidas_importadas" if banco.existe(con, "saidas_importadas") else ("saidas_todas" if banco.existe(con, "saidas_todas") else "saidas")
     add("Saídas importadas (todos os CFOPs)", "Notas de saída dos documentos e meses em uso", tot(f"SELECT {soma} FROM {orig} s"))
+    tem_sit = orig == "saidas_importadas" and any(r[1] == "cod_sit" for r in con.execute("PRAGMA table_info(saidas_importadas)"))
+    canc = "(" + ",".join("'" + c + "'" for c in banco.SITUACOES_FORA) + ")"
+    if tem_sit:
+        cn = tot(f"SELECT {soma} FROM saidas_importadas s WHERE COALESCE(s.cod_sit, '') IN {canc}")
+        if cn["linhas"]:
+            add("(−) Notas canceladas, denegadas ou inutilizadas", "Situação do documento (CODSITDOC / COD_SIT) 02 a 05", cn, -1)
     if orig == "saidas_importadas":
         por = banco.ler(con, f"SELECT COALESCE(s.cfop, '') AS cfop, {soma} FROM saidas_importadas s "
-                             "WHERE s.id NOT IN (SELECT id FROM saidas_todas) GROUP BY 1")
+                             "WHERE s.id NOT IN (SELECT id FROM saidas_todas)"
+                             + (f" AND COALESCE(s.cod_sit, '') NOT IN {canc}" if tem_sit else "") + " GROUP BY 1")
         if len(por):
             nat = natureza_cfops(por["cfop"], cfg).set_index("cfop")["natureza"]
             por["natureza"] = por["cfop"].map(nat).fillna("Outras saídas").replace({"Venda": "CFOP de venda desmarcado no painel"})
@@ -412,6 +429,47 @@ def conciliar_base(con, cfg: Configuracao, agg: pd.DataFrame) -> pd.DataFrame:
     add(f"DRE {a0} do simulador", "Total da simulação no ano-base", sim)
     add("Diferença (deve ser zero)", "Base simulada − DRE do simulador", {k: base.get(k, 0) - sim[k] for k in CONC_COLS})
     return pd.DataFrame(lin)
+
+
+LINHAS_BASE_ANO = ["receita_bruta", "icms", "pis_cofins", "ipi", "canceladas", "outras_deducoes", "cmv"]
+
+
+def base_por_ano(con) -> pd.DataFrame:
+    """Por ano e mês: contabilidade do cliente (balancete ECD, se importado), vendas recebidas (notas de venda, sem canceladas e sem
+    CFOP que não é venda) e base simulada (vendas com custo). Os meses são os das vendas simuladas.
+
+    contábil: receita de revenda, ICMS, PIS/COFINS, cancelamentos/devoluções, outras deduções e CMV contábil (margem bruta ANTES do
+    cruzamento com as entradas); vendas recebidas: receita e tributos das notas (sem CMV – o custo só existe depois do cruzamento);
+    base simulada: receita, tributos e CMV das vendas com custo apurado.
+    """
+    canc = "(" + ",".join("'" + c + "'" for c in banco.SITUACOES_FORA) + ")"
+    tem_sit = banco.existe(con, "saidas_importadas") and any(r[1] == "cod_sit" for r in con.execute("PRAGMA table_info(saidas_importadas)"))
+    v = banco.ler(con, """SELECT COALESCE(s.periodo, '') AS periodo, SUM(s.receita_bruta) AS receita_bruta, SUM(s.icms) AS icms,
+                                 SUM(s.pis_cofins) AS pis_cofins, SUM(s.ipi) AS ipi FROM saidas s GROUP BY 1""").assign(base="vendas")
+    partes = [v]
+    if tem_sit:
+        c = banco.ler(con, f"""SELECT COALESCE(periodo, '') AS periodo, SUM(receita_bruta) AS canceladas FROM saidas_importadas
+                               WHERE COALESCE(cod_sit, '') IN {canc} GROUP BY 1""")
+        if len(c):
+            partes.append(c.assign(base="canceladas_notas"))
+    b = banco.ler(con, """SELECT COALESCE(s.periodo, '') AS periodo, SUM(s.receita_bruta) AS receita_bruta, SUM(s.icms) AS icms,
+                                 SUM(s.pis_cofins) AS pis_cofins, SUM(s.ipi) AS ipi, SUM(c.cliq + c.pcnc + c.ipi) AS cmv
+                          FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id WHERE c.com_custo = 1 GROUP BY 1""").assign(base="simulada")
+    partes.append(b)
+    meses = set(v["periodo"])
+    if banco.existe(con, "contabil_mensal"):
+        k = banco.ler(con, "SELECT periodo, grupo, SUM(valor) AS valor FROM contabil_mensal GROUP BY 1, 2")
+        k = k[k["periodo"].isin(meses)]
+        if len(k):
+            k = k.pivot_table(index="periodo", columns="grupo", values="valor", aggfunc="sum").reset_index()
+            k = k.rename(columns={"receita": "receita_bruta"})
+            partes.append(k.assign(base="contabil"))
+    out = pd.concat(partes, ignore_index=True)
+    for c in LINHAS_BASE_ANO:
+        if c not in out:
+            out[c] = np.nan
+    out["ano"] = out["periodo"].str[:4].where(out["periodo"].str.fullmatch(r"\d{4}-\d{2}"), "s/ data")
+    return out[["base", "ano", "periodo"] + LINHAS_BASE_ANO]
 
 
 def fator_dre(cfg: Configuracao, meses: int) -> float:
