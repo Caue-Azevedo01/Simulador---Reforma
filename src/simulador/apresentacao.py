@@ -284,9 +284,12 @@ def _ponte_grafico(d: "Deck", s, x, y, w, h, m0: float, efeitos: list[tuple[str,
             txt = pp(v) if k == 0 else (("+" if k == 1 else "−") + br(abs(v) * 100, 1) + " p.p.")
             dl.text_frame.text = txt
             dl.position = XL_LABEL_POSITION.INSIDE_END if k == 0 else XL_LABEL_POSITION.CENTER
+            fino = k > 0 and abs(v) < 0.04 * max(abs(m0), abs(m1), 1e-9)      # degrau fino: texto escuro, acima da barra
+            if fino:
+                dl.position = XL_LABEL_POSITION.INSIDE_BASE
             for p_ in dl.text_frame.paragraphs:
                 for r_ in p_.runs:
-                    r_.font.size = Pt(11); r_.font.bold = True; r_.font.color.rgb = WHITE
+                    r_.font.size = Pt(11); r_.font.bold = True; r_.font.color.rgb = INK if fino else WHITE
     return ch
 
 
@@ -632,22 +635,27 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
             d.leitura(s, 6.25, f"a receita bruta é a mesma (preço mantido). Em {F} saem o PIS/COFINS e o IPI e entram a CBS/IBS por fora; no CMV sai o IPI "
                                f"e entra o IS. O custo de compra líquido é constante por hipótese – a reconciliação com os créditos está no próximo slide.")
 
-    # ---------------------------------------------------------------- ponte da margem (empresa e grupos)
-    pt_ = ponte_margem(agg, "total", a0, F).iloc[0]
-    ef = [(rot, float(pt_[c + "_pp"])) for c, rot in EFEITOS if abs(float(pt_[c + "_pp"])) >= 0.0005]
-    s = d.slide("Resultados da simulação", f"Ponte da margem: {pp(pt_['margem_0'])} em {a0} para {pp(pt_['margem_1'])} em {F}",
-                "Efeito de cada mudança tributária, em pontos percentuais da receita bruta – preço ao consumidor mantido")
-    _ponte_grafico(d, s, 0.5, 1.85, 7.4, 4.95, float(pt_["margem_0"]), ef, float(pt_["margem_1"]), a0, F)
-    pgr = ponte_margem(agg, "grupo", a0, F).sort_values("receita_bruta", ascending=False)
-    cab_ = ["Grupo", f"Mg {a0}", "Alíquota", "IPI", "IS", f"Mg {F}"]
-    lin = [[curto(r_.chave, 18), pp(r_.margem_0), sg(r_.ef_aliquota_pp)[:-1], sg(r_.ef_ipi_pp)[:-1], sg(r_.ef_is_pp)[:-1], pp(r_.margem_1)]
-           for r_ in pgr.itertuples()]
-    d.tb(s, 8.1, 1.9, 4.7, 0.35, "Por grupo de cClassTrib (p.p.)", size=13, bold=True, color=NAVY)
-    d.tabela(s, 8.1, 2.3, 4.7, 0.42 * (len(lin) + 1), cab_, lin, [1.55, 0.65, 0.7, 0.55, 0.6, 0.65], size=10,
-             cores=lambda i, j: (RED if lin[i][j].startswith("−") else (GREEN if lin[i][j].startswith("+") else None)) if j in (2, 3, 4) else None)
-    d.tb(s, 8.1, min(2.45 + 0.42 * (len(lin) + 1), 5.6), 4.7, 1.3,
-         "Alíquota = PIS/COFINS sai e CBS/IBS entra sobre o mesmo preço: negativo = aumento de carga (alíquota padrão); positivo = redução "
-         "(alíquota zero e redução de 60%). IPI: fim do IPI no custo. IS: Imposto Seletivo sem crédito.", size=10, italic=True, color=MUTED)
+    # ---------------------------------------------------------------- ponte da margem (empresa e grupos): 2025 x 2027 e 2025 x 2033
+    anos_cmp = [F] + ([a1] if a1 != F else [])
+    for AF in anos_cmp:
+        pt_ = ponte_margem(agg, "total", a0, AF).iloc[0]
+        ef = [(rot, float(pt_[c + "_pp"])) for c, rot in EFEITOS if abs(float(pt_[c + "_pp"])) >= 0.0005]
+        s = d.slide("Resultados da simulação", f"Ponte da margem: {pp(pt_['margem_0'])} em {a0} para {pp(pt_['margem_1'])} em {AF}",
+                    "Efeito de cada mudança tributária, em pontos percentuais da receita bruta – preço ao consumidor mantido"
+                    + (" – ICMS extinto e IBS/CBS plenos" if AF == a1 and AF != F else ""))
+        _ponte_grafico(d, s, 0.5, 1.85, 7.4, 4.95, float(pt_["margem_0"]), ef, float(pt_["margem_1"]), a0, AF)
+        pgr = ponte_margem(agg, "grupo", a0, AF).sort_values("receita_bruta", ascending=False)
+        cab_ = ["Grupo", f"Mg {a0}", "Alíquota", "IPI", "IS", "ICMS e outros", f"Mg {AF}"]
+        lin = [[curto(r_.chave, 16), pp(r_.margem_0), sg(r_.ef_aliquota_pp)[:-1], sg(r_.ef_ipi_pp)[:-1], sg(r_.ef_is_pp)[:-1],
+                sg(r_.ef_icms_pp + r_.ef_outros_pp)[:-1], pp(r_.margem_1)] for r_ in pgr.itertuples()]
+        d.tb(s, 8.1, 1.9, 4.7, 0.35, f"Por grupo de cClassTrib (p.p.) – {a0} x {AF}", size=13, bold=True, color=NAVY)
+        d.tabela(s, 8.1, 2.3, 4.7, 0.42 * (len(lin) + 1), cab_, lin, [1.3, 0.58, 0.64, 0.5, 0.5, 0.6, 0.58], size=9,
+                 cores=lambda i, j, lin=lin: (RED if lin[i][j].startswith("−") else (GREEN if lin[i][j].startswith("+") else None))
+                 if j in (2, 3, 4, 5) else None)
+        d.tb(s, 8.1, min(2.45 + 0.42 * (len(lin) + 1), 5.4), 4.7, 1.5,
+             "Alíquota = PIS/COFINS sai e CBS/IBS entra sobre o mesmo preço: negativo = aumento de carga (alíquota padrão); positivo = redução "
+             "(alíquota zero e redução de 60%). IPI: fim do IPI no custo. IS: Imposto Seletivo sem crédito. ICMS e outros: transição do ICMS "
+             "(zero em 2027; em 2033, ICMS extinto).", size=10, italic=True, color=MUTED)
 
     # ---------------------------------------------------------------- disclaimer de elasticidade + share de vendas por categoria
     shc = share_categorias(agg, a0, F)
@@ -711,31 +719,33 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                  cores=lambda i, j: (RED if lin[i][4].startswith("−") else GREEN) if j == 4 else None)
         d.tb(s, 8.2, 6.5, 4.6, 0.45, "Abertura completa na aba “Margem por categoria” da planilha.", size=10, italic=True, color=MUTED)
 
-        # ------------------------------------------------------------ ponte por categoria (efeitos)
-        pc = ponte_margem(agg, "capitulo", a0, F).set_index("chave")
-        top10 = [c for c in b0.sort_values("receita_bruta", ascending=False).head(10).index if c in pc.index]
-        s = d.slide("Resultados por categoria", f"Margem {a0} x {F} por categoria: o que explica a variação",
-                    "Efeitos em pontos percentuais da receita bruta da categoria – 10 maiores categorias")
-        lin = []
-        rb_cat = float(pc["receita_bruta"].sum()) or 1.0          # share de vendas da categoria no total
-        for c in top10:
-            r_ = pc.loc[c]
-            lin.append([f"{c} – {curto(r_['descricao'], 28)}", mi(r_["receita_bruta"]), pp(r_["receita_bruta"] / rb_cat), pp(r_["margem_0"]),
-                        sg(r_["ef_aliquota_pp"])[:-1],
-                        sg(r_["ef_ipi_pp"])[:-1], sg(r_["ef_is_pp"])[:-1], sg(r_["ef_icms_pp"] + r_["ef_outros_pp"])[:-1], pp(r_["margem_1"]),
-                        sg(r_["variacao_margem_pp"])[:-1], r_["direcao"]])
-        d.tabela(s, 0.6, 1.9, 12.1, 0.4 * (len(lin) + 1), ["Categoria", f"Receita {a0}", "Share", f"Mg {a0}", "Alíquota", "IPI", "IS", "Outros",
-                                                          f"Mg {F}", "Δ p.p.", "Troca de alíquota"], lin,
-                 [3.35, 1.1, 0.7, 0.8, 0.9, 0.75, 0.75, 0.8, 0.8, 0.8, 1.35], size=10,
-                 cores=lambda i, j: (RED if lin[i][j].startswith(("−", "Aumento")) else (GREEN if lin[i][j].startswith(("+", "Redução")) else None))
-                 if j in (4, 5, 6, 7, 9, 10) else None)
-        d.leitura(s, min(2.1 + 0.4 * (len(lin) + 1), 6.0), "Alíquota = PIS/COFINS → CBS/IBS sobre o mesmo preço (aumento ou redução de carga); IPI = fim do IPI; "
-                  "IS = Imposto Seletivo sem crédito; Outros = ICMS e demais. Share = participação da categoria na receita bruta. "
-                  + "Sem elasticidade: preço, volume e share de vendas por categoria de {a0} mantidos (repasse em categorias elásticas tende a reduzir volume – ver slide de disclaimer).".format(a0=a0), "Leitura: ")
+        # ------------------------------------------------------------ ponte por categoria e subcategorias: 2025 x 2027 e 2025 x 2033
+        disc = ("Sem elasticidade: preço, volume e share de vendas por categoria de {a0} mantidos (repasse em categorias elásticas tende a "
+                "reduzir volume – ver slide de disclaimer).").format(a0=a0)
+        cor_pp = lambda v: RED if v.startswith(("−", "Aumento")) else (GREEN if v.startswith(("+", "Redução")) else None)
+        for AF in anos_cmp:
+            pc = ponte_margem(agg, "capitulo", a0, AF).set_index("chave")
+            top10 = [c for c in b0.sort_values("receita_bruta", ascending=False).head(10).index if c in pc.index]
+            rb_cat = float(pc["receita_bruta"].sum()) or 1.0          # share de vendas da categoria no total
+            s = d.slide("Resultados por categoria", f"Margem {a0} x {AF} por categoria: o que explica a variação",
+                        "Efeitos em pontos percentuais da receita bruta da categoria – 10 maiores categorias")
+            lin = []
+            for c in top10:
+                r_ = pc.loc[c]
+                lin.append([f"{c} – {curto(r_['descricao'], 28)}", mi(r_["receita_bruta"]), pp(r_["receita_bruta"] / rb_cat), pp(r_["margem_0"]),
+                            sg(r_["ef_aliquota_pp"])[:-1], sg(r_["ef_ipi_pp"])[:-1], sg(r_["ef_is_pp"])[:-1],
+                            sg(r_["ef_icms_pp"] + r_["ef_outros_pp"])[:-1], pp(r_["margem_1"]), sg(r_["variacao_margem_pp"])[:-1], r_["direcao"]])
+            d.tabela(s, 0.6, 1.9, 12.1, 0.4 * (len(lin) + 1), ["Categoria", f"Receita {a0}", "Share", f"Mg {a0}", "Alíquota", "IPI", "IS",
+                                                              "ICMS e outros", f"Mg {AF}", "Δ p.p.", "Troca de alíquota"], lin,
+                     [3.2, 1.1, 0.7, 0.8, 0.85, 0.7, 0.75, 0.95, 0.8, 0.8, 1.45], size=10,
+                     cores=lambda i, j, lin=lin: cor_pp(lin[i][j]) if j in (4, 5, 6, 7, 9, 10) else None)
+            d.leitura(s, min(2.1 + 0.4 * (len(lin) + 1), 6.0), "Alíquota = PIS/COFINS → CBS/IBS sobre o mesmo preço; Troca de alíquota = efeito dos tributos sobre a venda (alíquota + ICMS): aumento ou redução de carga; "
+                      "IPI = fim do IPI; IS = Imposto Seletivo sem crédito; ICMS e outros = transição do ICMS (zero em 2027; em 2033, ICMS extinto). "
+                      "Share = participação da categoria na receita bruta. " + disc, "Leitura: ")
 
-        # ------------------------------------------------------------ subcategorias: categoria × tratamento
-        sc = ponte_margem(agg, "categoria_tratamento", a0, F)
-        if len(sc):
+            sc = ponte_margem(agg, "categoria_tratamento", a0, AF)
+            if not len(sc):
+                continue
             sc = separa_categoria(sc)
             lin, nivel = [], []
             for c in top10:
@@ -745,22 +755,23 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                 if lin and len(lin) + 1 + len(sub) > 15:          # cabe no slide: até 15 linhas
                     break
                 lin.append([f"{c} – {curto(r_['descricao'], 32)}", mi(r_["receita_bruta"]), pp(r_["receita_bruta"] / rb_cat), pp(r_["margem_0"]),
-                            sg(r_["ef_aliquota_pp"])[:-1],
-                            sg(r_["ef_ipi_pp"])[:-1], sg(r_["ef_is_pp"])[:-1], pp(r_["margem_1"]), sg(r_["variacao_margem_pp"])[:-1]])
+                            sg(r_["ef_aliquota_pp"])[:-1], sg(r_["ef_ipi_pp"])[:-1], sg(r_["ef_is_pp"])[:-1],
+                            sg(r_["ef_icms_pp"] + r_["ef_outros_pp"])[:-1], pp(r_["margem_1"]), sg(r_["variacao_margem_pp"])[:-1]])
                 nivel.append(0)
                 for r2 in sub.itertuples():
                     lin.append([f"     {r2.tratamento}", mi(r2.receita_bruta), pp(r2.receita_bruta / rb_cat), pp(r2.margem_0),
-                                sg(r2.ef_aliquota_pp)[:-1], sg(r2.ef_ipi_pp)[:-1],
-                                sg(r2.ef_is_pp)[:-1], pp(r2.margem_1), sg(r2.variacao_margem_pp)[:-1]])
+                                sg(r2.ef_aliquota_pp)[:-1], sg(r2.ef_ipi_pp)[:-1], sg(r2.ef_is_pp)[:-1],
+                                sg(r2.ef_icms_pp + r2.ef_outros_pp)[:-1], pp(r2.margem_1), sg(r2.variacao_margem_pp)[:-1]])
                     nivel.append(1)
             n = len(lin)
-            s = d.slide("Resultados por categoria", f"Subcategorias: margem {a0} x {F} por tratamento tributário",
+            s = d.slide("Resultados por categoria", f"Subcategorias: margem {a0} x {AF} por tratamento tributário",
                         "Cada categoria aberta pelo tratamento do item: alíquota zero, redução de 60%, alíquota padrão (aumento de carga) e Imposto Seletivo")
             d.tabela(s, 0.6, 1.85, 12.1, 0.27 * (n + 1), ["Categoria / tratamento", f"Receita {a0}", "Share", f"Mg {a0}", "Alíquota", "IPI", "IS",
-                                                                  f"Mg {F}", "Δ p.p."], lin,
-                     [3.9, 1.25, 0.8, 0.95, 1.0, 0.9, 0.9, 0.95, 1.45], size=9 if n > 16 else 10, destaque=lambda i: nivel[i] == 0,
-                     cores=lambda i, j: (RED if lin[i][j].startswith("−") else (GREEN if lin[i][j].startswith("+") else None)) if j in (4, 5, 6, 8) else None)
-            d.tb(s, 0.6, min(1.9 + 0.305 * (n + 1), 6.35), 12.1, 0.6, "Sem elasticidade: preço, volume e share de vendas por categoria de {a0} mantidos (repasse em categorias elásticas tende a reduzir volume – ver slide de disclaimer). ".format(a0=a0) + "Share = participação na receita bruta total. "
+                                                          "ICMS e outros", f"Mg {AF}", "Δ p.p."], lin,
+                     [3.85, 1.15, 0.75, 0.85, 0.9, 0.75, 0.75, 1.05, 0.9, 1.15], size=9 if n > 16 else 10,
+                     destaque=lambda i, nivel=nivel: nivel[i] == 0,
+                     cores=lambda i, j, lin=lin: cor_pp(lin[i][j]) if j in (4, 5, 6, 7, 9) else None)
+            d.tb(s, 0.6, min(1.9 + 0.305 * (n + 1), 6.35), 12.1, 0.6, disc + " Share = participação na receita bruta total. "
                  "Maiores categorias que cabem no slide; tratamentos com menos de 1% da receita da categoria omitidos. "
                  "Todas as categorias e tratamentos na aba “Margem por categoria”.", size=10, italic=True, color=MUTED)
 

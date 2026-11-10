@@ -52,7 +52,8 @@ def ponte_margem(agg: pd.DataFrame, dim: str, a0: int, a1: int) -> pd.DataFrame:
         out[c + "_pp"] = out[c] / rb
     out["variacao_margem_pp"] = out["margem_1"] - out["margem_0"]
     out["variacao_preco_margem"] = b1["variacao_preco_margem"] if "variacao_preco_margem" in b1 else np.nan
-    e = out["ef_aliquota_pp"].fillna(0)                 # faixa neutra: menos de 0,05 p.p. da receita
+    # tributos sobre a venda: PIS/COFINS -> CBS/IBS e, a partir de 2029, ICMS -> IBS; faixa neutra: menos de 0,05 p.p. da receita
+    e = out["ef_aliquota_pp"].fillna(0) + out["ef_icms_pp"].fillna(0)
     out["direcao"] = np.where(e < -0.0005, "Aumento de carga", np.where(e > 0.0005, "Redução de carga", "Neutro"))
     return out.reset_index().rename(columns={"index": "chave"})
 

@@ -474,29 +474,38 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
     agg = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao IN ('total', 'capitulo', 'categoria_tratamento', 'grupo')")
     if len(agg):
         a0 = int(agg["ano"].min()); a1 = ano_comparacao(cfg, agg["ano"].unique())
+        a_fim = int(agg["ano"].max())
+        anos_cmp = [a1] + ([a_fim] if a_fim != a1 else [])
         ws = wb.add_worksheet("Margem por categoria")
-        ws.write(0, 0, f"Margem bruta {a0} x {a1} por categoria (capítulo da NCM) e tratamento tributário – efeitos em pontos percentuais "
-                       "da receita bruta", fmt["tit"])
+        ws.write(0, 0, f"Margem bruta {a0} x " + " e ".join(str(a) for a in anos_cmp) + " por categoria (capítulo da NCM) e tratamento tributário – "
+                       "efeitos em pontos percentuais da receita bruta", fmt["tit"])
         ws.write(1, 0, "Preço ao consumidor mantido: a variação da margem é a soma dos efeitos. PIS/COFINS → CBS/IBS = troca de alíquota sobre a "
-                       "venda (negativo = aumento de carga; positivo = redução). Tratamento: grupo do cClassTrib ou Imposto Seletivo.", fmt["sub"])
+                       "venda (negativo = aumento de carga; positivo = redução). ICMS: zero em 2027; em 2033, ICMS extinto. Tratamento: grupo do "
+                       "cClassTrib ou Imposto Seletivo.", fmt["sub"])
 
         def bloco(dim, chave_rot):
-            df = ponte_margem(agg, dim, a0, a1)
-            if df.empty:
-                return df
+            fixas = None
+            partes = []
+            for AF in anos_cmp:
+                df = ponte_margem(agg, dim, a0, AF)
+                if df.empty:
+                    return df
+                if dim == "categoria_tratamento":
+                    df = separa_categoria(df)
+                base = {"chave": chave_rot, "categoria": "Categoria (cap. NCM)", "tratamento": "Tratamento", "descricao": "Descrição",
+                        "receita_bruta": f"Receita bruta {a0}", "margem_0": f"Margem {a0}", "lucro_bruto_0": f"Lucro bruto {a0}"}
+                cols = {c + "_pp": f"Efeito {rot} {AF} (p.p.)" for c, rot in EFEITOS}
+                cols.update({"margem_1": f"Margem {AF}", "variacao_margem_pp": f"Δ margem {AF} (p.p.)", "direcao": f"Troca de alíquota {AF}",
+                             "lucro_bruto_1": f"Lucro bruto {AF}", "variacao_lucro": f"Variação do lucro {AF} x {a0}"})
+                cols.update({c: f"{rot} {AF} (R$)" for c, rot in EFEITOS})
+                cols.update({"is_importado": f"IS adicional importados {AF}", "variacao_preco_margem": f"Variação de preço p/ manter a margem {AF}"})
+                if fixas is None:
+                    fixas = df[[c for c in base if c in df.columns]].rename(columns=base)
+                partes.append(df[[c for c in cols if c in df.columns]].rename(columns=cols))
+            out = pd.concat([fixas] + partes, axis=1)
             if dim == "categoria_tratamento":
-                df = separa_categoria(df)
-            cols = {"chave": chave_rot, "categoria": "Categoria (cap. NCM)", "tratamento": "Tratamento", "descricao": "Descrição",
-                    "receita_bruta": f"Receita bruta {a0}", "margem_0": f"Margem {a0}"}
-            cols.update({c + "_pp": f"Efeito {rot} (p.p.)" for c, rot in EFEITOS})
-            cols.update({"margem_1": f"Margem {a1}", "variacao_margem_pp": "Δ margem (p.p.)", "direcao": "Troca de alíquota",
-                         "lucro_bruto_0": f"Lucro bruto {a0}", "lucro_bruto_1": f"Lucro bruto {a1}", "variacao_lucro": f"Variação do lucro {a1} x {a0}"})
-            cols.update({c: f"{rot} (R$)" for c, rot in EFEITOS})
-            cols.update({"is_importado": f"IS adicional importados {a1}", "variacao_preco_margem": f"Variação de preço p/ manter a margem {a1}"})
-            df = df[[c for c in cols if c in df.columns]].rename(columns=cols)
-            if dim == "categoria_tratamento":
-                df = df.drop(columns=[chave_rot])
-            return df.sort_values(f"Receita bruta {a0}", ascending=False)
+                out = out.drop(columns=[chave_rot])
+            return out.sort_values(f"Receita bruta {a0}", ascending=False)
 
         lin = 3
         for dim, rot, titulo in (("total", "Empresa", "Empresa"), ("grupo", "Grupo (cClassTrib)", "Por grupo de cClassTrib"),
