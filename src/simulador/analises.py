@@ -76,15 +76,22 @@ DISCLAIMER_ELASTICIDADE = [
 ]
 
 
-def share_categorias(agg: pd.DataFrame, a0: int, a1: int) -> pd.DataFrame:
-    """Share de vendas por categoria (capítulo da NCM) no ano-base, mantido constante na projeção, com margem e preço p/ manter a margem."""
-    c = agg[agg["dimensao"] == "capitulo"]
+def dims_categoria(agg: pd.DataFrame) -> tuple[str, str, str, str]:
+    """(categoria, subcategoria, categoria×tratamento, nome) – árvore do cliente (Grupo › Subgrupo) se houver; senão capítulo da NCM."""
+    if (agg["dimensao"] == "arv_grupo").any():
+        return "arv_grupo", "arv_subgrupo", "arv_grupo_tratamento", "Grupo (árvore do cliente)"
+    return "capitulo", "categoria_tratamento", "categoria_tratamento", "Tipo mercadológico (capítulo da NCM)"
+
+
+def share_categorias(agg: pd.DataFrame, a0: int, a1: int, dim: str = "capitulo", dim_trat: str = "categoria_tratamento") -> pd.DataFrame:
+    """Share de vendas por categoria no ano-base, mantido constante na projeção, com margem e preço p/ manter a margem."""
+    c = agg[agg["dimensao"] == dim]
     b0 = c[c["ano"] == a0].set_index("chave"); b1 = c[c["ano"] == a1].set_index("chave").reindex(b0.index)
     out = pd.DataFrame({"descricao": b0["descricao"].fillna("") if "descricao" in b0 else "", "receita_bruta": b0["receita_bruta"],
                         "linhas": b0["linhas"], "margem_0": b0["margem_bruta"], "margem_1": b1["margem_bruta"],
                         "variacao_preco_margem": b1["variacao_preco_margem"] if "variacao_preco_margem" in b1 else np.nan})
     out["share"] = out["receita_bruta"] / out["receita_bruta"].sum()
-    ct = agg[(agg["dimensao"] == "categoria_tratamento") & (agg["ano"] == a0)]
+    ct = agg[(agg["dimensao"] == dim_trat) & (agg["ano"] == a0)]
     if len(ct):
         cap = ct["chave"].astype(str).str.split("|").str[0]
         is_ = ct[ct["chave"].astype(str).str.endswith("|Imposto Seletivo")].assign(cap=cap).groupby("cap")["receita_bruta"].sum()

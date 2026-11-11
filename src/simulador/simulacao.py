@@ -23,6 +23,7 @@ import pandas as pd
 
 from . import banco
 from .config import PASTA_DADOS, Configuracao
+from . import arvore
 from .custo import calcular_custos
 
 SOMAS = ["receita_bruta", "icms_debito", "pis_cofins_debito", "ipi_debito", "cbs_debito", "ibs_debito", "receita_liquida", "custo_compra", "ipi_custo",
@@ -61,7 +62,14 @@ def _ler_base(con, cfg: Configuracao, so_com_custo: bool = True, periodo: str | 
     filtro = (" WHERE " + " AND ".join(cond)) if cond else ""    # filtra no banco (sem copiar a base inteira na memória)
     b = banco.ler(con, f"SELECT {COLS_VENDA}, {ben} FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id "
                        f"LEFT JOIN beneficios b ON b.item = s.item{filtro}", (periodo,) if periodo is not None else ())
-    return aplicar_importados(con, cfg, _prepara_base(b))
+    return arvore.aplicar(con, aplicar_importados(con, cfg, _prepara_base(b)))
+
+
+def preparar_arvore(con) -> None:
+    """Vínculo de cada item vendido com a árvore do cliente (tabela arvore_itens), se o projeto tiver a árvore."""
+    con.execute("DROP TABLE IF EXISTS arvore_itens")
+    if banco.existe(con, "arvore_produtos") and con.execute("SELECT 1 FROM arvore_produtos LIMIT 1").fetchone():
+        banco.gravar(con, "arvore_itens", arvore.vincular(con), substituir=True)
 
 
 def preparar_importados(con, cfg: Configuracao) -> None:
@@ -243,7 +251,17 @@ def _dimensoes(b: pd.DataFrame) -> dict[str, pd.Series]:
     return {"total": pd.Series("TOTAL", index=b.index), "grupo": b["grupo"], "capitulo": b["capitulo"], "uf": b["uf"].replace("", "N/I"),
             "categoria_is": b["categoria_is"].replace("", "Fora do IS"), "item": b["item"],
             "categoria_tratamento": b["capitulo"].astype(str) + "|" + b["tratamento"].astype(str),
-            "periodo": b["periodo"].fillna("").replace({"": "Não informado", "INVALIDO": "Não informado"})}
+            "periodo": b["periodo"].fillna("").replace({"": "Não informado", "INVALIDO": "Não informado"}),
+            **_dimensoes_arvore(b)}
+
+
+def _dimensoes_arvore(b: pd.DataFrame) -> dict[str, pd.Series]:
+    """Árvore do cliente: departamento, seção, grupo, grupo|subgrupo (subcategoria) e grupo|tratamento (parte no IS)."""
+    if "arv_grupo" not in b:
+        return {}
+    g = b["arv_grupo"].astype(str)
+    return {"arv_departamento": b["arv_departamento"], "arv_secao": b["arv_secao"], "arv_grupo": g,
+            "arv_subgrupo": g + "|" + b["arv_subgrupo"].astype(str), "arv_grupo_tratamento": g + "|" + b["tratamento"].astype(str)}
 
 
 def _indicadores(agg: pd.DataFrame, ano_base: int) -> pd.DataFrame:
@@ -273,6 +291,8 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
     calcular_custos(con, cfg)
     gc.collect()                                   # o custo deixa muita memória livre para trás: devolve antes da projeção
     preparar_importados(con, cfg)
+    if progresso: progresso(0.08, "Ligando os itens à árvore de produtos do cliente…")
+    preparar_arvore(con)
     resumo_custo = banco.ler(con, """SELECT c.status_custo, COUNT(*) AS linhas, SUM(s.receita_bruta) AS receita_bruta
                                      FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id GROUP BY c.status_custo""")
     banco.gravar(con, "resumo_custo", resumo_custo, substituir=True)
@@ -343,7 +363,7 @@ def atualizar_itens(con, cfg: Configuracao, antes: pd.DataFrame, depois: pd.Data
     partes = [agg[["dimensao", "chave", "ano"] + somas]]
     for k, (sinal, ben) in enumerate(((-1, antes), (1, depois))):
         cols = ben[["item"] + list(COLS_BENEFICIO)].drop_duplicates("item").rename(columns=COLS_BENEFICIO)
-        b = aplicar_importados(con, cfg, _prepara_base(vendas.merge(cols, on="item", how="inner")))   # item excluído: sem linha em `depois`
+        b = arvore.aplicar(con, aplicar_importados(con, cfg, _prepara_base(vendas.merge(cols, on="item", how="inner"))))   # excluído: sem linha
         dims = _dimensoes(b)
         for i, (_, p) in enumerate(params.iterrows()):
             if progresso: progresso(0.1 + 0.4 * k + 0.4 * i / len(params), f"Recalculando {int(p['ano'])}…")

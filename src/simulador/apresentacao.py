@@ -21,8 +21,8 @@ from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Pt
 
 from . import banco
-from .analises import (BASES_ANO, DISCLAIMER_ELASTICIDADE, EFEITOS, LINHAS_ANO, ano_comparacao, ponte_margem, quadro_por_ano,
-                       separa_categoria, share_categorias)
+from .analises import (BASES_ANO, DISCLAIMER_ELASTICIDADE, EFEITOS, LINHAS_ANO, ano_comparacao, dims_categoria, ponte_margem,
+                       quadro_por_ano, separa_categoria, share_categorias)
 from .beneficios import SITUACOES_OK
 from .config import Configuracao
 
@@ -310,6 +310,9 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
     anos_cmp = [F] + ([a1] if a1 != F else [])       # comparações: a0 x 2027 x 2033 (regime pleno)
     A3 = [a0] + anos_cmp
     a3txt = " x ".join(str(a) for a in A3)
+    DC, DS, DT, nome_cat = dims_categoria(agg)        # categoria / subcategoria: árvore do cliente (Grupo › Subgrupo) ou capítulo da NCM
+    ARV = DC == "arv_grupo"
+    rotc = lambda c, desc, n: (curto(c, n + 6) if not str(desc or "").strip() else f"{c} – {curto(desc, n)}")
     dre = banco.ler(con, "SELECT ordem, linha, ano, valor FROM dre")
     D = dre.pivot_table(index=["ordem", "linha"], columns="ano", values="valor").reset_index()
     rb = float(tot.loc[a0, "receita_bruta"])
@@ -666,7 +669,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
              "(zero em 2027; em 2033, ICMS extinto).", size=10, italic=True, color=MUTED)
 
     # ---------------------------------------------------------------- disclaimer de elasticidade + share de vendas por categoria
-    shc = share_categorias(agg, a0, F)
+    shc = share_categorias(agg, a0, F, DC, DT)
     if len(shc):
         s = d.slide("Resultados da simulação", "Disclaimer: elasticidade não considerada – preço, volume e mix estáticos",
                     f"Os resultados não incluem reação da demanda; o share de vendas por categoria de {a0} é mantido em todos os anos")
@@ -677,10 +680,10 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
             d.tb(s, 1.4, y + 0.06, 4.7, 0.96, [[(tit, {"bold": True, "color": NAVY, "size": 13})], [(txt.format(a0=a0), {"size": 10})]], size=11)
         top = shc.head(10)
         resto = shc.iloc[10:]
-        capm = agg[agg["dimensao"] == "capitulo"].pivot_table(index="chave", columns="ano", values="margem_bruta")
-        capp = agg[agg["dimensao"] == "capitulo"].pivot_table(index="chave", columns="ano", values="variacao_preco_margem")
+        capm = agg[agg["dimensao"] == DC].pivot_table(index="chave", columns="ano", values="margem_bruta")
+        capp = agg[agg["dimensao"] == DC].pivot_table(index="chave", columns="ano", values="variacao_preco_margem")
         mgc = lambda c, a: pp(capm.loc[c, a]) if c in capm.index and a in capm.columns else "–"
-        lin = [[f"{r_.chave} – {curto(r_.descricao, 18)}", pp(r_.share), pp(r_.share_acumulado)] + [mgc(r_.chave, a) for a in A3]
+        lin = [[rotc(r_.chave, r_.descricao, 18), pp(r_.share), pp(r_.share_acumulado)] + [mgc(r_.chave, a) for a in A3]
                + [sg(capp.loc[r_.chave, a]) if r_.chave in capp.index and a in capp.columns else "–" for a in anos_cmp]
                + [pp(r_.share_is, 0) if r_.share_is >= 0.005 else "–"] for r_ in top.itertuples()]
         if len(resto):
@@ -716,31 +719,39 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                  cores=lambda i, j: (RED if lin[i][j].startswith("+") else GREEN) if j else None)
 
     # ---------------------------------------------------------------- tipo mercadológico (capítulo NCM)
-    cap = agg[agg["dimensao"] == "capitulo"]
+    cap = agg[agg["dimensao"] == DC]
     if len(cap):
         b0 = cap[cap["ano"] == a0].set_index("chave")
         bA = {a: cap[cap["ano"] == a].set_index("chave") for a in A3}
         top = b0.sort_values("receita_bruta", ascending=False).head(12).index
         dls = {a: ((bA[a]["lucro_bruto"].reindex(top) - b0.loc[top, "lucro_bruto"]) / 1e6) for a in anos_cmp}
         ordem_c = dls[F].sort_values().index
-        rot = [f"{c} – {curto(b0.loc[c, 'descricao'], 34)}" for c in ordem_c]
+        rot = [rotc(c, b0.loc[c, "descricao"], 34) for c in ordem_c]
         s = d.slide("Resultados por categoria", f"Variação do lucro bruto em {' e '.join(str(a) for a in anos_cmp)} x {a0} nas 12 maiores categorias",
-                    f"Categoria = tipo mercadológico (capítulo da NCM, 2 primeiros dígitos) – R$ mi ({un_txt})")
+                    (f"Categoria = Grupo da árvore mercadológica do cliente – R$ mi ({un_txt})" if ARV else
+                     f"Categoria = tipo mercadológico (capítulo da NCM, 2 primeiros dígitos) – R$ mi ({un_txt})"))
         ch = d.grafico(s, XL_CHART_TYPE.BAR_CLUSTERED, 0.4, 1.8, 7.6, 5.1, rot, {f"{a} x {a0}": dls[a].reindex(ordem_c).values for a in anos_cmp},
                        fmt="#,##0.0", cores=[NAVY, GOLD])
         ch.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW
         mgA = lambda c, a: pp(bA[a].loc[c, "margem_bruta"]) if c in bA[a].index else "–"
-        lin = [[f"{c} – {curto(b0.loc[c, 'descricao'], 18)}", mi(b0.loc[c, "receita_bruta"])] + [mgA(c, a) for a in A3] for c in top[:10]]
+        lin = [[rotc(c, b0.loc[c, "descricao"], 18), mi(b0.loc[c, "receita_bruta"])] + [mgA(c, a) for a in A3] for c in top[:10]]
         d.tabela(s, 8.2, 1.85, 4.6, 4.6, ["Categoria", "Receita"] + [f"Mg {a}" for a in A3], lin,
                  [1.7, 0.9] + [2.0 / len(A3)] * len(A3), size=9)
-        d.tb(s, 8.2, 6.5, 4.6, 0.45, "Abertura completa na aba “Margem por categoria” da planilha.", size=10, italic=True, color=MUTED)
+        nota = "Abertura completa na aba “Margem por categoria” da planilha."
+        if ARV and banco.existe(con, "arvore_itens"):          # como os itens foram ligados à árvore do cliente (% da receita)
+            vi = banco.ler(con, "SELECT vinculo, item FROM arvore_itens").set_index("item")["vinculo"]
+            it0 = agg[(agg["dimensao"] == "item") & (agg["ano"] == a0)].set_index("chave")["receita_bruta"]
+            pv = it0.groupby(it0.index.map(vi).fillna("sem vínculo")).sum() / max(float(it0.sum()), 1e-9)
+            nota = ("Itens ligados à árvore: " + "; ".join(f"{k} {pp(v)}" for k, v in pv.sort_values(ascending=False).items() if v >= 0.0005)
+                    + ". " + nota)
+        d.tb(s, 8.2, 6.45, 4.6, 0.55, nota, size=9, italic=True, color=MUTED)
 
         # ------------------------------------------------------------ ponte por categoria e subcategorias: 2025 x 2027 e 2025 x 2033
         disc = ("Sem elasticidade: preço, volume e share de vendas por categoria de {a0} mantidos (repasse em categorias elásticas tende a "
                 "reduzir volume – ver slide de disclaimer).").format(a0=a0)
         cor_pp = lambda v: RED if v.startswith(("−", "Aumento")) else (GREEN if v.startswith(("+", "Redução")) else None)
         for AF in anos_cmp:
-            pc = ponte_margem(agg, "capitulo", a0, AF).set_index("chave")
+            pc = ponte_margem(agg, DC, a0, AF).set_index("chave")
             top10 = [c for c in b0.sort_values("receita_bruta", ascending=False).head(10).index if c in pc.index]
             rb_cat = float(pc["receita_bruta"].sum()) or 1.0          # share de vendas da categoria no total
             s = d.slide("Resultados por categoria", f"Margem {a0} x {AF} por categoria: o que explica a variação",
@@ -748,7 +759,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
             lin = []
             for c in top10:
                 r_ = pc.loc[c]
-                lin.append([f"{c} – {curto(r_['descricao'], 28)}", mi(r_["receita_bruta"]), pp(r_["receita_bruta"] / rb_cat), pp(r_["margem_0"]),
+                lin.append([rotc(c, r_["descricao"], 28), mi(r_["receita_bruta"]), pp(r_["receita_bruta"] / rb_cat), pp(r_["margem_0"]),
                             sg(r_["ef_aliquota_pp"])[:-1], sg(r_["ef_ipi_pp"])[:-1], sg(r_["ef_is_pp"])[:-1],
                             sg(r_["ef_icms_pp"] + r_["ef_outros_pp"])[:-1], pp(r_["margem_1"]), sg(r_["variacao_margem_pp"])[:-1], r_["direcao"]])
             d.tabela(s, 0.6, 1.9, 12.1, 0.4 * (len(lin) + 1), ["Categoria", f"Receita {a0}", "Share", f"Mg {a0}", "Alíquota", "IPI", "IS",
@@ -759,7 +770,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                       "IPI = fim do IPI; IS = Imposto Seletivo sem crédito; ICMS e outros = transição do ICMS (zero em 2027; em 2033, ICMS extinto). "
                       "Share = participação da categoria na receita bruta. " + disc, "Leitura: ")
 
-            sc = ponte_margem(agg, "categoria_tratamento", a0, AF)
+            sc = ponte_margem(agg, DS, a0, AF)
             if not len(sc):
                 continue
             sc = separa_categoria(sc)
@@ -767,39 +778,43 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
             for c in top10:
                 r_ = pc.loc[c]
                 sub = sc[sc["categoria"] == c].sort_values("receita_bruta", ascending=False)
-                sub = sub[sub["receita_bruta"] >= 0.01 * r_["receita_bruta"]]
+                sub = sub[sub["receita_bruta"] >= 0.01 * r_["receita_bruta"]].head(4)     # até 4 subcategorias por categoria
                 if lin and len(lin) + 1 + len(sub) > 15:          # cabe no slide: até 15 linhas
                     break
-                lin.append([f"{c} – {curto(r_['descricao'], 32)}", mi(r_["receita_bruta"]), pp(r_["receita_bruta"] / rb_cat), pp(r_["margem_0"]),
+                lin.append([rotc(c, r_["descricao"], 32), mi(r_["receita_bruta"]), pp(r_["receita_bruta"] / rb_cat), pp(r_["margem_0"]),
                             sg(r_["ef_aliquota_pp"])[:-1], sg(r_["ef_ipi_pp"])[:-1], sg(r_["ef_is_pp"])[:-1],
                             sg(r_["ef_icms_pp"] + r_["ef_outros_pp"])[:-1], pp(r_["margem_1"]), sg(r_["variacao_margem_pp"])[:-1]])
                 nivel.append(0)
                 for r2 in sub.itertuples():
-                    lin.append([f"     {r2.tratamento}", mi(r2.receita_bruta), pp(r2.receita_bruta / rb_cat), pp(r2.margem_0),
+                    lin.append([f"     {curto(r2.tratamento, 40)}", mi(r2.receita_bruta), pp(r2.receita_bruta / rb_cat), pp(r2.margem_0),
                                 sg(r2.ef_aliquota_pp)[:-1], sg(r2.ef_ipi_pp)[:-1], sg(r2.ef_is_pp)[:-1],
                                 sg(r2.ef_icms_pp + r2.ef_outros_pp)[:-1], pp(r2.margem_1), sg(r2.variacao_margem_pp)[:-1]])
                     nivel.append(1)
             n = len(lin)
-            s = d.slide("Resultados por categoria", f"Subcategorias: margem {a0} x {AF} por tratamento tributário",
-                        "Cada categoria aberta pelo tratamento do item: alíquota zero, redução de 60%, alíquota padrão (aumento de carga) e Imposto Seletivo")
-            d.tabela(s, 0.6, 1.85, 12.1, 0.27 * (n + 1), ["Categoria / tratamento", f"Receita {a0}", "Share", f"Mg {a0}", "Alíquota", "IPI", "IS",
+            s = d.slide("Resultados por categoria", (f"Subcategorias: margem {a0} x {AF} por grupo e subgrupo" if ARV else
+                                                     f"Subcategorias: margem {a0} x {AF} por tratamento tributário"),
+                        ("Árvore mercadológica do cliente: cada grupo aberto pelos subgrupos de maior receita – efeitos em p.p. da receita" if ARV else
+                         "Cada categoria aberta pelo tratamento do item: alíquota zero, redução de 60%, alíquota padrão (aumento de carga) e Imposto Seletivo"))
+            d.tabela(s, 0.6, 1.85, 12.1, 0.27 * (n + 1), ["Grupo / subgrupo" if ARV else "Categoria / tratamento", f"Receita {a0}", "Share", f"Mg {a0}", "Alíquota", "IPI", "IS",
                                                           "ICMS e outros", f"Mg {AF}", "Δ p.p."], lin,
                      [3.85, 1.15, 0.75, 0.85, 0.9, 0.75, 0.75, 1.05, 0.9, 1.15], size=9 if n > 16 else 10,
                      destaque=lambda i, nivel=nivel: nivel[i] == 0,
                      cores=lambda i, j, lin=lin: cor_pp(lin[i][j]) if j in (4, 5, 6, 7, 9) else None)
             d.tb(s, 0.6, min(1.9 + 0.305 * (n + 1), 6.35), 12.1, 0.6, disc + " Share = participação na receita bruta total. "
-                 "Maiores categorias que cabem no slide; tratamentos com menos de 1% da receita da categoria omitidos. "
-                 "Todas as categorias e tratamentos na aba “Margem por categoria”.", size=10, italic=True, color=MUTED)
+                 + ("Maiores grupos que cabem no slide; até 4 subgrupos por grupo, com ao menos 1% da receita do grupo. Todos os grupos e "
+                    "subgrupos na aba “Margem por categoria”." if ARV else
+                    "Maiores categorias que cabem no slide; tratamentos com menos de 1% da receita da categoria omitidos. "
+                    "Todas as categorias e tratamentos na aba “Margem por categoria”."), size=10, italic=True, color=MUTED)
 
         # ------------------------------------------------------------ preço para manter a margem do ano-base
         if "variacao_preco_margem" in agg:
             vm = lambda dim, ano: agg[(agg["dimensao"] == dim) & (agg["ano"] == ano)].set_index("chave")["variacao_preco_margem"]
             top8 = list(b0.sort_values("receita_bruta", ascending=False).head(10).index)
-            vA = {a: vm("capitulo", a).reindex(top8) for a in anos_cmp}
+            vA = {a: vm(DC, a).reindex(top8) for a in anos_cmp}
             ordem = vA[F].sort_values().index
             s = d.slide("Resultados por categoria", f"Quanto o preço precisa variar em {' e '.join(str(a) for a in anos_cmp)} para manter a margem de {a0}",
                         f"Variação teórica do preço ao consumidor que preserva a margem bruta de {a0} – 10 maiores categorias e visões gerais")
-            rot = [f"{c} – {curto(b0.loc[c, 'descricao'], 30)}" for c in ordem]
+            rot = [rotc(c, b0.loc[c, "descricao"], 30) for c in ordem]
             ch = d.grafico(s, XL_CHART_TYPE.BAR_CLUSTERED, 0.4, 1.8, 7.6, 5.0, rot, {str(a): vA[a].reindex(ordem).values for a in anos_cmp},
                            fmt="+0.0%;-0.0%", cores=[NAVY, GOLD])
             ch.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW

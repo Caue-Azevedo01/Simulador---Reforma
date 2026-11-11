@@ -535,6 +535,7 @@ def complementos_assinatura(pasta: Path | str) -> dict:
     try:
         imp = [r[0] for r in con.execute("SELECT item FROM itens_importados ORDER BY item")]
         ctb = con.execute("SELECT COUNT(*), ROUND(SUM(valor), 2) FROM contabil_mensal").fetchone()
+        arv = con.execute("SELECT COUNT(*), COUNT(DISTINCT grupo), COUNT(DISTINCT subgrupo) FROM arvore_produtos").fetchone()
     finally:
         con.close()
     out = {}
@@ -543,4 +544,38 @@ def complementos_assinatura(pasta: Path | str) -> dict:
         out["itens_importados"] = [len(imp), hashlib.sha1("|".join(imp).encode()).hexdigest()[:12]]
     if ctb and ctb[0]:
         out["contabil"] = list(ctb)
+    if arv and arv[0]:
+        out["arvore"] = list(arv)
     return out
+
+
+# ---------------- árvore mercadológica do cliente (departamento > seção > grupo > subgrupo > categoria por código do produto)
+def importar_arvore(pasta: Path | str, arquivo: Path | str) -> dict:
+    """Árvore de produtos do cliente (ex.: "Árvore atualizada - Ativo e Inativo.xlsx"). Substitui a anterior. No processamento,
+    cada item vendido é ligado à árvore (código, descrição, descrição semelhante + NCM, NCM) e as visões por categoria passam a
+    usar o Grupo e o Subgrupo do cliente no lugar do capítulo da NCM."""
+    from .arvore import ler_arvore
+    df = _ler_planilha(arquivo)
+    arv = ler_arvore(df)
+    con = conectar(pasta)
+    try:
+        con.execute("DELETE FROM arvore_produtos")
+        banco.gravar(con, "arvore_produtos", arv)
+        con.commit()
+        vend = banco.ler(con, "SELECT item, SUM(receita_bruta) AS rb FROM saidas GROUP BY item")
+    finally:
+        con.close()
+    casa = vend["item"].isin(set(arv["item"]))
+    tot = float(vend["rb"].sum() or 0)
+    return dict(produtos=len(arv), grupos=int(arv["grupo"].nunique()), subgrupos=int(arv["subgrupo"].nunique()),
+                receita_codigo=(float(vend.loc[casa, "rb"].sum()) / tot) if tot else 0.0)
+
+
+def arvore_produtos(pasta: Path | str) -> pd.DataFrame:
+    if not caminho_dados(pasta).exists():
+        return pd.DataFrame(columns=["item", "departamento", "secao", "grupo", "subgrupo", "categoria", "descricao", "status"])
+    con = conectar(pasta)
+    try:
+        return banco.ler(con, "SELECT * FROM arvore_produtos")
+    finally:
+        con.close()

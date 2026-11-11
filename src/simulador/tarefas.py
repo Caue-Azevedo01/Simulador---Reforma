@@ -322,7 +322,7 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
     _limpa_temporarios(pasta)
     anterior = [f for f in (pasta / "simulador.db", pasta / "simulador.db-wal", pasta / "simulador.db-shm", pasta / "resumo.json") if f.exists()]
     tam_ant = sum(f.stat().st_size for f in anterior)
-    livre, precisa = shutil.disk_usage(pasta).free, max(3e9, 1.2 * dados.stat().st_size)    # custo + resultado + temporários do SQLite
+    livre, precisa = shutil.disk_usage(pasta).free, 0.3e9 + 1.3 * dados.stat().st_size     # custo + resultado + temporários do SQLite
     if livre + tam_ant < precisa:
         print(f"ERRO: ESPAÇO – faltam {_gb(precisa - livre - tam_ant)} GB no disco para processar esta base (livres: {_gb(livre)} GB; "
               f"necessários cerca de {_gb(precisa)} GB, já contando a versão anterior). Libere espaço (projetos e cópias antigas, Lixeira, "

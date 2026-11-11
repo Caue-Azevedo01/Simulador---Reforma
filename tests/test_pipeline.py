@@ -718,3 +718,44 @@ def test_canceladas_itens_importados_e_balancete(tmp_path):
     assert tarefas.exportar(pasta, destino, pptx=True) == 0
     import openpyxl
     assert "Base por ano" in openpyxl.load_workbook(destino, read_only=True).sheetnames
+
+
+def test_arvore_mercadologica_do_cliente(tmp_path):
+    """Árvore do cliente por código: vínculo em camadas (código, descrição, sem vínculo) e visões por Grupo/Subgrupo no lugar do capítulo."""
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador import documentos, tarefas
+    from simulador.arvore import SEM_CLASSE
+    pasta = tmp_path / "proj"
+    pasta.mkdir()
+    _projeto_importado(pasta, gerar_ex(tmp_path / "originais"))
+    linhas = [("18-ALIMENTOS", "65-MERCEARIA", "301-ARROZ E FEIJAO", "1-ARROZ", "1001", "ARROZ TIPO 1 5KG"),
+              ("18-ALIMENTOS", "65-MERCEARIA", "301-ARROZ E FEIJAO", "2-FEIJAO", "1002", "FEIJAO CARIOCA 1KG"),
+              ("18-ALIMENTOS", "66-BEBIDAS", "313-CERVEJAS", "3180-PILSEN", "1005", "CERVEJA LATA 350ML"),
+              ("18-ALIMENTOS", "66-BEBIDAS", "314-REFRIGERANTES", "3200-COLA", "1006", "REFRIGERANTE COLA 2L"),
+              # código de outro sistema: liga pela descrição (início igual, grupo único)
+              ("19-NAO ALIMENTOS", "70-LIMPEZA", "400-SABOES", "4001-PO", "999001", "SABAO PO 1KG CAIXA"),
+              ("19-NAO ALIMENTOS", "70-LIMPEZA", "400-SABOES", "4001-PO", "1004X", "OUTRO PRODUTO")]
+    arq = tmp_path / "arvore.xlsx"
+    pd.DataFrame(linhas, columns=["DEPARTAMENTO", "SEÇÃO", "GRUPO", "SUBGRUPO", "COD PRODUTO", "DESCRIÇÃO"]).assign(
+        CATEGORIA="", STATUS="ATIVO").to_excel(arq, index=False)
+    r = documentos.importar_arvore(pasta, arq)
+    assert r["produtos"] == 6 and r["grupos"] == 4 and 0 < r["receita_codigo"] < 1
+    assert tarefas.processar(pasta) == 0
+    c = tarefas.abrir_resultado(pasta)
+    v = banco.ler(c, "SELECT * FROM arvore_itens").set_index("item")
+    assert v.loc["1001", "vinculo"] == "código do produto" and v.loc["1001", "subgrupo"] == "1-ARROZ"
+    assert v.loc["1004", "vinculo"] == "descrição" and v.loc["1004", "grupo"] == "400-SABOES"
+    assert v.loc["1010", "grupo"] == SEM_CLASSE
+    agg = banco.ler(c, "SELECT dimensao, chave, ano, receita_bruta, lucro_bruto FROM resultado_agregado")
+    c.close()
+    tot = agg.query("dimensao == 'total'").set_index("ano")["lucro_bruto"]
+    for dim in ("arv_departamento", "arv_secao", "arv_grupo", "arv_subgrupo"):
+        assert np.allclose(agg.query("dimensao == @dim").groupby("ano")["lucro_bruto"].sum(), tot), dim   # soma = total
+    assert "301-ARROZ E FEIJAO|2-FEIJAO" in set(agg.query("dimensao == 'arv_subgrupo'")["chave"])
+    destino = tmp_path / "Rel.xlsx"
+    assert tarefas.exportar(pasta, destino, pptx=True) == 0
+    import openpyxl
+    assert {"Por grupo (árvore)", "Por subgrupo (árvore)", "Por departamento"} <= set(openpyxl.load_workbook(destino, read_only=True).sheetnames)
+    from pptx import Presentation
+    textos = [sh.text_frame.text for s in Presentation(str(destino.with_suffix(".pptx"))).slides for sh in s.shapes if sh.has_text_frame]
+    assert any("por grupo e subgrupo" in t for t in textos) and any("árvore mercadológica do cliente" in t for t in textos)

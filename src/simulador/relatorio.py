@@ -9,14 +9,16 @@ import xlsxwriter
 from xlsxwriter.utility import xl_col_to_name, xl_rowcol_to_cell
 
 from . import banco
-from .analises import (BASES_ANO, DISCLAIMER_ELASTICIDADE, EFEITOS, LINHAS_ANO, ano_comparacao, ponte_margem, quadro_por_ano,
-                       separa_categoria, share_categorias)
+from .analises import (BASES_ANO, DISCLAIMER_ELASTICIDADE, EFEITOS, LINHAS_ANO, ano_comparacao, dims_categoria, ponte_margem,
+                       quadro_por_ano, separa_categoria, share_categorias)
 from .config import Configuracao
 from .exportacao import tabela
 
 NAVY, GOLD = "#002366", "#E59A19"   # identidade visual BMS
 DIMENSOES = [("grupo", "Por grupo", "Grupo (cClassTrib)"), ("capitulo", "Por tipo mercadológico", "Tipo mercadológico (cap. NCM)"),
              ("uf", "Por UF", "UF"), ("periodo", "Por mês", "Período"), ("categoria_is", "Imposto Seletivo", "Categoria do IS"),
+             ("arv_departamento", "Por departamento", "Departamento"), ("arv_secao", "Por seção", "Seção"),
+             ("arv_grupo", "Por grupo (árvore)", "Grupo"), ("arv_subgrupo", "Por subgrupo (árvore)", "Grupo | Subgrupo"),
              ("item", "Por item", "Código do Item")]
 COLUNAS_ANO = [("receita_bruta", "Receita bruta"), ("receita_liquida", "Receita líquida"), ("cmv", "CMV"), ("lucro_bruto", "Lucro bruto"),
                ("margem_bruta", "Margem bruta"), ("tributo_recolher", "Tributo a recolher"), ("imposto_seletivo", "Imposto Seletivo"),
@@ -68,6 +70,16 @@ def _por_dimensao(con, dim: str, rotulo: str) -> pd.DataFrame:
                 out[f"Imposto Seletivo {ano}"] = s["imposto_seletivo"].reindex(lb.index).values
                 if "is_importado" in s:
                     out[f"IS adicional importados {ano}"] = s["is_importado"].reindex(lb.index).values
+    if dim == "arv_subgrupo":            # chave grupo|subgrupo em duas colunas
+        p_ = out[rotulo].astype(str).str.split("|", n=1)
+        out.insert(0, "Grupo", p_.str[0]); out.insert(1, "Subgrupo", p_.str[1].fillna(""))
+        out = out.drop(columns=[rotulo]); rotulo = "Subgrupo"
+    if dim == "item" and banco.existe(con, "arvore_itens"):   # árvore do cliente e como o item foi ligado a ela
+        av = banco.ler(con, "SELECT * FROM arvore_itens").drop_duplicates("item").set_index("item")
+        pos = list(out.columns).index("Descrição") + 1 if "Descrição" in out.columns else 1
+        for k, (c, r_) in enumerate((("departamento", "Departamento"), ("secao", "Seção"), ("grupo", "Grupo (árvore)"),
+                                     ("subgrupo", "Subgrupo (árvore)"), ("categoria", "Categoria (árvore)"), ("vinculo", "Vínculo com a árvore"))):
+            out.insert(pos + k, r_, out[rotulo].map(av[c]).fillna("").values)
     if dim == "item":
         out["Por que a margem é negativa"] = motivos_margem_negativa(con, d, out[rotulo].values, a0)
     return out.sort_values(rotulo) if dim == "periodo" else out.sort_values(f"Receita bruta {a0}", ascending=False)
@@ -471,7 +483,8 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
         ws.freeze_panes(1, 1)
 
     # ---- ponte da margem por categoria e tratamento (ano-base x ano de comparação)
-    agg = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao IN ('total', 'capitulo', 'categoria_tratamento', 'grupo')")
+    agg = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao IN ('total', 'capitulo', 'categoria_tratamento', 'grupo', "
+                         "'arv_departamento', 'arv_secao', 'arv_grupo', 'arv_subgrupo', 'arv_grupo_tratamento')")
     if len(agg):
         a0 = int(agg["ano"].min()); a1 = ano_comparacao(cfg, agg["ano"].unique())
         a_fim = int(agg["ano"].max())
@@ -490,7 +503,7 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
                 df = ponte_margem(agg, dim, a0, AF)
                 if df.empty:
                     return df
-                if dim == "categoria_tratamento":
+                if dim in ("categoria_tratamento", "arv_subgrupo"):
                     df = separa_categoria(df)
                 base = {"chave": chave_rot, "categoria": "Categoria (cap. NCM)", "tratamento": "Tratamento", "descricao": "Descrição",
                         "receita_bruta": f"Receita bruta {a0}", "margem_0": f"Margem {a0}", "lucro_bruto_0": f"Lucro bruto {a0}"}
@@ -503,12 +516,17 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
                     fixas = df[[c for c in base if c in df.columns]].rename(columns=base)
                 partes.append(df[[c for c in cols if c in df.columns]].rename(columns=cols))
             out = pd.concat([fixas] + partes, axis=1)
-            if dim == "categoria_tratamento":
+            if dim in ("categoria_tratamento", "arv_subgrupo"):
                 out = out.drop(columns=[chave_rot])
+                if dim == "arv_subgrupo":
+                    out = out.rename(columns={"Categoria (cap. NCM)": "Grupo", "Tratamento": "Subgrupo"})
             return out.sort_values(f"Receita bruta {a0}", ascending=False)
 
         lin = 3
         for dim, rot, titulo in (("total", "Empresa", "Empresa"), ("grupo", "Grupo (cClassTrib)", "Por grupo de cClassTrib"),
+                                 ("arv_departamento", "Departamento", "Por departamento (árvore do cliente)"),
+                                 ("arv_secao", "Seção", "Por seção (árvore do cliente)"), ("arv_grupo", "Grupo (árvore)", "Por grupo (árvore do cliente)"),
+                                 ("arv_subgrupo", "Chave", "Por grupo e subgrupo (árvore do cliente)"),
                                  ("capitulo", "Categoria (cap. NCM)", "Por categoria"),
                                  ("categoria_tratamento", "Chave", "Por categoria e tratamento (subcategoria)")):
             df = bloco(dim, rot)
@@ -517,21 +535,23 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
         ws.freeze_panes(4, 1)
 
     # ---- share de vendas por categoria e disclaimer de elasticidade
-    agg_c = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao IN ('capitulo', 'categoria_tratamento')")
+    agg_c = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao IN ('capitulo', 'categoria_tratamento', 'arv_grupo', "
+                           "'arv_grupo_tratamento')")
     if len(agg_c):
         a0 = int(agg_c["ano"].min()); a1 = ano_comparacao(cfg, agg_c["ano"].unique())
-        shc = share_categorias(agg_c, a0, a1)
+        dc_, _, dt_, nome_c = dims_categoria(agg_c)
+        shc = share_categorias(agg_c, a0, a1, dc_, dt_)
         ws = wb.add_worksheet("Share e elasticidade")
         ws.write(0, 0, "Disclaimer: elasticidade não considerada – preço, volume e share de vendas por categoria estáticos", fmt["tit"])
         lin = 2
         for tit, txt in DISCLAIMER_ELASTICIDADE:
             ws.write(lin, 0, tit, fmt["sec"]); ws.write(lin, 1, txt.format(a0=a0)); lin += 1
         ws.set_column(0, 0, 36)
-        df = shc.rename(columns={"chave": "Categoria (cap. NCM)", "descricao": "Descrição", "receita_bruta": f"Receita bruta {a0}",
+        df = shc.rename(columns={"chave": "Categoria (cap. NCM)" if dc_ == "capitulo" else "Grupo (árvore do cliente)", "descricao": "Descrição", "receita_bruta": f"Receita bruta {a0}",
                                  "linhas": "Linhas de venda", "share": "% Share de vendas", "share_acumulado": "% Share acumulado",
                                  "margem_0": f"Margem {a0}", "margem_1": f"Margem {a1}",
                                  "variacao_preco_margem": f"Variação de preço p/ manter a margem {a1}", "share_is": "% da receita no Imposto Seletivo"})
-        df = df[["Categoria (cap. NCM)", "Descrição", f"Receita bruta {a0}", "Linhas de venda", "% Share de vendas", "% Share acumulado",
+        df = df[[df.columns[0] if False else ("Categoria (cap. NCM)" if dc_ == "capitulo" else "Grupo (árvore do cliente)"), "Descrição", f"Receita bruta {a0}", "Linhas de venda", "% Share de vendas", "% Share acumulado",
                  f"Margem {a0}", f"Margem {a1}", f"Variação de preço p/ manter a margem {a1}", "% da receita no Imposto Seletivo"]]
         _escreve(wb, ws, df, lin + 1, fmt, f"Share de vendas por categoria ({a0}) – mantido constante em todos os anos da projeção")
         ws.set_column(1, 1, 48)

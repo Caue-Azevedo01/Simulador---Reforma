@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS cfops_projeto (
     cfop TEXT PRIMARY KEY, simular INTEGER, atualizado_em TEXT);
 CREATE TABLE IF NOT EXISTS itens_importados (
     item TEXT PRIMARY KEY, descricao TEXT, receita REAL, arquivo TEXT, importado_em TEXT);
+CREATE TABLE IF NOT EXISTS arvore_produtos (
+    item TEXT PRIMARY KEY, departamento TEXT, secao TEXT, grupo TEXT, subgrupo TEXT, categoria TEXT, descricao TEXT, status TEXT);
 CREATE TABLE IF NOT EXISTS contabil_mensal (
     periodo TEXT, grupo TEXT, conta TEXT, descricao TEXT, valor REAL, arquivo TEXT);
 """
@@ -202,6 +204,6 @@ def anexar_dados(con: sqlite3.Connection, dados: Path | str, doc_ids: list[int] 
         if t in ("saidas", "cadastro"):
             cond += [excl] if excl else []
         con.execute(f"CREATE TEMP VIEW {t} AS SELECT * FROM d.{t}" + (" WHERE " + " AND ".join(cond) if cond else ""))
-    for t in ("revisoes", "lojas_uf", "itens_excluidos", "itens_importados", "contabil_mensal"):   # complementos do projeto
+    for t in ("revisoes", "lojas_uf", "itens_excluidos", "itens_importados", "contabil_mensal", "arvore_produtos"):   # complementos
         if con.execute("SELECT 1 FROM d.sqlite_master WHERE type = 'table' AND name = ?", (t,)).fetchone():
             con.execute(f"CREATE TEMP VIEW {t} AS SELECT * FROM d.{t}")

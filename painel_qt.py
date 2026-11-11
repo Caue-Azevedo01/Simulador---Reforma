@@ -1026,13 +1026,15 @@ class Painel(QMainWindow):
         bar = QHBoxLayout()
         rot = QLabel("Complementos do projeto:"); rot.setStyleSheet(f"font-weight: 700; color: {NAVY};")
         bar.addWidget(rot)
-        for txt, fn in (("UF das lojas…", self.uf_lojas), ("Itens importados (IS)…", self.itens_importados),
-                        ("Balancete contábil (ECD)…", self.balancete)):
+        for txt, fn in (("UF das lojas…", self.uf_lojas), ("Árvore de produtos…", self.arvore_produtos),
+                        ("Itens importados (IS)…", self.itens_importados), ("Balancete contábil (ECD)…", self.balancete)):
             b = QPushButton(txt); b.clicked.connect(fn)
             bar.addWidget(b)
         self.lbl_compl = QLabel(""); self.lbl_compl.setObjectName("subtitulo")
-        bar.addWidget(self.lbl_compl, 1)
+        self.lbl_compl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)     # não alarga a janela; texto completo na dica
+        bar.addStretch(1)
         lay.addLayout(bar)
+        lay.addWidget(self.lbl_compl)              # situação de cada complemento, na linha de baixo (texto inteiro)
         chk = QFrame(); chk.setObjectName("cartao"); cl = QGridLayout(chk); cl.setContentsMargins(16, 10, 16, 10)
         self.check = {}
         for r, (tipo, rot, nec) in enumerate(CHECKLIST):
@@ -1489,6 +1491,8 @@ class Painel(QMainWindow):
             partes = []
             if self._ufs_inf:
                 partes.append(f"UF informada em {len(self._ufs_inf)} loja(s)")
+            arv = (self._compl_inf or {}).get("arvore")
+            partes.append(f"✔ árvore: {fmt_int(arv[1])} grupos" if arv else "árvore: não informada")
             imp = (self._compl_inf or {}).get("itens_importados")
             partes.append(f"✔ {fmt_int(imp[0])} itens importados" if imp else "itens importados: não informado")
             try:
@@ -1498,6 +1502,7 @@ class Painel(QMainWindow):
                 meses = []
             partes.append(f"✔ balancete {mes_txt(meses[0])} a {mes_txt(meses[-1])}" if meses else "balancete: não informado")
             self.lbl_compl.setText("   ·   ".join(partes) if self.proj else "")
+            self.lbl_compl.setToolTip(" · ".join(partes) if self.proj else "")
 
     def uf_lojas(self):
         if not self.proj:
@@ -1548,6 +1553,14 @@ class Painel(QMainWindow):
         self._complemento("Itens importados (IS)…", "Planilhas (*.xlsx *.xls *.csv)", documentos.importar_itens_importados,
                           lambda r: f"{fmt_int(r['itens'])} itens lidos (coluna “{r['coluna_item']}”), {fmt_int(r['casados'])} com venda no "
                                     "projeto. No Imposto Seletivo, esses itens passam a ser 100% importados.")
+
+    def arvore_produtos(self):
+        """Árvore mercadológica do cliente (departamento > seção > grupo > subgrupo > categoria por código): vira a categoria das análises."""
+        from simulador import documentos
+        self._complemento("Árvore de produtos…", "Planilhas (*.xlsx *.xls *.csv)", documentos.importar_arvore,
+                          lambda r: f"{fmt_int(r['produtos'])} produtos, {fmt_int(r['grupos'])} grupos e {fmt_int(r['subgrupos'])} subgrupos. "
+                                    f"{fmt_pct(r['receita_codigo'])} da receita das vendas casa pelo código do produto; o restante é ligado no "
+                                    "processamento pela descrição e pela NCM. As análises por categoria passam a usar Grupo › Subgrupo.")
 
     def balancete(self):
         """Balancete contábil (ECD) do cliente: receita, deduções e CMV por mês, para conferir a base recebida e a margem."""

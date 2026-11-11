@@ -290,3 +290,16 @@ Os meses da base ficam na tabela `base_info`. O resultado também é aberto **po
 - **Base por ano** (tabela `base_por_ano`, aba "Base por ano" com fórmulas e slide de premissa): contábil (margem bruta ANTES do
   cruzamento com as entradas) × vendas recebidas pelas notas (sem canceladas e sem o que não é venda; sem CMV) × base simulada
   (vendas com custo), com a diferença notas × contábil e a cobertura da base simulada, por ano e mês a mês.
+
+## 13. Árvore mercadológica do cliente (categoria = Grupo, subcategoria = Grupo › Subgrupo)
+
+Painel: "Árvore de produtos…" (planilha com DEPARTAMENTO, SEÇÃO, GRUPO, SUBGRUPO, CATEGORIA e COD PRODUTO; código repetido: fica o
+ATIVO). No processamento, cada item vendido é ligado à árvore em camadas (tabela `arvore_itens`, coluna `vinculo`):
+1. código do produto; 2. descrição (a descrição da venda é o início de uma descrição da árvore e aponta um único grupo – cupons com
+descrição cortada); 3. descrição semelhante com a mesma NCM (palavras em comum, aceita abreviação; empate: grupo de maior receita);
+4. NCM (grupo de maior receita da NCM – aproximação); 5. "Sem classificação na árvore".
+
+Com a árvore, as visões por categoria da apresentação e do Excel usam o Grupo do cliente no lugar do capítulo da NCM, e a subcategoria
+é Grupo › Subgrupo. Novas dimensões: `arv_departamento`, `arv_secao`, `arv_grupo`, `arv_subgrupo` (chave grupo|subgrupo) e
+`arv_grupo_tratamento`; abas "Por departamento", "Por seção", "Por grupo (árvore)", "Por subgrupo (árvore)"; na aba "Por item", a
+árvore e o vínculo de cada item. Sem árvore, vale o capítulo da NCM (tipo mercadológico) como antes.
