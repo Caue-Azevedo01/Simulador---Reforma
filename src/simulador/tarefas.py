@@ -523,6 +523,27 @@ def exportar(pasta: Path, destino: Path, csv: bool = False, pptx: bool = False) 
     return 0
 
 
+def pendencias(pasta: Path, destino: Path) -> int:
+    """Excel de pendências: itens com custo e sem classificação pelo código na árvore do cliente, e itens sem custo (com o motivo)."""
+    if not (pasta / "simulador.db").exists():
+        print("ERRO: o projeto ainda não foi processado (o custo e a ligação com a árvore são feitos no processamento).")
+        return 2
+    from .pendencias import gerar_pendencias
+    proj = json.loads((pasta / "projeto.json").read_text(encoding="utf-8"))
+    con = abrir_resultado(pasta)
+    try:
+        passo(20, "Levantando itens sem classificação e sem custo…")
+        r = gerar_pendencias(con, destino, Configuracao(), proj.get("nome", ""))
+    finally:
+        con.close()
+    if r["sem_classificacao"] is not None:
+        print(f"   {r['sem_classificacao']:,} itens com custo e sem classificação pelo código na árvore".replace(",", "."))
+    print(f"   {r['sem_custo']:,} itens sem custo localizado".replace(",", "."))
+    print(f"   {destino}")
+    passo(100, "Pendências exportadas")
+    return 0
+
+
 def main() -> None:
     try:
         sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
@@ -536,6 +557,7 @@ def main() -> None:
     k = sub.add_parser("encerrar"); k.add_argument("pasta")
     v = sub.add_parser("revisar"); v.add_argument("pasta")
     g = sub.add_parser("triagem"); g.add_argument("pasta"); g.add_argument("--periodos", default="")
+    x = sub.add_parser("pendencias"); x.add_argument("pasta"); x.add_argument("destino")
     e.add_argument("--pptx", action="store_true", help="gera também a apresentação em PowerPoint (mesmo nome, .pptx)")
     a = ap.parse_args()
     try:
@@ -549,6 +571,8 @@ def main() -> None:
             rc = revisar(Path(a.pasta))
         elif a.cmd == "encerrar":
             rc = encerrar(Path(a.pasta))
+        elif a.cmd == "pendencias":
+            rc = pendencias(Path(a.pasta), Path(a.destino))
         else:
             rc = exportar(Path(a.pasta), Path(a.destino), a.csv, a.pptx)
     except PermissionError as ex:

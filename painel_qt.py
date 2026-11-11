@@ -1086,6 +1086,9 @@ class Painel(QMainWindow):
         self.btn_abrir = QPushButton("Abrir relatório"); self.btn_abrir.clicked.connect(lambda: self._abrir((self.proj or {}).get("ultimo_relatorio")))
         acoes.addWidget(self.btn_abrir)
         bp = QPushButton("Abrir pasta"); bp.clicked.connect(lambda: self._abrir(self.ed_pasta.text())); acoes.addWidget(bp)
+        bx = QPushButton("Extrair pendências (Excel)…"); bx.clicked.connect(self.extrair_pendencias)
+        bx.setToolTip("Itens com custo e sem classificação na árvore do cliente, e itens sem custo localizado (com o motivo)")
+        acoes.addWidget(bx)
         acoes.addStretch(1)
         self.status_exp = QLabel(""); self.status_exp.setObjectName("subtitulo"); self.status_exp.setMaximumWidth(420); acoes.addWidget(self.status_exp)
         lay.addLayout(acoes, 2, 0, 1, 3)
@@ -1763,6 +1766,21 @@ class Painel(QMainWindow):
         self._log(f"Exportando {self._destino}…")
         self._inicia("exportar", args)
 
+    def extrair_pendencias(self):
+        if not self.proj or self._ocupado():
+            return
+        if not os.path.exists(os.path.join(pasta_projeto(self.proj), "simulador.db")):
+            QMessageBox.information(self, "Pendências", "Processe o projeto antes: o custo e a ligação com a árvore são feitos no processamento.")
+            return
+        pasta = self.ed_pasta.text().strip() or PASTA
+        sug = os.path.join(pasta if os.path.isdir(pasta) else PASTA, f"Pendências de classificação e custo – {self.proj['nome']}.xlsx")
+        arq, _ = QFileDialog.getSaveFileName(self, "Extrair pendências", sug, "Excel (*.xlsx)")
+        if not arq:
+            return
+        self._destino_pend = arq
+        self._log(f"Extraindo pendências para {arq}…")
+        self._inicia("pendencias", ["-m", "simulador.tarefas", "pendencias", pasta_projeto(self.proj), arq])
+
     def escolhe_pasta(self):
         p = QFileDialog.getExistingDirectory(self, "Onde salvar o relatório", self.ed_pasta.text() or PASTA)
         if p:
@@ -1776,7 +1794,8 @@ class Painel(QMainWindow):
         self.job, self.buffer = job, []
         self.btn_processar.setEnabled(False); self.btn_exportar.setEnabled(False)
         self.barra.setValue(0)
-        (self.status_exp if job == "exportar" else self.status).setText({"processar": "Processando…", "exportar": "Exportando…",
+        (self.status_exp if job in ("exportar", "pendencias") else self.status).setText({"processar": "Processando…", "exportar": "Exportando…",
+                                                                         "pendencias": "Extraindo pendências…",
                                                                          "importar": "Importando…", "revisar": "Atualizando as análises…",
                                                                          "triagem": "Avaliando os benefícios…"}[job])
         self.proc = QProcess(self)
@@ -1800,7 +1819,7 @@ class Painel(QMainWindow):
                     self.barra.setValue(int(float(pct)))
                 except ValueError:
                     pass
-                (self.status_exp if self.job == "exportar" else self.status).setText(texto.strip())
+                (self.status_exp if self.job in ("exportar", "pendencias") else self.status).setText(texto.strip())
                 self._log(texto.strip())
             elif linha.strip():
                 self.buffer.append(linha)
@@ -1869,6 +1888,15 @@ class Painel(QMainWindow):
                 self._mostrado = None
                 self._atualiza()
                 QMessageBox.critical(self, "Atualizar análises", "\n".join(self.buffer[-3:]) or "A atualização falhou.")
+        elif job == "pendencias":
+            arq = getattr(self, "_destino_pend", "")
+            if rc == 0 and os.path.exists(arq):
+                self.status_exp.setText(f"Pendências: {os.path.basename(arq)}")
+                if QMessageBox.question(self, "Pendências", f"Pendências gravadas em:\n{arq}\n\nAbrir agora?") == QMessageBox.Yes:
+                    self._abrir(arq)
+            else:
+                self.status_exp.setText("A extração falhou — veja o log.")
+                QMessageBox.critical(self, "Pendências", "\n".join(self.buffer[-3:]) or "A extração falhou.")
         elif job == "exportar":
             if rc == 0 and os.path.exists(self._destino):
                 from painel_reforma import _agora

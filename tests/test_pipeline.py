@@ -759,3 +759,33 @@ def test_arvore_mercadologica_do_cliente(tmp_path):
     from pptx import Presentation
     textos = [sh.text_frame.text for s in Presentation(str(destino.with_suffix(".pptx"))).slides for sh in s.shapes if sh.has_text_frame]
     assert any("por grupo e subgrupo" in t for t in textos) and any("árvore mercadológica do cliente" in t for t in textos)
+
+
+def test_extrair_pendencias(tmp_path):
+    """Excel de pendências: itens com custo e sem classificação pelo código na árvore; itens sem custo com o motivo."""
+    import openpyxl
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador import documentos, tarefas
+    pasta = tmp_path / "proj"
+    pasta.mkdir()
+    _projeto_importado(pasta, gerar_ex(tmp_path / "originais"))
+    assert tarefas.pendencias(pasta, tmp_path / "x.xlsx") == 2          # antes de processar: não há custo apurado
+    d = documentos.conectar(pasta)                                    # item vendido sem nenhuma compra
+    d.execute("""INSERT INTO saidas(loja, cnpj, periodo, uf, item, descricao, ncm, cfop, quantidade, receita_bruta, icms, ipi, pis_cofins,
+                                    valor_liquido, arquivo, doc_id)
+                 SELECT loja, cnpj, periodo, uf, '777777', 'PRODUTO SEM COMPRA', ncm, cfop, quantidade, receita_bruta, icms, ipi, pis_cofins,
+                        valor_liquido, arquivo, doc_id FROM saidas LIMIT 2""")
+    d.commit(); d.close()
+    arq = tmp_path / "arvore.xlsx"
+    pd.DataFrame([("18-ALIM", "65-MERC", "301-ARROZ E FEIJAO", "1-ARROZ", "1001", "ARROZ TIPO 1 5KG")],
+                 columns=["DEPARTAMENTO", "SEÇÃO", "GRUPO", "SUBGRUPO", "COD PRODUTO", "DESCRIÇÃO"]).to_excel(arq, index=False)
+    documentos.importar_arvore(pasta, arq)
+    assert tarefas.processar(pasta) == 0
+    destino = tmp_path / "Pendências.xlsx"
+    assert tarefas.pendencias(pasta, destino) == 0
+    wb = openpyxl.load_workbook(destino, read_only=True)
+    assert {"Resumo", "Sem classificação (com custo)", "Sem custo"} <= set(wb.sheetnames)
+    sc = [r for r in wb["Sem classificação (com custo)"].iter_rows(min_row=5, values_only=True) if r[0]]
+    assert "1001" not in {str(r[0]) for r in sc} and "1005" in {str(r[0]) for r in sc}          # 1001 casou pelo código
+    sem = [r for r in wb["Sem custo"].iter_rows(min_row=5, values_only=True) if r[0]]
+    assert [str(r[0]) for r in sem] == ["777777"] and "Nenhuma entrada do item" in sem[0]
