@@ -69,8 +69,22 @@ class Configuracao:
         df["simular"] = _num(df["simular"]).astype(int)
         return df
 
+    def _cfops_entrada(self) -> pd.DataFrame:
+        df = _csv("cfop_compras.csv", self.pasta)
+        if "tipo" not in df:
+            df["tipo"] = "compra"
+        df["tipo"] = df["tipo"].str.strip().str.lower().replace("", "compra")
+        return df
+
     def cfop_compras(self) -> pd.DataFrame:
-        return _csv("cfop_compras.csv", self.pasta)
+        """CFOPs de compra para revenda (fonte principal do custo)."""
+        df = self._cfops_entrada()
+        return df[df["tipo"] == "compra"].reset_index(drop=True)
+
+    def cfop_transferencias(self) -> pd.DataFrame:
+        """CFOPs de transferência recebida: custo só para o que ficou sem compra (preço de transferência como custo)."""
+        df = self._cfops_entrada()
+        return df[df["tipo"].str.startswith("transf")].reset_index(drop=True)
 
     def aliquota_icms_uf(self) -> dict[str, float]:
         """Alíquota interna (modal) de ICMS por UF, em fração (0,205)."""

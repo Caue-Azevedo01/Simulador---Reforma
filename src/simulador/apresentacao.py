@@ -446,7 +446,10 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         rot_faixa = {"mês da venda": "Compra do mês da venda", "1 a 3 meses antes": "Compra de 1 a 3 meses antes",
                      "4 a 12 meses antes": "Compra de 4 a 12 meses antes", "mais de 12 meses antes": "Compra de mais de 12 meses antes",
                      "sem data": "Sem data (média de todas as compras)", "Sem custo": "Sem custo – fora da análise"}
-        cus["faixa"] = cus["status_custo"].map(lambda t: next((f for f in faixas if f in t), "Outros"))
+        rot_faixa["Transferência"] = "Transferência recebida (sem compra do item)"
+        faixas = ["Transferência"] + faixas
+        cus["faixa"] = cus["status_custo"].map(lambda t: "Transferência" if str(t).startswith("Transferência") else
+                                               next((f for f in faixas if f in t), "Outros"))
         gf = cus.groupby("faixa")[["linhas", "receita_bruta"]].sum()
         gf = gf.reindex([f for f in faixas + ["Outros"] if f in gf.index])
         lin = [[rot_faixa.get(f, f), br(r.linhas, 0), pp(r.linhas / tl), mi(r.receita_bruta * fator), pp(r.receita_bruta / tr)]

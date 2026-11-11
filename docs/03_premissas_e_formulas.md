@@ -303,3 +303,11 @@ Com a árvore, as visões por categoria da apresentação e do Excel usam o Grup
 é Grupo › Subgrupo. Novas dimensões: `arv_departamento`, `arv_secao`, `arv_grupo`, `arv_subgrupo` (chave grupo|subgrupo) e
 `arv_grupo_tratamento`; abas "Por departamento", "Por seção", "Por grupo (árvore)", "Por subgrupo (árvore)"; na aba "Por item", a
 árvore e o vínculo de cada item. Sem árvore, vale o capítulo da NCM (tipo mercadológico) como antes.
+
+## 14. Custo pela transferência recebida (item sem compra)
+
+`config/cfop_compras.csv` tem a coluna `tipo`: `compra` (1102, 2102, 3102, 1403, 2403, 1121, 2121) é a fonte principal do custo;
+`transferencia` (1151/2151, 1152/2152, 1408/2408, 1409/2409) só vale para a venda que ficou **sem custo de compra** (nem do mês, nem a mais
+recente, nem a média de todas as compras): o preço da transferência recebida vira o custo, com as mesmas premissas de crédito
+(ICMS, ST, PIS/COFINS) e a mesma hierarquia (mês → mais recente → sem data; loja + item → item). A origem do custo começa com
+"Transferência recebida – …" (faixa própria na cobertura de custo). Devoluções de venda (1202/1411) não entram: vêm a preço de venda.

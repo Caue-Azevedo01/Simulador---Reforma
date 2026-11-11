@@ -789,3 +789,36 @@ def test_extrair_pendencias(tmp_path):
     assert "1001" not in {str(r[0]) for r in sc} and "1005" in {str(r[0]) for r in sc}          # 1001 casou pelo código
     sem = [r for r in wb["Sem custo"].iter_rows(min_row=5, values_only=True) if r[0]]
     assert [str(r[0]) for r in sem] == ["777777"] and "Nenhuma entrada do item" in sem[0]
+
+
+def test_custo_pela_transferencia_recebida(tmp_path):
+    """Sem compra para revenda, o preço da transferência recebida (1152/1409…) vira o custo; com compra, a compra prevalece."""
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador import documentos, tarefas
+    pasta = tmp_path / "proj"
+    pasta.mkdir()
+    _projeto_importado(pasta, gerar_ex(tmp_path / "originais"))
+    assert tarefas.processar(pasta) == 0
+    c = tarefas.abrir_resultado(pasta)
+    antes = banco.ler(c, "SELECT s.item, SUM(c.cliq) AS cliq FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id GROUP BY 1").set_index("item")
+    c.close()
+    d = documentos.conectar(pasta)
+    d.execute("""INSERT INTO saidas(loja, cnpj, periodo, uf, item, descricao, ncm, cfop, quantidade, receita_bruta, icms, ipi, pis_cofins,
+                                    valor_liquido, arquivo, doc_id)
+                 SELECT loja, cnpj, periodo, uf, '888888', 'CHARQUE PRODUCAO PROPRIA', '02102000', cfop, 10, 300, 0, 0, 0, 300, arquivo, doc_id
+                 FROM saidas LIMIT 1""")
+    d.execute("""INSERT INTO entradas(loja, cnpj, periodo, item, descricao, cfop, cst_cofins, quantidade, vl_liquido, icms, ipi, pis_cofins,
+                                      arquivo, uf, doc_id)
+                 SELECT loja, cnpj, periodo, '888888', 'CHARQUE', '1152', '73', 10, 200, 0, 0, 0, arquivo, uf, doc_id FROM entradas LIMIT 1""")
+    d.execute("""INSERT INTO entradas(loja, cnpj, periodo, item, descricao, cfop, cst_cofins, quantidade, vl_liquido, icms, ipi, pis_cofins,
+                                      arquivo, uf, doc_id)
+                 SELECT loja, cnpj, periodo, '1001', 'ARROZ', '1152', '73', 1, 999999, 0, 0, 0, arquivo, uf, doc_id FROM entradas LIMIT 1""")
+    d.commit(); d.close()
+    assert tarefas.processar(pasta) == 0
+    c = tarefas.abrir_resultado(pasta)
+    st = banco.ler(c, """SELECT s.item, c.status_custo, c.com_custo, c.cliq FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id""")
+    depois = st.groupby("item")["cliq"].sum()
+    c.close()
+    t = st[st["item"] == "888888"].iloc[0]
+    assert t["com_custo"] == 1 and t["status_custo"].startswith("Transferência recebida") and t["cliq"] == pytest.approx(200)
+    assert depois["1001"] == pytest.approx(antes.loc["1001", "cliq"])        # item com compra: a transferência não muda o custo

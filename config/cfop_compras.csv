@@ -1,8 +1,16 @@
-cfop;descricao
-1102;Compra para comercialização (estadual)
-2102;Compra para comercialização (interestadual)
-3102;Compra para comercialização (importação)
-1403;Compra para comercialização com ST (estadual)
-2403;Compra para comercialização com ST (interestadual)
-1121;Compra de mercadoria em operação triangular (estadual)
-2121;Compra de mercadoria em operação triangular (interestadual)
+cfop;descricao;tipo
+1102;Compra para comercialização (estadual);compra
+2102;Compra para comercialização (interestadual);compra
+3102;Compra para comercialização (importação);compra
+1403;Compra para comercialização com ST (estadual);compra
+2403;Compra para comercialização com ST (interestadual);compra
+1121;Compra de mercadoria em operação triangular (estadual);compra
+2121;Compra de mercadoria em operação triangular (interestadual);compra
+1151;Transferência recebida de produção (estadual) – custo só sem compra;transferencia
+2151;Transferência recebida de produção (interestadual) – custo só sem compra;transferencia
+1152;Transferência recebida de mercadoria (estadual) – custo só sem compra;transferencia
+2152;Transferência recebida de mercadoria (interestadual) – custo só sem compra;transferencia
+1408;Transferência recebida de produção com ST (estadual) – custo só sem compra;transferencia
+2408;Transferência recebida de produção com ST (interestadual) – custo só sem compra;transferencia
+1409;Transferência recebida de mercadoria com ST (estadual) – custo só sem compra;transferencia
+2409;Transferência recebida de mercadoria com ST (interestadual) – custo só sem compra;transferencia

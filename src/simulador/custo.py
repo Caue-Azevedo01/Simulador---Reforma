@@ -138,33 +138,45 @@ def calcular_custos(con, cfg: Configuracao) -> pd.DataFrame:
     mês a mês (com milhões de linhas, a base inteira na memória fazia o Windows crescer o arquivo de paginação e encher o disco).
     Devolve o resumo por origem do custo (linhas e quantidade)."""
     import gc
-    cfops = set(cfg.cfop_compras()["cfop"].map(lambda x: str(int(x))))
-    lista = ",".join("'" + c + "'" for c in sorted(cfops))
-    e = banco.ler(con, "SELECT loja, item, periodo, cfop, cst_cofins, quantidade, vl_liquido, icms, ipi, pis_cofins, "
-                       f"uf, vl_contabil, cst_icms, aliq_icms, icms_st FROM entradas WHERE cfop IN ({lista})")
     if banco.existe(con, "lojas_uf"):         # UF de cada loja (operações internas ou informada no painel)
         uf_loja = dict(con.execute("SELECT loja, uf FROM lojas_uf WHERE COALESCE(uf, '') <> ''").fetchall())
     else:
         uf_loja = dict(con.execute("SELECT loja, MAX(uf) FROM saidas WHERE uf <> '' GROUP BY loja").fetchall())
     uf_padrao = str(cfg.gerais().get("uf_padrao", "") or "").strip().upper()
     if uf_padrao:
-        uf_loja = {**{l: uf_padrao for l in e["loja"].dropna().unique()}, **uf_loja}
-    e = premissas_entradas(e, uf_loja, cfg.aliquota_icms_uf(), bool(cfg.gerais_num("icms_st_retido_credita", 0)))
+        lojas = [r[0] for r in con.execute("SELECT DISTINCT loja FROM entradas")]
+        uf_loja = {**{l: uf_padrao for l in lojas}, **uf_loja}
     janela = int(cfg.gerais_num("custo_janela_meses", 0))
     sem_cred = set(cfg.cst_pis_cofins().query("gera_credito == 0")["cst"].map(lambda x: str(int(x))))
-    e = e[e["cfop"].isin(cfops) & (e["vl_liquido"] > 0) & (e["quantidade"] > 0)]
-    e = pd.DataFrame({"loja": e["loja"], "item": e["item"], "periodo": e["periodo"], "quantidade": e["quantidade"],
-                      "vl_liquido": e["vl_liquido"], "icms": e["icms"], "ipi": e["ipi"], "pis_cofins": e["pis_cofins"],
-                      "pc_sem_credito": np.where(e["cst_cofins"].isin(sem_cred), e["pis_cofins"], 0.0)})
-    mensais = tabelas_mensais(e)                                   # compras com data, por mês
-    gerais = [(chave, rotulo, _medias(e, chave)) for chave, rotulo in HIERARQUIA] if len(e) else []   # todas as compras
-    del e
-    gc.collect()
+
+    def tabelas(cfops: set[str]):
+        """Entradas desses CFOPs -> médias por mês (merge_asof) e de todas as entradas (sem data), nos dois níveis da hierarquia."""
+        if not cfops:
+            return [], []
+        lista = ",".join("'" + c + "'" for c in sorted(cfops))
+        e = banco.ler(con, "SELECT loja, item, periodo, cfop, cst_cofins, quantidade, vl_liquido, icms, ipi, pis_cofins, "
+                           f"uf, vl_contabil, cst_icms, aliq_icms, icms_st FROM entradas WHERE cfop IN ({lista})")
+        e = premissas_entradas(e, uf_loja, cfg.aliquota_icms_uf(), bool(cfg.gerais_num("icms_st_retido_credita", 0)))
+        e = e[e["cfop"].isin(cfops) & (e["vl_liquido"] > 0) & (e["quantidade"] > 0)]
+        e = pd.DataFrame({"loja": e["loja"], "item": e["item"], "periodo": e["periodo"], "quantidade": e["quantidade"],
+                          "vl_liquido": e["vl_liquido"], "icms": e["icms"], "ipi": e["ipi"], "pis_cofins": e["pis_cofins"],
+                          "pc_sem_credito": np.where(e["cst_cofins"].isin(sem_cred), e["pis_cofins"], 0.0)})
+        m = tabelas_mensais(e)
+        g = [(chave, rotulo, _medias(e, chave)) for chave, rotulo in HIERARQUIA] if len(e) else []
+        del e
+        gc.collect()
+        return m, g
+
+    cfops = set(cfg.cfop_compras()["cfop"].map(lambda x: str(int(x))))
+    mensais, gerais = tabelas(cfops)                              # compras para revenda (fonte principal)
+    # transferências recebidas (CD, produção própria): preço de transferência como custo, só para o que ficou sem compra
+    transf = set(cfg.cfop_transferencias()["cfop"].map(lambda x: str(int(x)))) if hasattr(cfg, "cfop_transferencias") else set()
+    mensais_t, gerais_t = tabelas(transf)
     periodos = [r[0] for r in con.execute("SELECT DISTINCT COALESCE(periodo, '') FROM saidas ORDER BY 1")]
     resumo = []
     for k, per in enumerate(periodos or [""]):
         s = banco.ler(con, "SELECT id, loja, item, quantidade, periodo FROM saidas WHERE COALESCE(periodo, '') = ?", (per,))
-        out = _custo_vendas(s, mensais, gerais, janela)
+        out = _custo_vendas(s, mensais, gerais, janela, mensais_t, gerais_t)
         banco.gravar(con, "custos_saidas", out, substituir=(k == 0))
         resumo.append(out.groupby("status_custo").agg(linhas=("saida_id", "size")))
         del s, out
@@ -173,27 +185,40 @@ def calcular_custos(con, cfg: Configuracao) -> pd.DataFrame:
     return pd.concat(resumo).groupby(level=0).sum() if resumo else pd.DataFrame()
 
 
-def _custo_vendas(s: pd.DataFrame, mensais, gerais, janela: int) -> pd.DataFrame:
+PREFIXO_TRANSF = "Transferência recebida – "
+
+
+def _custo_vendas(s: pd.DataFrame, mensais, gerais, janela: int, mensais_t=(), gerais_t=()) -> pd.DataFrame:
     s["status_custo"] = ""
     s["meses_antes"] = np.nan
     for m in METRICAS:
         s[m] = np.nan
-    # 1. compra do mês da venda ou a mais recente antes dela
-    x = custo_por_mes(s, None, janela, mensais).set_index("id")
-    idx = s.index[s["id"].isin(x.index)]
-    for c in METRICAS + ["status_custo", "meses_antes"]:
-        s.loc[idx, c] = s.loc[idx, "id"].map(x[c]).values
-    # 2. venda ou compras sem data: média de todas as compras (critério anterior), só para o que ficou sem custo
-    for chave, rotulo, med in gerais:
+
+    def aplica(mens, gers, prefixo=""):
         falta = s["status_custo"] == ""
         if not falta.any():
-            break
-        y = s.loc[falta, ["id"] + chave].merge(med, on=chave, how="left")
-        y = y[y["custo_unit"].notna() & (y["custo_unit"] > 0)].set_index("id")
-        ix = s.index[s["id"].isin(y.index) & falta]
-        for m in METRICAS:
-            s.loc[ix, m] = s.loc[ix, "id"].map(y[m]).values
-        s.loc[ix, "status_custo"] = rotulo + " – sem data (média de todas as compras)"
+            return
+        # 1. entrada do mês da venda ou a mais recente antes dela
+        if mens:
+            x = custo_por_mes(s[falta], None, janela, mens).set_index("id")
+            idx = s.index[s["id"].isin(x.index) & falta]
+            for c in METRICAS + ["status_custo", "meses_antes"]:
+                s.loc[idx, c] = s.loc[idx, "id"].map(x[c]).values
+            s.loc[idx, "status_custo"] = prefixo + s.loc[idx, "status_custo"].astype(str)
+        # 2. venda ou entradas sem data: média de todas as entradas, só para o que ficou sem custo
+        for chave, rotulo, med in gers:
+            falta = s["status_custo"] == ""
+            if not falta.any():
+                break
+            y = s.loc[falta, ["id"] + chave].merge(med, on=chave, how="left")
+            y = y[y["custo_unit"].notna() & (y["custo_unit"] > 0)].set_index("id")
+            ix = s.index[s["id"].isin(y.index) & falta]
+            for m in METRICAS:
+                s.loc[ix, m] = s.loc[ix, "id"].map(y[m]).values
+            s.loc[ix, "status_custo"] = prefixo + rotulo + " – sem data (média de todas as " + ("transferências)" if prefixo else "compras)")
+
+    aplica(mensais, gerais)                                   # compras para revenda
+    aplica(mensais_t, gerais_t, PREFIXO_TRANSF)               # sem compra: preço de transferência recebida
     s.loc[s["status_custo"] == "", "status_custo"] = "Sem custo – fora da análise"
     q = s["quantidade"]
     out = pd.DataFrame({"saida_id": s["id"], "status_custo": s["status_custo"],

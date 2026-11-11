@@ -40,7 +40,7 @@ def _motivo_sem_custo(con, cfg: Configuracao, itens: pd.DataFrame) -> pd.DataFra
     con.execute("DROP TABLE IF EXISTS temp.itens_pend")
     con.execute("CREATE TEMP TABLE itens_pend (item TEXT PRIMARY KEY)")
     con.executemany("INSERT OR IGNORE INTO temp.itens_pend VALUES (?)", [(str(i),) for i in itens["item"]])
-    cfops = set(cfg.cfop_compras()["cfop"].map(lambda x: str(int(x))))
+    cfops = set(cfg.cfop_compras()["cfop"].map(lambda x: str(int(x)))) | set(cfg.cfop_transferencias()["cfop"].map(lambda x: str(int(x))))
     e = banco.ler(con, """SELECT item, cfop, COUNT(*) AS n, MIN(periodo) AS primeira, SUM(quantidade) AS q, SUM(vl_liquido) AS v
                           FROM entradas WHERE item IN (SELECT item FROM temp.itens_pend) GROUP BY item, cfop""")
     e["revenda"] = e["cfop"].isin(cfops)
@@ -54,7 +54,7 @@ def _motivo_sem_custo(con, cfg: Configuracao, itens: pd.DataFrame) -> pd.DataFra
             mot.append("Nenhuma entrada do item"); det.append("código sem nota de compra no período importado (outro código na compra, "
                                                               "produção própria, transferência sem nota ou compra fora do período)")
         elif it not in rev.index:
-            mot.append("Só entradas que não são compra para revenda"); det.append(f"CFOP das entradas: {outros.get(it, '')}")
+            mot.append("Só entradas que não são compra nem transferência"); det.append(f"CFOP das entradas: {outros.get(it, '')}")
         elif (rev.loc[it, "q"] <= 0) or (rev.loc[it, "v"] <= 0):
             mot.append("Compra com quantidade ou valor zerado"); det.append("conferir a quantidade e o valor das notas de compra")
         elif str(rev.loc[it, "primeira"] or "") > str(r.ultimo_mes or ""):
