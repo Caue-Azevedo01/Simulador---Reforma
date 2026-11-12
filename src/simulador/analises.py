@@ -1,22 +1,31 @@
 """Análises sobre o resultado agregado, comuns ao Excel e à apresentação.
 
-Ponte da margem bruta entre o ano-base e o ano de comparação (2027, por padrão), por efeito. Como o preço ao consumidor é mantido,
-a receita bruta é a mesma nos dois anos e a variação do lucro bruto se decompõe exatamente nas variações dos tributos:
+Margem bruta = lucro bruto ÷ ROB pós-reforma (receita bruta sem a CBS e o IBS, que são cobrados "por fora" do preço; até 2026 a ROB
+é a própria receita bruta). Ponte da margem entre dois anos, por efeito (preço ao consumidor mantido):
 
-  ΔLucro bruto = − ΔPIS/COFINS débito − (CBS + IBS débito)      -> troca de alíquota sobre a venda (aumento ou redução de carga)
-                 − ΔIPI (venda e custo)                          -> fim do IPI (exceto janeiro/2027 nos produtos do IS)
-                 − ΔImposto Seletivo                              -> IS sem crédito no custo
-                 − ΔICMS débito                                   -> transição do ICMS (zero em 2027)
-                 + outros (resíduo; deve ser ~0)
-Em pontos percentuais: cada efeito ÷ receita bruta.
+  ΔLucro bruto = − ΔPIS/COFINS débito        -> fim do PIS/COFINS
+                 − CBS débito, − IBS débito   -> entrada da CBS e do IBS sobre a venda (alíquota por tratamento do cClassTrib)
+                 − ΔIPI (venda e custo)       -> fim do IPI (exceto janeiro/2027 nos produtos do IS)
+                 − ΔImposto Seletivo          -> IS sem crédito no custo
+                 − ΔICMS débito               -> transição do ICMS (zero em 2027; extinto em 2033)
+                 + outros (resíduo; ~0)
+Em p.p.: cada efeito ÷ ROB do ano-base; mais o ajuste da ROB (a margem do ano final é medida sobre uma ROB menor, sem CBS/IBS):
+  efeito ROB = LB₁ ÷ ROB₁ − LB₁ ÷ ROB₀.   A soma dos efeitos é exatamente a variação da margem.
 """
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
-EFEITOS = [("ef_aliquota", "PIS/COFINS → CBS/IBS"), ("ef_ipi", "Fim do IPI"), ("ef_is", "Imposto Seletivo"), ("ef_icms", "ICMS"),
-           ("ef_outros", "Outros")]
+EFEITOS = [("ef_pis_cofins", "Fim do PIS/COFINS"), ("ef_cbs", "CBS"), ("ef_ibs", "IBS"), ("ef_ipi", "Fim do IPI"),
+           ("ef_is", "Imposto Seletivo"), ("ef_icms", "ICMS"), ("ef_rob", "ROB sem CBS/IBS"), ("ef_outros", "Outros")]
+EFEITOS_RS = [(c, r) for c, r in EFEITOS if c != "ef_rob"]       # o ajuste da ROB só existe em p.p.
+
+
+def rob(df: pd.DataFrame) -> pd.Series:
+    """ROB pós-reforma: receita bruta sem CBS/IBS (por fora)."""
+    v = lambda c: df[c].astype(float).fillna(0.0) if c in df else 0.0
+    return v("receita_bruta") - v("cbs_debito") - v("ibs_debito")
 
 
 def ano_comparacao(cfg, anos) -> int:
@@ -30,32 +39,61 @@ def ano_comparacao(cfg, anos) -> int:
 
 
 def ponte_margem(agg: pd.DataFrame, dim: str, a0: int, a1: int) -> pd.DataFrame:
-    """Uma linha por chave da dimensão: receita, lucro e margem nos dois anos e os efeitos (R$ e p.p. da receita bruta)."""
+    """Uma linha por chave da dimensão: ROB, lucro e margem nos dois anos e os efeitos (R$ e p.p. da ROB do ano-base)."""
     d = agg[agg["dimensao"] == dim]
     b0 = d[d["ano"] == a0].set_index("chave"); b1 = d[d["ano"] == a1].set_index("chave").reindex(b0.index)
     v = lambda df, c: df[c].astype(float).fillna(0.0) if c in df else pd.Series(0.0, index=df.index)
     out = pd.DataFrame(index=b0.index)
     out["descricao"] = b0["descricao"].fillna("") if "descricao" in b0 else ""
     out["receita_bruta"] = v(b0, "receita_bruta")
+    out["rob_0"], out["rob_1"] = rob(b0), rob(b1)
     out["lucro_bruto_0"], out["lucro_bruto_1"] = v(b0, "lucro_bruto"), v(b1, "lucro_bruto")
-    out["ef_aliquota"] = -(v(b1, "pis_cofins_debito") - v(b0, "pis_cofins_debito")) - (v(b1, "cbs_debito") + v(b1, "ibs_debito")
-                                                                                       - v(b0, "cbs_debito") - v(b0, "ibs_debito"))
+    out["ef_pis_cofins"] = -(v(b1, "pis_cofins_debito") - v(b0, "pis_cofins_debito"))
+    out["ef_cbs"] = -(v(b1, "cbs_debito") - v(b0, "cbs_debito"))
+    out["ef_ibs"] = -(v(b1, "ibs_debito") - v(b0, "ibs_debito"))
+    out["ef_aliquota"] = out["ef_pis_cofins"] + out["ef_cbs"] + out["ef_ibs"]
     out["ef_ipi"] = -(v(b1, "ipi_debito") - v(b0, "ipi_debito")) - (v(b1, "ipi_custo") - v(b0, "ipi_custo"))
     out["ef_is"] = -(v(b1, "imposto_seletivo") - v(b0, "imposto_seletivo"))
     out["ef_icms"] = -(v(b1, "icms_debito") - v(b0, "icms_debito"))
+    out["ef_rob"] = 0.0
     out["variacao_lucro"] = out["lucro_bruto_1"] - out["lucro_bruto_0"]
-    out["ef_outros"] = out["variacao_lucro"] - out[[c for c, _ in EFEITOS if c != "ef_outros"]].sum(axis=1)
+    out["ef_outros"] = out["variacao_lucro"] - out[[c for c, _ in EFEITOS_RS if c != "ef_outros"]].sum(axis=1)
     out["is_importado"] = v(b1, "is_importado")
-    rb = out["receita_bruta"].where(out["receita_bruta"] != 0, np.nan)
-    out["margem_0"], out["margem_1"] = out["lucro_bruto_0"] / rb, out["lucro_bruto_1"] / rb
-    for c, _ in EFEITOS:
-        out[c + "_pp"] = out[c] / rb
+    r0 = out["rob_0"].where(out["rob_0"] != 0, np.nan); r1 = out["rob_1"].where(out["rob_1"] != 0, np.nan)
+    out["margem_0"], out["margem_1"] = out["lucro_bruto_0"] / r0, out["lucro_bruto_1"] / r1
+    for c, _ in EFEITOS_RS:
+        out[c + "_pp"] = out[c] / r0
+    out["ef_rob_pp"] = out["lucro_bruto_1"] / r1 - out["lucro_bruto_1"] / r0
+    out["ef_aliquota_pp"] = out["ef_aliquota"] / r0
     out["variacao_margem_pp"] = out["margem_1"] - out["margem_0"]
     out["variacao_preco_margem"] = b1["variacao_preco_margem"] if "variacao_preco_margem" in b1 else np.nan
-    # tributos sobre a venda: PIS/COFINS -> CBS/IBS e, a partir de 2029, ICMS -> IBS; faixa neutra: menos de 0,05 p.p. da receita
+    # tributos sobre a venda: PIS/COFINS -> CBS/IBS e, a partir de 2029, ICMS -> IBS; faixa neutra: menos de 0,05 p.p.
     e = out["ef_aliquota_pp"].fillna(0) + out["ef_icms_pp"].fillna(0)
     out["direcao"] = np.where(e < -0.0005, "Aumento de carga", np.where(e > 0.0005, "Redução de carga", "Neutro"))
     return out.reset_index().rename(columns={"index": "chave"})
+
+
+def o_que_muda(p0, p1) -> str:
+    """Texto curto do que muda de um ano para o outro no cronograma (parametros_anos)."""
+    f = lambda x: f"{x * 100:.1f}".replace(".", ",") + "%"
+    m = []
+    if p1["pis_cofins_vigente"] < p0["pis_cofins_vigente"]:
+        m.append("fim do PIS/COFINS")
+    if p1["ipi_vigente"] < p0["ipi_vigente"]:
+        m.append("fim do IPI")
+    if p1["is_vigente"] > p0["is_vigente"]:
+        m.append("entra o IS" + (" (fev)" if int(p1.get("is_mes_inicio", 1) or 1) > 1 else ""))
+    elif p1["is_vigente"] and int(p0.get("is_mes_inicio", 1) or 1) > 1 and int(p1.get("is_mes_inicio", 1) or 1) <= 1:
+        m.append("IS o ano todo")
+    if p1["teste_compensavel"] and not p0["teste_compensavel"]:
+        m.append(f"CBS {f(p1['cbs'])} e IBS {f(p1['ibs'])} de teste (compensáveis)")
+    elif p1["cbs"] != p0["cbs"] or (p0["teste_compensavel"] and not p1["teste_compensavel"]):
+        m.append(f"CBS {f(p1['cbs'])}")
+    if p1["ibs"] != p0["ibs"] and not p1["teste_compensavel"]:
+        m.append(f"IBS {f(p1['ibs'])}")
+    if p1["fator_icms"] != p0["fator_icms"]:
+        m.append("ICMS extinto" if p1["fator_icms"] == 0 else f"ICMS {f(p1['fator_icms'])} do atual")
+    return "; ".join(m) or "sem mudança de alíquota"
 
 
 def separa_categoria(df: pd.DataFrame) -> pd.DataFrame:

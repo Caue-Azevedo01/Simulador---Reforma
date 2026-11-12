@@ -822,3 +822,26 @@ def test_custo_pela_transferencia_recebida(tmp_path):
     t = st[st["item"] == "888888"].iloc[0]
     assert t["com_custo"] == 1 and t["status_custo"].startswith("Transferência recebida") and t["cliq"] == pytest.approx(200)
     assert depois["1001"] == pytest.approx(antes.loc["1001", "cliq"])        # item com compra: a transferência não muda o custo
+
+
+def test_ponte_soma_com_rob_e_aliquota_aberta(tmp_path):
+    """Margem sobre a ROB pós-reforma: a soma dos efeitos (PIS/COFINS, CBS, IBS, IPI, IS, ICMS, ROB, outros) é a variação da margem."""
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador import tarefas
+    from simulador.analises import EFEITOS, ponte_margem
+    pasta = tmp_path / "proj"
+    pasta.mkdir()
+    _projeto_importado(pasta, gerar_ex(tmp_path / "originais"))
+    assert tarefas.processar(pasta) == 0
+    c = tarefas.abrir_resultado(pasta)
+    agg = banco.ler(c, "SELECT * FROM resultado_agregado")
+    c.close()
+    t = agg.query("dimensao == 'total'").set_index("ano")
+    rob = t["receita_bruta"] - t["cbs_debito"] - t["ibs_debito"]
+    assert np.allclose(t["margem_bruta"], t["lucro_bruto"] / rob)                    # margem sobre a ROB sem CBS/IBS
+    for dim in ("total", "uf", "grupo", "capitulo"):
+        for a0, a1 in ((2025, 2027), (2025, 2033), (2028, 2029)):
+            p = ponte_margem(agg, dim, a0, a1)
+            soma = p[[c + "_pp" for c, _ in EFEITOS]].sum(axis=1)
+            assert np.allclose(soma, p["variacao_margem_pp"], atol=1e-9), (dim, a0, a1)
+            assert np.allclose(p["ef_pis_cofins"] + p["ef_cbs"] + p["ef_ibs"], p["ef_aliquota"])

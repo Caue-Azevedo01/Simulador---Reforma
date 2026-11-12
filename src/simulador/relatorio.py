@@ -9,7 +9,7 @@ import xlsxwriter
 from xlsxwriter.utility import xl_col_to_name, xl_rowcol_to_cell
 
 from . import banco
-from .analises import (BASES_ANO, DISCLAIMER_ELASTICIDADE, EFEITOS, LINHAS_ANO, ano_comparacao, dims_categoria, ponte_margem,
+from .analises import (BASES_ANO, DISCLAIMER_ELASTICIDADE, EFEITOS, EFEITOS_RS, LINHAS_ANO, ano_comparacao, dims_categoria, ponte_margem,
                        quadro_por_ano, separa_categoria, share_categorias)
 from .config import Configuracao
 from .exportacao import tabela
@@ -194,6 +194,7 @@ FORMULAS_DRE = {
                                     "(+) IPI + Imposto Seletivo – não recuperáveis"],
     "(=) CMV levado à DRE": ["(=) Valor bruto das compras", "(−) Créditos recuperáveis (ativo fiscal)"],
     "(=) Tributo líquido a recolher": ["Débitos sobre vendas", "(−) Créditos sobre compras"],
+    "ROB pós-reforma (receita bruta sem CBS/IBS)": ["Receita bruta de vendas", "(−) CBS sobre vendas", "(−) IBS sobre vendas"],
 }
 
 
@@ -212,6 +213,9 @@ def _dre_com_formulas(ws, dre: pd.DataFrame, lin: int, fmt: dict) -> None:
             formula = None
             if rot in FORMULAS_DRE and all(n in linha_de for n in FORMULAS_DRE[rot]):
                 formula = "=" + "+".join(c(n) for n in FORMULAS_DRE[rot])
+            elif rot.startswith("Margem bruta") and {"(=) Lucro bruto", "ROB pós-reforma (receita bruta sem CBS/IBS)"} <= set(linha_de):
+                r_ = c("ROB pós-reforma (receita bruta sem CBS/IBS)")
+                formula = f"=IF({r_}=0,0,{c('(=) Lucro bruto')}/{r_})"
             elif rot.startswith("Margem bruta") and {"(=) Lucro bruto", "Receita bruta de vendas"} <= set(linha_de):
                 formula = f"=IF({c('Receita bruta de vendas')}=0,0,{c('(=) Lucro bruto')}/{c('Receita bruta de vendas')})"
             elif rot.startswith("Carga total") and {"(=) Tributo líquido a recolher", "Imposto Seletivo (embutido no custo)"} <= set(linha_de):
@@ -285,7 +289,8 @@ def _memoria_calculo(wb, con, cfg: Configuracao, fmt: dict) -> None:
         (f"Receita líquida {F}", "=({rb}-{icmsd}-{pcd}-{ipi_vf})/(1+{acbs}+{aibs})", "rs"),
         (f"CBS débito {F}", "={rl1}*{acbs}", "rs"), (f"IBS débito {F}", "={rl1}*{aibs}", "rs"),
         (f"CMV {F}", "={custo}+{ipi_cf}+{is_}", "rs"), (f"Lucro bruto {F}", "={rl1}-{cmv1}", "rs"),
-        (f"Margem {F}", "=IF({rb}=0,0,{lb1}/{rb})", "pct"), (f"Variação do lucro {F} x {a0}", "={lb1}-{lb0}", "rs"),
+        (f"Margem {F} (% ROB sem CBS/IBS)", "=IF({rb}-{cbsd}-{ibsd}=0,0,{lb1}/({rb}-{cbsd}-{ibsd}))", "pct"),
+        (f"Variação do lucro {F} x {a0}", "={lb1}-{lb0}", "rs"),
         (f"Tributo a recolher {F}", "=({icmsd}-{ci}*FICMS_ANO)+({pcd}-{cpc}*PC_ANO)+({cbsd}-({custo}+{is_})*{acbs})"
                                     "+({ibsd}-({custo}+{is_})*{aibs})+{ipi_vf}", "rs"),
     ]
@@ -510,7 +515,8 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
                 cols = {c + "_pp": f"Efeito {rot} {AF} (p.p.)" for c, rot in EFEITOS}
                 cols.update({"margem_1": f"Margem {AF}", "variacao_margem_pp": f"Δ margem {AF} (p.p.)", "direcao": f"Troca de alíquota {AF}",
                              "lucro_bruto_1": f"Lucro bruto {AF}", "variacao_lucro": f"Variação do lucro {AF} x {a0}"})
-                cols.update({c: f"{rot} {AF} (R$)" for c, rot in EFEITOS})
+                cols.update({c: f"{rot} {AF} (R$)" for c, rot in EFEITOS_RS})
+                cols.update({"rob_1": f"ROB pós-reforma {AF}"})
                 cols.update({"is_importado": f"IS adicional importados {AF}", "variacao_preco_margem": f"Variação de preço p/ manter a margem {AF}"})
                 if fixas is None:
                     fixas = df[[c for c in base if c in df.columns]].rename(columns=base)

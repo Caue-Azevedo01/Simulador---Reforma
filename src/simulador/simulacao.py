@@ -222,13 +222,14 @@ def calcular_ano(b: pd.DataFrame, p: pd.Series) -> dict[str, np.ndarray]:
     lb25 = b["rl"].to_numpy(float) - (cliq + pcnc + b["ipi"].to_numpy(float))
     por_dentro = np.divide(1.0, 1 - t, out=np.zeros_like(t), where=(1 - t) > 0)     # ICMS >= base (dado atípico): sem fórmula
     rb_req = np.where((1 - t) > 0, (cmv + lb25) * (por_dentro + ac + ai) + dpc * pc, rb)
-    # preço para manter a MARGEM de 2025 (lucro bruto ÷ receita bruta): com D = 1/(1−t) + aCBS + aIBS, a receita líquida é (P − PIS/COFINS)/D,
-    # e (P − c0)/D − CMV = m0·P  =>  P = (CMV·D + c0) / (1 − m0·D). Margem tão alta que 1 − m0·D ~ 0 (dado atípico): vale o preço do lucro.
-    D = por_dentro + ac + ai
+    # preço para manter a MARGEM de 2025 sobre a ROB pós-reforma (sem CBS/IBS): com D = 1/(1−t) + k, k = aCBS + aIBS, V = (P − c0)/D e
+    # ROB = P − k·V; V − CMV = m0·ROB  =>  P = (CMV·D + c0·(1 + m0·k)) / (1 + m0·k − m0·D). Denominador ~0 (dado atípico): preço do lucro.
+    k = ac + ai
+    D = por_dentro + k
     m0 = np.divide(lb25, rb, out=np.zeros_like(rb), where=rb > 0)
-    den = 1 - m0 * D
+    den = 1 + m0 * k - m0 * D
     ok = ((1 - t) > 0) & (rb > 0) & (den > 0.05)
-    rb_marg = np.where(ok, (cmv * D + dpc * pc) / np.where(ok, den, 1.0), rb_req)
+    rb_marg = np.where(ok, (cmv * D + dpc * pc * (1 + m0 * k)) / np.where(ok, den, 1.0), rb_req)
     return dict(receita_bruta=rb, icms_debito=icmsd, pis_cofins_debito=pcd, ipi_debito=ipis, cbs_debito=cbsd, ibs_debito=ibsd, receita_liquida=V,
                 custo_compra=custo, ipi_custo=ipic, imposto_seletivo=isv, cmv=cmv, icms_credito=icc, pis_cofins_credito=pcc, cbs_credito=cbsc,
                 ibs_credito=ibsc, tributo_recolher=rec, lucro_bruto=lb, receita_req_preco=rb_req, receita_req_margem=rb_marg,
@@ -266,7 +267,8 @@ def _dimensoes_arvore(b: pd.DataFrame) -> dict[str, pd.Series]:
 
 def _indicadores(agg: pd.DataFrame, ano_base: int) -> pd.DataFrame:
     """Margem, carga e variações, a partir das somas do agregado."""
-    agg["margem_bruta"] = agg["lucro_bruto"] / agg["receita_bruta"].replace(0, np.nan)
+    rob = agg["receita_bruta"] - agg["cbs_debito"].fillna(0) - agg["ibs_debito"].fillna(0)      # ROB pós-reforma (sem CBS/IBS)
+    agg["margem_bruta"] = agg["lucro_bruto"] / rob.replace(0, np.nan)
     agg["carga_liquida"] = agg["tributo_recolher"] / agg["receita_bruta"].replace(0, np.nan)
     agg["carga_com_is"] = (agg["tributo_recolher"] + agg["imposto_seletivo"]) / agg["receita_bruta"].replace(0, np.nan)
     agg["variacao_teorica_preco"] = agg["receita_req_preco"] / agg["receita_bruta"].replace(0, np.nan) - 1
@@ -509,7 +511,9 @@ def montar_dre(tot: pd.DataFrame, fator: float = 1.0) -> pd.DataFrame:
         ("1. DRE (visão contábil)", None), ("Receita bruta de vendas", t["receita_bruta"]), ("(−) ICMS sobre vendas", -t["icms_debito"]),
         ("(−) PIS/COFINS sobre vendas", -t["pis_cofins_debito"]), ("(−) IPI sobre vendas", -t["ipi_debito"]), ("(−) CBS sobre vendas", -t["cbs_debito"]),
         ("(−) IBS sobre vendas", -t["ibs_debito"]), ("(=) Receita líquida", t["receita_liquida"]), ("(−) CMV – líquido de tributos recuperáveis", -t["cmv"]),
-        ("(=) Lucro bruto", t["lucro_bruto"]), ("Margem bruta (% receita bruta)", t["lucro_bruto"] / t["receita_bruta"]),
+        ("(=) Lucro bruto", t["lucro_bruto"]),
+        ("ROB pós-reforma (receita bruta sem CBS/IBS)", t["receita_bruta"] - t["cbs_debito"] - t["ibs_debito"]),
+        ("Margem bruta (% ROB pós-reforma)", t["lucro_bruto"] / (t["receita_bruta"] - t["cbs_debito"] - t["ibs_debito"])),
         ("2. Composição do CMV (reconciliação)", None), ("Custo de compra líquido (constante)", t["custo_compra"]),
         ("(+) ICMS + PIS/COFINS recuperáveis", t["icms_credito"] + t["pis_cofins_credito"]), ("(+) CBS + IBS recuperáveis", t["cbs_credito"] + t["ibs_credito"]),
         ("(+) IPI + Imposto Seletivo – não recuperáveis", t["ipi_custo"] + t["imposto_seletivo"]),

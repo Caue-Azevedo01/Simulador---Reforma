@@ -311,3 +311,12 @@ Com a árvore, as visões por categoria da apresentação e do Excel usam o Grup
 recente, nem a média de todas as compras): o preço da transferência recebida vira o custo, com as mesmas premissas de crédito
 (ICMS, ST, PIS/COFINS) e a mesma hierarquia (mês → mais recente → sem data; loja + item → item). A origem do custo começa com
 "Transferência recebida – …" (faixa própria na cobertura de custo). Devoluções de venda (1202/1411) não entram: vêm a preço de venda.
+
+## 15. Margem sobre a ROB pós-reforma e ponte com a alíquota aberta por motivo
+
+Margem bruta = lucro bruto ÷ ROB pós-reforma, ROB = receita bruta − CBS − IBS (cobrados por fora do preço; até 2026, ROB = receita
+bruta). A DRE traz a linha "ROB pós-reforma" e a margem sobre ela. A ponte entre dois anos abre a alíquota por motivo – fim do PIS/COFINS,
+CBS, IBS – além de IPI, IS, ICMS e o ajuste da ROB (LB₁ ÷ ROB₁ − LB₁ ÷ ROB₀); a soma dos efeitos é a variação da margem. O preço para
+manter a margem preserva a margem sobre a ROB: P = (CMV·D + c0·(1 + m0·k)) ÷ (1 + m0·k − m0·D), k = aCBS + aIBS.
+Apresentação: evolução ano a ano (efeitos contra o ano anterior e o que muda no cronograma), ponte por UF e slide de fatores por
+empresa, UF e grupo de cClassTrib; nos rankings por categoria, "Sem classificação na árvore" fica nos totais e fora do ranking.
