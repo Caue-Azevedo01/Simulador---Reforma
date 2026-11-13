@@ -6,11 +6,3 @@ cfop;descricao;tipo
 2403;Compra para comercialização com ST (interestadual);compra
 1121;Compra de mercadoria em operação triangular (estadual);compra
 2121;Compra de mercadoria em operação triangular (interestadual);compra
-1151;Transferência recebida de produção (estadual) – custo só sem compra;transferencia
-2151;Transferência recebida de produção (interestadual) – custo só sem compra;transferencia
-1152;Transferência recebida de mercadoria (estadual) – custo só sem compra;transferencia
-2152;Transferência recebida de mercadoria (interestadual) – custo só sem compra;transferencia
-1408;Transferência recebida de produção com ST (estadual) – custo só sem compra;transferencia
-2408;Transferência recebida de produção com ST (interestadual) – custo só sem compra;transferencia
-1409;Transferência recebida de mercadoria com ST (estadual) – custo só sem compra;transferencia
-2409;Transferência recebida de mercadoria com ST (interestadual) – custo só sem compra;transferencia
