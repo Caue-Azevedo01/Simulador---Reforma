@@ -505,7 +505,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                  [3.4, 1.2, 1.1, 1.5, 1.1], destaque=lambda i: i == len(lin) - 1,
                  cores=lambda i, j: RED if lin[i][0].startswith("Sem custo") and j > 0 else None)
         d.tb(s, 0.6, 1.95 + 0.42 * (len(lin) + 1) + 0.08, 8.3, 0.3, "Em cada faixa: média da loja + item; sem compra da loja, média do item na "
-             "empresa. O detalhe por nível está na aba “Cobertura de custo” da planilha.", size=10, italic=True, color=MUTED)
+             "empresa.", size=10, italic=True, color=MUTED)
         cob = ok["receita_bruta"].sum() / max(tr, 1e-9)
         for i, (v, t, c) in enumerate([(pp(cob, 0), "da receita de vendas coberta pela simulação", NAVY),
                                        (pp(1 - cob, 0), "da receita sem custo de compra (fora da análise)", RED),
@@ -546,8 +546,8 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         txt = (f"{mi(abs(fora))} de saídas que não são venda (transferências entre lojas, devoluções de compra, remessas, vasilhames e notas "
                f"emitidas para vendas já registradas no cupom – CFOP 5929) saem da base pelo CFOP. " if abs(fora) > 0.05e6 else "")
         d.leitura(s, min(2.1 + 0.33 * (n + 1), 6.2), txt + (f"A base simulada é igual à DRE de {a0} do simulador em todas as linhas (diferença zero); "
-                  if ok_dif else f"ATENÇÃO: a base simulada difere da DRE de {a0} do simulador – ver aba “Conciliação realizado”; ") +
-                  "CMV e lucro bruto só existem para as vendas com custo apurado. Detalhe por CFOP na aba “Conciliação realizado”.")
+                  if ok_dif else f"ATENÇÃO: a base simulada difere da DRE de {a0} do simulador; ") +
+                  "CMV e lucro bruto só existem para as vendas com custo apurado.")
 
     # ---------------------------------------------------------------- base por ano: contábil x notas recebidas x base simulada
     d.chave = "base_ano"
@@ -587,7 +587,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
             elif not tem_ctb:
                 txt.append("importe o balancete contábil (ECD) no painel para comparar a receita e a margem com a contabilidade do cliente.")
             txt.append(f"A base simulada cobre {pp(q.loc['receita_bruta', 'simulada'] / rec_n) if rec_n else '–'} da receita das notas. "
-                       "Mês a mês e fórmulas na aba “Base por ano”.")
+                       "")
             d.leitura(s, min(2.1 + 0.36 * (len(lin) + 1), 6.0), " ".join(txt), "Leitura: ")
 
     # ---------------------------------------------------------------- resumo executivo
@@ -788,19 +788,19 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         capm = agg[agg["dimensao"] == DC].pivot_table(index="chave", columns="ano", values="margem_bruta")
         capp = agg[agg["dimensao"] == DC].pivot_table(index="chave", columns="ano", values="variacao_preco_margem")
         mgc = lambda c, a: pp(capm.loc[c, a]) if c in capm.index and a in capm.columns else "–"
-        lin = [[rotc(r_.chave, r_.descricao, 18), pp(r_.share), pp(r_.share_acumulado)] + [mgc(r_.chave, a) for a in A3]
+        lin = [[rotc(r_.chave, r_.descricao, 18), pp(r_.share)] + [mgc(r_.chave, a) for a in A3]
                + [sg(capp.loc[r_.chave, a]) if r_.chave in capp.index and a in capp.columns else "–" for a in anos_cmp]
                + [pp(r_.share_is, 0) if r_.share_is >= 0.005 else "–"] for r_ in top.itertuples()]
         if len(resto):
             rr = resto["receita_bruta"].sum()
             mg_r = lambda a: pp(sum(capm.loc[c, a] * w for c, w in zip(resto["chave"], resto["receita_bruta"]) if c in capm.index) / rr)
-            lin.append([f"Demais ({len(resto)})", pp(rr / shc["receita_bruta"].sum()), "100,0%"] + [mg_r(a) for a in A3]
+            lin.append([f"Demais ({len(resto)})", pp(rr / shc["receita_bruta"].sum())] + [mg_r(a) for a in A3]
                        + [""] * len(anos_cmp) + [""])
         d.tb(s, 6.45, 1.9, 6.35, 0.35, f"Share de vendas por categoria ({a0}, mantido na projeção)", size=13, bold=True, color=NAVY)
-        cab_s = ["Categoria", "Share", "Acum."] + [f"Mg {a}" for a in A3] + [f"Preço {a}" for a in anos_cmp] + ["% IS"]
-        larg_s = [1.75, 0.5, 0.52] + [0.52] * len(A3) + [0.55] * len(anos_cmp) + [0.42]
+        cab_s = ["Categoria", "Share"] + [f"Mg {a}" for a in A3] + [f"Preço {a}" for a in anos_cmp] + ["% IS"]
+        larg_s = [1.85, 0.55] + [0.52] * len(A3) + [0.55] * len(anos_cmp) + [0.42]
         larg_s = [l_ * 6.35 / sum(larg_s) for l_ in larg_s]
-        jp = list(range(3 + len(A3), 3 + len(A3) + len(anos_cmp)))
+        jp = list(range(2 + len(A3), 2 + len(A3) + len(anos_cmp)))
         d.tabela(s, 6.45, 2.3, 6.35, 0.36 * (len(lin) + 1), cab_s, lin, larg_s, size=8, destaque=lambda i: lin[i][0].startswith("Demais"),
                  cores=lambda i, j: (RED if lin[i][j].startswith("+") else (GREEN if lin[i][j].startswith("−") else None)) if j in jp else None)
         d.tb(s, 6.45, min(2.4 + 0.36 * (len(lin) + 1), 6.55), 6.35, 0.4, f"Preço = variação de preço no ano para manter a margem de {a0}, "
@@ -845,7 +845,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         lin = [[rotc(c, b0.loc[c, "descricao"], 18), mi(b0.loc[c, "receita_bruta"])] + [mgA(c, a) for a in A3] for c in top[:10]]
         d.tabela(s, 8.2, 1.85, 4.6, 4.6, ["Categoria", "Receita"] + [f"Mg {a}" for a in A3], lin,
                  [1.7, 0.9] + [2.0 / len(A3)] * len(A3), size=9)
-        nota = "Abertura completa na aba “Margem por categoria” da planilha."
+        nota = "Abertura completa na aba “Por tipo mercadológico” da planilha."
         if SEM_CLASSE in b0.index:
             nota = (f"Sem classificação na árvore: {pp(b0.loc[SEM_CLASSE, 'receita_bruta'] / rb)} da receita (fica nos totais, fora do ranking). "
                     + nota)
@@ -911,9 +911,9 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                      cores=lambda i, j, lin=lin: cor_pp(lin[i][j]) if 3 <= j <= 2 + nc or j == 4 + nc else None)
             d.tb(s, 0.6, min(1.9 + 0.305 * (n + 1), 6.35), 12.1, 0.6, disc + " Share = participação na receita bruta total. "
                  + ("Maiores grupos que cabem no slide; até 4 subgrupos por grupo, com ao menos 1% da receita do grupo. Todos os grupos e "
-                    "subgrupos na aba “Margem por categoria”." if ARV else
+                    "subgrupos na aba “Por subgrupo (árvore)”." if ARV else
                     "Maiores categorias que cabem no slide; tratamentos com menos de 1% da receita da categoria omitidos. "
-                    "Todas as categorias e tratamentos na aba “Margem por categoria”."), size=10, italic=True, color=MUTED)
+                    "Todas as categorias na aba “Por tipo mercadológico”."), size=10, italic=True, color=MUTED)
 
         # ------------------------------------------------------------ preço para manter a margem do ano-base
         d.chave = "preco"

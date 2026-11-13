@@ -137,8 +137,8 @@ def test_tarefas_painel(tmp_path):
     destino = tmp_path / "Relatório.xlsx"
     assert tarefas.exportar(pasta, destino, pptx=True) == 0
     wb = openpyxl.load_workbook(destino, read_only=True)
-    assert {"Resumo", "DRE", "Por grupo", "Por tipo mercadológico", "Por item", "Benefícios", "Premissas", "Memória de cálculo",
-            "Margem por categoria", "Share e elasticidade", "Conciliação realizado"} <= set(wb.sheetnames)
+    assert {"Resumo", "DRE", "Por tipo mercadológico", "Por item", "Benefícios", "Premissas", "Memória de cálculo",
+            "Share e elasticidade"} <= set(wb.sheetnames)
     from pptx import Presentation
     deck = Presentation(str(destino.with_suffix(".pptx")))
     assert len(deck.slides) >= 12   # capa, premissas, resultados, próximos passos e encerramento
@@ -717,7 +717,7 @@ def test_canceladas_itens_importados_e_balancete(tmp_path):
     destino = tmp_path / "Rel.xlsx"
     assert tarefas.exportar(pasta, destino, pptx=True) == 0
     import openpyxl
-    assert "Base por ano" in openpyxl.load_workbook(destino, read_only=True).sheetnames
+    assert "Base por ano" not in openpyxl.load_workbook(destino, read_only=True).sheetnames      # aba retirada (Excel enxuto)
 
 
 def test_arvore_mercadologica_do_cliente(tmp_path):
@@ -755,7 +755,7 @@ def test_arvore_mercadologica_do_cliente(tmp_path):
     destino = tmp_path / "Rel.xlsx"
     assert tarefas.exportar(pasta, destino, pptx=True) == 0
     import openpyxl
-    assert {"Por grupo (árvore)", "Por subgrupo (árvore)", "Por departamento"} <= set(openpyxl.load_workbook(destino, read_only=True).sheetnames)
+    assert {"Por seção", "Por subgrupo (árvore)"} <= set(openpyxl.load_workbook(destino, read_only=True).sheetnames)
     from pptx import Presentation
     textos = [sh.text_frame.text for s in Presentation(str(destino.with_suffix(".pptx"))).slides for sh in s.shapes if sh.has_text_frame]
     assert any("por grupo e subgrupo" in t for t in textos) and any("árvore mercadológica do cliente" in t.lower() for t in textos)

@@ -137,7 +137,6 @@ def share_categorias(agg: pd.DataFrame, a0: int, a1: int, dim: str = "capitulo",
     else:
         out["share_is"] = 0.0
     out = out.sort_values("receita_bruta", ascending=False)
-    out["share_acumulado"] = out["share"].cumsum()
     return out.reset_index().rename(columns={"index": "chave"})
 
 

@@ -421,6 +421,11 @@ def _base_por_ano(wb, con, fmt: dict) -> None:
     ws.freeze_panes(3, 1)
 
 
+# abas fora do Excel (relatório mais enxuto); para voltar uma aba, basta tirá-la daqui
+ABAS_FORA = {"Por grupo", "Por UF", "Por mês", "Por departamento", "Por grupo (árvore)", "Margem por categoria", "Base por ano",
+             "Conciliação realizado", "Cobertura de custo"}
+
+
 def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, cliente: str = "", politica: str = "") -> Path:
     cfg = cfg or Configuracao(); destino = Path(destino)
     destino.parent.mkdir(parents=True, exist_ok=True)
@@ -480,6 +485,8 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
 
     # ---- visões por dimensão
     for dim, aba, rot in DIMENSOES:
+        if aba in ABAS_FORA:
+            continue
         df = _por_dimensao(con, dim, rot)
         if df.empty:
             continue
@@ -490,7 +497,7 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
     # ---- ponte da margem por categoria e tratamento (ano-base x ano de comparação)
     agg = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao IN ('total', 'capitulo', 'categoria_tratamento', 'grupo', "
                          "'arv_departamento', 'arv_secao', 'arv_grupo', 'arv_subgrupo', 'arv_grupo_tratamento')")
-    if len(agg):
+    if len(agg) and "Margem por categoria" not in ABAS_FORA:
         a0 = int(agg["ano"].min()); a1 = ano_comparacao(cfg, agg["ano"].unique())
         a_fim = int(agg["ano"].max())
         anos_cmp = [a1] + ([a_fim] if a_fim != a1 else [])
@@ -554,20 +561,20 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
             ws.write(lin, 0, tit, fmt["sec"]); ws.write(lin, 1, txt.format(a0=a0)); lin += 1
         ws.set_column(0, 0, 36)
         df = shc.rename(columns={"chave": "Categoria (cap. NCM)" if dc_ == "capitulo" else "Grupo (árvore do cliente)", "descricao": "Descrição", "receita_bruta": f"Receita bruta {a0}",
-                                 "linhas": "Linhas de venda", "share": "% Share de vendas", "share_acumulado": "% Share acumulado",
+                                 "linhas": "Linhas de venda", "share": "% Share de vendas",
                                  "margem_0": f"Margem {a0}", "margem_1": f"Margem {a1}",
                                  "variacao_preco_margem": f"Variação de preço p/ manter a margem {a1}", "share_is": "% da receita no Imposto Seletivo"})
-        df = df[[df.columns[0] if False else ("Categoria (cap. NCM)" if dc_ == "capitulo" else "Grupo (árvore do cliente)"), "Descrição", f"Receita bruta {a0}", "Linhas de venda", "% Share de vendas", "% Share acumulado",
+        df = df[[df.columns[0] if False else ("Categoria (cap. NCM)" if dc_ == "capitulo" else "Grupo (árvore do cliente)"), "Descrição", f"Receita bruta {a0}", "Linhas de venda", "% Share de vendas",
                  f"Margem {a0}", f"Margem {a1}", f"Variação de preço p/ manter a margem {a1}", "% da receita no Imposto Seletivo"]]
         _escreve(wb, ws, df, lin + 1, fmt, f"Share de vendas por categoria ({a0}) – mantido constante em todos os anos da projeção")
         ws.set_column(1, 1, 48)
 
     # ---- base por ano: contábil (ECD) x notas recebidas x base simulada
-    if banco.existe(con, "base_por_ano"):
+    if banco.existe(con, "base_por_ano") and "Base por ano" not in ABAS_FORA:
         _base_por_ano(wb, con, fmt)
 
     # ---- conciliação com o realizado (ano-base)
-    if banco.existe(con, "conciliacao_base"):
+    if banco.existe(con, "conciliacao_base") and "Conciliação realizado" not in ABAS_FORA:
         cc = banco.ler(con, "SELECT * FROM conciliacao_base ORDER BY ordem")
         fat = float(banco.ler(con, "SELECT fator_dre FROM base_info")["fator_dre"].iloc[0]) if banco.existe(con, "base_info") else 1.0
         for c in ("receita_bruta", "icms", "pis_cofins", "ipi", "receita_liquida", "cmv", "lucro_bruto"):
@@ -595,7 +602,7 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
         ws.freeze_panes(lin + 2, 2)
 
     # ---- cobertura de custo e premissas
-    if banco.existe(con, "resumo_custo"):
+    if banco.existe(con, "resumo_custo") and "Cobertura de custo" not in ABAS_FORA:
         cus = banco.ler(con, "SELECT status_custo AS 'Origem do custo', linhas AS 'Linhas de venda', receita_bruta AS 'Receita bruta' FROM resumo_custo ORDER BY receita_bruta DESC")
         cus["% da receita"] = cus["Receita bruta"] / max(cus["Receita bruta"].sum(), 1e-9)
         ws = wb.add_worksheet("Cobertura de custo")
