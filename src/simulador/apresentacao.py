@@ -563,15 +563,29 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                f"Lucro bruto {a} – margem {pp(mg[a])}; {('+' if dlb > 0 else '') + mi(dlb)} ({sg(mg[a] - mg[a0])[:-1]} p.p.) x {a0}")
         d.cartao(s, 0.6 + i * 4.1, 1.95, 3.9, 1.6, mi(lb[a]), rot, cor=NAVY if a == a0 or dlb >= 0 else RED, tam=30)
     pg = ponte_margem(agg, "total", a0, F).iloc[0]
-    txt = [f"Troca de alíquota sobre a venda (PIS/COFINS → CBS/IBS): {mi(pg['ef_aliquota'])} ({sg(pg['ef_aliquota_pp'])[:-1]} p.p.). "
-           f"Fim do IPI: {('+' if pg['ef_ipi'] > 0 else '') + mi(pg['ef_ipi'])}.",
-           f"Imposto Seletivo sem crédito: {mi(pg['ef_is'])} em {F} ({sg(pg['ef_is_pp'])[:-1]} p.p.)"
-           + (f", dos quais {mi(-imp_F)} pelo fator 1,45 dos importados." if imp_F else "."),
-           f"Para manter a margem de {a0}, o preço ao consumidor precisaria variar {sg(tot.loc[F, 'variacao_preco_margem'])} em {F} "
-           f"(em {a1}, com ICMS extinto: {sg(tot.loc[a1, 'variacao_preco_margem'])})."]
-    for i, t in enumerate(txt):
-        y = 3.9 + i * 0.95
-        d.circ(s, 0.6, y + 0.12, 0.45, GOLD, str(i + 1)); d.tb(s, 1.25, y, 11.45, 0.85, t, size=14, anchor=MSO_ANCHOR.MIDDLE)
+    # da margem do ano-base à do ano de comparação: quadro-resumo da ponte (variação do lucro em R$ e p.p. da ROB)
+    rs_ = lambda v: (("+" if v > 0 else "") + mi(v)) if abs(v) >= 0.05e6 else "–"
+    ponte_lin = [[f"Margem bruta {a0}", "", pp(pg["margem_0"], 2)],
+                 ["Troca de alíquota sobre a venda (sai PIS/COFINS, entra CBS/IBS)", rs_(pg["ef_aliquota"]), sg(pg["ef_aliquota_pp"], 2)[:-1] + " p.p."],
+                 ["Fim do IPI no custo de compra", rs_(pg["ef_ipi"]), sg(pg["ef_ipi_pp"], 2)[:-1] + " p.p."],
+                 ["Imposto Seletivo sem crédito" + (f" (dos quais {mi(-imp_F)} pelo fator 1,45 dos importados)" if imp_F else ""),
+                  rs_(pg["ef_is"]), sg(pg["ef_is_pp"], 2)[:-1] + " p.p."]]
+    if abs(float(pg["ef_icms_pp"] + pg["ef_outros_pp"])) >= 0.00005:
+        ponte_lin.append(["ICMS e outros", rs_(pg["ef_icms"] + pg["ef_outros"]), sg(pg["ef_icms_pp"] + pg["ef_outros_pp"], 2)[:-1] + " p.p."])
+    ponte_lin += [["Ajuste da ROB (receita sem a CBS/IBS cobrada por fora)", "", sg(pg["ef_rob_pp"], 2)[:-1] + " p.p."],
+                  [f"Margem bruta {F}", rs_(pg["variacao_lucro"]), pp(pg["margem_1"], 2)]]
+    d.tabela(s, 0.6, 3.75, 9.3, 0.31 * (len(ponte_lin) + 1), [f"Da margem de {a0} à de {F}", "Variação do lucro", "Margem (p.p.)"], ponte_lin,
+             [6.4, 1.45, 1.45], size=11, destaque=lambda i: i in (0, len(ponte_lin) - 1),
+             cores=lambda i, j: (RED if ponte_lin[i][j].startswith("−") else (GREEN if ponte_lin[i][j].startswith("+") else None))
+             if 0 < i < len(ponte_lin) - 1 else None)
+    d.tb(s, 10.1, 3.75, 2.65, 2.3, "A CBS creditada nas compras não muda a margem: pela premissa, o fornecedor mantém o preço líquido e o crédito "
+         "reduz o tributo a recolher (reconciliação). O IS substitui o IPI nos produtos do IS, com carga parecida.", size=10, italic=True, color=MUTED)
+    y3 = 3.75 + 0.31 * (len(ponte_lin) + 1) + 0.25
+    d.box(s, 0.6, y3, 12.1, 0.6, GOLD_L)
+    d.tb(s, 0.8, y3 + 0.02, 11.8, 0.56, [[("Preço: ", {"bold": True, "color": NAVY}),
+                                          (f"para manter a margem de {a0}, o preço ao consumidor precisaria variar {sg(tot.loc[F, 'variacao_preco_margem'])} "
+                                           f"em {F} (em {a1}, com ICMS extinto: {sg(tot.loc[a1, 'variacao_preco_margem'])}).", {})]],
+         size=14, anchor=MSO_ANCHOR.MIDDLE)
 
     # ---------------------------------------------------------------- metodologia
     s = d.slide("Metodologia", "Como a simulação foi construída", "Da nota fiscal de venda à DRE por ano, item a item")
@@ -681,20 +695,21 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
     for AF in anos_cmp:
         pt_ = ponte_margem(agg, "total", a0, AF).iloc[0]
         ef = [(rot, float(pt_[c + "_pp"])) for c, rot in EFEITOS if abs(float(pt_[c + "_pp"])) >= 0.0005]
-        s = d.slide("Resultados da simulação", f"Ponte da margem: {pp(pt_['margem_0'])} em {a0} para {pp(pt_['margem_1'])} em {AF}",
-                    "Efeito de cada mudança, em p.p. da ROB – alíquota aberta por motivo; margem sobre a ROB pós-reforma (sem CBS/IBS)"
-                    + (" – ICMS extinto e IBS/CBS plenos" if AF == a1 and AF != F else ""))
-        _ponte_grafico(d, s, 0.5, 1.85, 7.9, 4.95, float(pt_["margem_0"]), ef, float(pt_["margem_1"]), a0, AF)
         pu = ponte_margem(agg, "uf", a0, AF)
         pu = pu[pu["chave"] != "N/I"].sort_values("receita_bruta", ascending=False)
-        lin = [["Empresa", pp(pt_["margem_0"]), pp(pt_["margem_1"]), sg(pt_["variacao_margem_pp"])[:-1]]]
-        lin += [[r_.chave, pp(r_.margem_0), pp(r_.margem_1), sg(r_.variacao_margem_pp)[:-1]] for r_ in pu.itertuples()]
-        d.tb(s, 8.6, 1.9, 4.2, 0.35, f"Margem por UF – {a0} x {AF}", size=13, bold=True, color=NAVY)
-        d.tabela(s, 8.6, 2.3, 4.2, 0.42 * (len(lin) + 1), ["Visão", f"Mg {a0}", f"Mg {AF}", "Δ p.p."], lin, [1.35, 0.95, 0.95, 0.95], size=10,
-                 destaque=lambda i: i == 0, cores=lambda i, j, lin=lin: cor_pp(lin[i][j]) if j == 3 else None)
-        d.tb(s, 8.6, min(2.45 + 0.42 * (len(lin) + 1), 5.2), 4.2, 1.6, "Os fatores de cada UF e de cada grupo de cClassTrib estão no próximo "
-             "slide. ROB = a margem do ano final é medida sobre a receita bruta sem CBS/IBS (cobrados por fora do preço).", size=10, italic=True,
-             color=MUTED)
+        if AF != F:                        # a ponte do ano de comparação (2027) está no quadro do resumo executivo
+            s = d.slide("Resultados da simulação", f"Ponte da margem: {pp(pt_['margem_0'])} em {a0} para {pp(pt_['margem_1'])} em {AF}",
+                        "Efeito de cada mudança, em p.p. da ROB – alíquota aberta por motivo; margem sobre a ROB pós-reforma (sem CBS/IBS)"
+                        + (" – ICMS extinto e IBS/CBS plenos" if AF == a1 and AF != F else ""))
+            _ponte_grafico(d, s, 0.5, 1.85, 7.9, 4.95, float(pt_["margem_0"]), ef, float(pt_["margem_1"]), a0, AF)
+            lin = [["Empresa", pp(pt_["margem_0"]), pp(pt_["margem_1"]), sg(pt_["variacao_margem_pp"])[:-1]]]
+            lin += [[r_.chave, pp(r_.margem_0), pp(r_.margem_1), sg(r_.variacao_margem_pp)[:-1]] for r_ in pu.itertuples()]
+            d.tb(s, 8.6, 1.9, 4.2, 0.35, f"Margem por UF – {a0} x {AF}", size=13, bold=True, color=NAVY)
+            d.tabela(s, 8.6, 2.3, 4.2, 0.42 * (len(lin) + 1), ["Visão", f"Mg {a0}", f"Mg {AF}", "Δ p.p."], lin, [1.35, 0.95, 0.95, 0.95], size=10,
+                     destaque=lambda i: i == 0, cores=lambda i, j, lin=lin: cor_pp(lin[i][j]) if j == 3 else None)
+            d.tb(s, 8.6, min(2.45 + 0.42 * (len(lin) + 1), 5.2), 4.2, 1.6, "Os fatores de cada UF e de cada grupo de cClassTrib estão no próximo "
+                 "slide. ROB = a margem do ano final é medida sobre a receita bruta sem CBS/IBS (cobrados por fora do preço).", size=10, italic=True,
+                 color=MUTED)
 
         # fatores da variação: empresa, UF e grupo de cClassTrib
         pg_ = ponte_margem(agg, "grupo", a0, AF).sort_values("receita_bruta", ascending=False)
