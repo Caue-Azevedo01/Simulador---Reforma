@@ -869,25 +869,25 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         if "variacao_preco_margem" in agg:
             vm = lambda dim, ano: agg[(agg["dimensao"] == dim) & (agg["ano"] == ano)].set_index("chave")["variacao_preco_margem"]
             top8 = list(b0_ok.sort_values("receita_bruta", ascending=False).head(10).index)
-            vA = {a: vm(DC, a).reindex(top8) for a in anos_cmp}
-            ordem = vA[F].sort_values().index
-            s = d.slide("Resultados por categoria", f"Quanto o preço precisa variar em {' e '.join(str(a) for a in anos_cmp)} para manter a margem de {a0}",
-                        f"Variação teórica do preço ao consumidor que preserva a margem bruta de {a0} – 10 maiores categorias e visões gerais")
-            rot = [rotc(c, b0.loc[c, "descricao"], 30) for c in ordem]
-            ch = d.grafico(s, XL_CHART_TYPE.BAR_CLUSTERED, 0.4, 1.8, 7.6, 5.0, rot, {str(a): vA[a].reindex(ordem).values for a in anos_cmp},
-                           fmt="+0.0%;-0.0%", cores=[NAVY, GOLD])
-            ch.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW
-            tA = {a: vm("total", a) for a in anos_cmp}; gA = {a: vm("grupo", a) for a in anos_cmp}; iA = {a: vm("categoria_is", a) for a in anos_cmp}
-            lin = [["Empresa (total)"] + [sg(float(tA[a].iloc[0])) for a in anos_cmp]]
-            lin += [[g_] + [sg(float(gA[a].get(g_, np.nan))) for a in anos_cmp] for g_ in gA[F].index]
-            cis_top = [k for k in cis0.sort_values(ascending=False).index[:4] if k in iA[F].index]
-            lin += [[curto(f"IS – {k}", 30)] + [sg(float(iA[a].get(k, np.nan))) for a in anos_cmp] for k in cis_top]
-            d.tabela(s, 8.2, 1.85, 4.6, 0.38 * (len(lin) + 1), ["Visão"] + [str(a) for a in anos_cmp], lin,
-                     [2.6] + [2.0 / len(anos_cmp)] * len(anos_cmp), size=10,
-                     destaque=lambda i: i == 0, cores=lambda i, j: (RED if lin[i][j].startswith("+") else GREEN) if j else None)
-            d.tb(s, 8.2, min(1.95 + 0.38 * (len(lin) + 1), 6.0), 4.6, 0.85,
-                 "Positivo = aumento necessário; negativo = há espaço para reduzir o preço sem perder margem. Todas as visões, ano a ano, "
-                 "nas abas da planilha (coluna “Variação de preço p/ manter a margem”).", size=10, italic=True, color=MUTED)
+            # tabela categoria × ano: % que o preço ao consumidor precisa subir (+) ou pode cair (−) frente ao de 2025 para manter a margem
+            anos_p = [a for a in anos if a > a0]
+            top12 = list(b0_ok.sort_values("receita_bruta", ascending=False).head(10).index)
+            vmA = {a: vm(DC, a) for a in anos_p}
+            fv = lambda v: "–" if pd.isna(v) else ("0,0%" if abs(v) < 0.0005 else sg(v))
+            lin = [["Empresa (total)", "100,0%"] + [fv(float(vm("total", a).iloc[0])) for a in anos_p]]
+            lin += [[rotc(c, b0.loc[c, "descricao"], 30), pp(b0.loc[c, "receita_bruta"] / rb)] + [fv(vmA[a].get(c, np.nan)) for a in anos_p]
+                    for c in top12]
+            s = d.slide("Resultados por categoria", f"Quanto o preço precisa subir ou cair, ano a ano, para manter a margem de {a0}",
+                        f"Variação do preço ao consumidor frente ao preço de {a0} que preserva a margem bruta de {a0} – empresa e 10 maiores categorias")
+            d.tabela(s, 0.6, 1.85, 12.1, 0.36 * (len(lin) + 1), ["Categoria", f"Share {a0}"] + [str(a) for a in anos_p], lin,
+                     escala([3.3, 0.85] + [0.9] * len(anos_p), 12.1), size=10, destaque=lambda i: i == 0,
+                     cores=lambda i, j: (RED if lin[i][j].startswith("+") else (GREEN if lin[i][j].startswith("−") else None)) if j >= 2 else None)
+            d.tb(s, 0.6, min(1.95 + 0.395 * (len(lin) + 1), 6.3), 12.1, 0.7,
+                 [[("Leitura: ", {"bold": True, "color": NAVY}),
+                   (f"cada célula compara com o preço de {a0} (não é acumulado ano a ano). Vermelho = o preço precisa subir; verde = há espaço "
+                    f"para reduzir sem perder margem. Em {F} pesam a CBS cheia e o IS; de 2029 a {a1}, a troca do ICMS pelo IBS. Volume constante "
+                    "(sem elasticidade). Todas as categorias e visões na planilha (coluna “Variação de preço p/ manter a margem”).", {})]],
+                 size=10)
 
     # ---------------------------------------------------------------- UF
     uf = agg[(agg["dimensao"] == "uf") & (agg["chave"] != "N/I")]
