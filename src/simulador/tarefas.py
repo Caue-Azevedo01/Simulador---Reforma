@@ -544,6 +544,25 @@ def pendencias(pasta: Path, destino: Path) -> int:
     return 0
 
 
+def resultado_completo(pasta: Path, destino: Path) -> int:
+    """Módulo 2: DRE completa até o lucro líquido (despesas e outras receitas da ECD + operação do módulo 1)."""
+    if not (pasta / "simulador.db").exists():
+        print("ERRO: processe o projeto antes (o módulo 2 usa o resultado das vendas e compras do módulo 1).")
+        return 2
+    from .resultado_completo import gerar
+    proj = json.loads((pasta / "projeto.json").read_text(encoding="utf-8"))
+    passo(20, "Vinculando as contas da ECD e calculando o resultado completo…")
+    try:
+        r = gerar(pasta, destino, Configuracao(), proj.get("nome", ""))
+    except ValueError as ex:
+        print(f"ERRO: {ex}")
+        return 3
+    print(f"   {r['contas']} contas de resultado; {r['a_revisar']} a revisar ({r['pct_a_revisar']:.1%} do valor)".replace(".", ","))
+    print(f"   {destino}")
+    passo(100, "Resultado completo exportado")
+    return 0
+
+
 def main() -> None:
     try:
         sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
@@ -558,6 +577,7 @@ def main() -> None:
     v = sub.add_parser("revisar"); v.add_argument("pasta")
     g = sub.add_parser("triagem"); g.add_argument("pasta"); g.add_argument("--periodos", default="")
     x = sub.add_parser("pendencias"); x.add_argument("pasta"); x.add_argument("destino")
+    rc_ = sub.add_parser("resultado"); rc_.add_argument("pasta"); rc_.add_argument("destino")
     e.add_argument("--pptx", action="store_true", help="gera também a apresentação em PowerPoint (mesmo nome, .pptx)")
     a = ap.parse_args()
     try:
@@ -571,6 +591,8 @@ def main() -> None:
             rc = revisar(Path(a.pasta))
         elif a.cmd == "encerrar":
             rc = encerrar(Path(a.pasta))
+        elif a.cmd == "resultado":
+            rc = resultado_completo(Path(a.pasta), Path(a.destino))
         elif a.cmd == "pendencias":
             rc = pendencias(Path(a.pasta), Path(a.destino))
         else:

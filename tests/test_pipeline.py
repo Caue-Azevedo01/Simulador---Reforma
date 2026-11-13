@@ -850,3 +850,76 @@ def test_ponte_soma_com_rob_e_aliquota_aberta(tmp_path):
             soma = p[[c + "_pp" for c, _ in EFEITOS]].sum(axis=1)
             assert np.allclose(soma, p["variacao_margem_pp"], atol=1e-9), (dim, a0, a1)
             assert np.allclose(p["ef_pis_cofins"] + p["ef_cbs"] + p["ef_ibs"], p["ef_aliquota"])
+
+
+def test_modulo2_multiplicadores():
+    """Módulo 2: multiplicador por tratamento e ano (fornecedor mantém o preço líquido; preço ao cliente mantido nas receitas)."""
+    from simulador.despesas import multiplicadores
+    m = multiplicadores(anos=[2025, 2026, 2027, 2029, 2033]).set_index(["tratamento", "ano"])["multiplicador"]
+    assert m.xs(2025, level="ano").dropna().eq(1).all() and m.xs(2026, level="ano").dropna().eq(1).all()   # ano-base e teste compensável
+    assert m["energia", 2033] == pytest.approx((1 - 0.0925 - 0.2) / (1 - 0.0925))             # sem PIS/COFINS e ICMS embutidos, crédito integral
+    assert m["aluguel_imovel_pj", 2033] == pytest.approx((1 - 0.0365) / (1 - 0.0925))         # perde o crédito de 9,25% sobre o bruto
+    assert m["servico_pj", 2027] == pytest.approx((1 - 0.0365 - 0.05) / (1 - 0.05))           # ISS ainda embutido em 2027
+    assert m["beneficio_sem_credito", 2033] == pytest.approx((1 - 0.0365 - 0.05) * 1.29)      # IBS/CBS sem crédito vira custo
+    assert m["icms_nao_recuperavel", 2029] == pytest.approx(0.9) and m["icms_nao_recuperavel", 2033] == 0
+    assert m["receita_aluguel", 2033] == pytest.approx(1 + 1 / (1 + 0.29 * 0.3) - (1 - 0.0925))
+    assert m["pessoal", 2033] == 1
+
+
+def test_modulo2_resultado_completo(tmp_path):
+    """Módulo 2: contas de resultado da ECD (dois planos de contas no ano), vínculo com confiança, revisão manual e DRE até o lucro
+    líquido, com o lucro líquido do ano-base igual ao resultado contábil."""
+    import openpyxl
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador import despesas, documentos, tarefas
+    from simulador.resultado_completo import COL_TRAT_REV, importar_revisao
+    pasta = tmp_path / "proj"
+    pasta.mkdir()
+    _projeto_importado(pasta, gerar_ex(tmp_path / "originais"))
+    assert tarefas.processar(pasta) == 0
+    # plano antigo (códigos curtos, jan) e plano novo (códigos de 11 dígitos, dez) – a compensação "5"/"51" não pode capturar as despesas
+    lin = [("01/01/2025", "3", "RESULTADO", "S", 1, 0, 0), ("01/01/2025", "31", "RECEITAS OPERACIONAIS", "S", 2, 0, 0),
+           ("01/01/2025", "318101", "RECEITA DE VENDAS", "S", 4, 0, 0), ("01/01/2025", "31810100001", "RECEITA REVENDA DE MERCADORIAS", "A", 5, 0, 5000),
+           ("01/01/2025", "348789", "ENERGIA", "S", 4, 0, 0), ("01/01/2025", "34878900002", "ENERGIA ELETRICA", "A", 5, 100, 0),
+           ("01/12/2025", "5", "CONTAS DE COMPENSACAO ATIVA", "S", 1, 0, 0), ("01/12/2025", "51", "CONTAS DE COMPENSACAO ATIVA", "S", 2, 0, 0),
+           ("01/12/2025", "510101", "CONTAS DE COMPENSACAO ATIVA", "S", 4, 0, 0),
+           ("01/12/2025", "51010100002", "TRANSFERENCIA DE MERCADORIAS - ENTRADA", "A", 5, 0, 999),
+           ("01/12/2025", "50000000000", "DESPESAS OPERACIONAIS", "S", 1, 0, 0), ("01/12/2025", "51000000000", "DESPESAS OPERACIONAIS", "S", 2, 0, 0),
+           ("01/12/2025", "51110000000", "DESPESA COM PESSOAL", "S", 3, 0, 0), ("01/12/2025", "51110100000", "SALARIOS E ORDENADOS", "S", 4, 0, 0),
+           ("01/12/2025", "51110100002", "ORDENADOS E SALARIOS", "A", 5, 300, 0),
+           ("01/12/2025", "51130000000", "DESPESAS GERAIS E ADMINISTRATIVAS", "S", 3, 0, 0),
+           ("01/12/2025", "51130100000", "UTILIDADES E SERVICOS", "S", 4, 0, 0), ("01/12/2025", "51130100001", "ENERGIA ELETRICA", "A", 5, 200, 0),
+           ("01/12/2025", "51130600000", "DESPESAS GERAIS", "S", 4, 0, 0), ("01/12/2025", "51130600099", "GASTOS DIVERSOS XYZ", "A", 5, 50, 0),
+           ("01/12/2025", "51120100000", "LOCACOES COMERCIAIS", "S", 4, 0, 0), ("01/12/2025", "51120100001", "ALUGUEL PJ", "A", 5, 120, 0),
+           ("01/12/2025", "51120100999", "(-) ALUGUEL IFRS 16", "A", 5, 0, 120),
+           ("01/12/2025", "41101000000", "CUSTOS DAS MERCADORIAS E SERVICOS PRESTADOS", "S", 4, 0, 0),
+           ("01/12/2025", "41101000001", "CUSTOS DAS MERCADORIAS VENDIDAS", "A", 5, 3000, 0)]
+    bal = tmp_path / "ecd.xlsx"
+    pd.DataFrame(lin, columns=["Período", "Conta", "Descrição Conta Societária", "Tipo Conta", "Nível Conta", "Vlr Débito", "Vlr Crédito"]) \
+        .assign(**{"Natureza Conta": "04 - Contas de Resultado"}).to_excel(bal, index=False)
+    documentos.importar_balancete(pasta, bal)
+    cl = despesas.vinculo(pasta).set_index("conta")
+    assert cl.loc["51110100002", "superiores"].endswith("DESPESA COM PESSOAL > SALARIOS E ORDENADOS")
+    assert cl.loc["51110100002", "tratamento"] == "pessoal" and cl.loc["51010100002", "tipo"] == "fora"
+    assert cl.loc["34878900002", "tratamento"] == cl.loc["51130100001", "tratamento"] == "energia"
+    assert cl.loc["51120100999", "tratamento"] == "ajuste_ifrs16" and cl.loc["31810100001", "tipo"] == "operacao"
+    assert cl.loc["51130600099", "revisar"] and not cl.loc["51130100001", "revisar"]
+    # DRE: lucro líquido do ano-base = resultado contábil (sem a compensação); efeito da energia em 2033 = crédito integral
+    destino = tmp_path / "Resultado completo.xlsx"
+    assert tarefas.resultado_completo(pasta, destino) == 0
+    calc = despesas.calcular(cl.reset_index(), anos=[2025, 2033]).set_index(["conta", "ano"])
+    assert calc.loc[("51130100001", 2033), "efeito"] == pytest.approx(200 * (1 - (1 - 0.0925 - 0.2) / (1 - 0.0925)))
+    ws = openpyxl.load_workbook(destino)["DRE completa"]
+    linhas = {r[0].strip(): r[1:] for r in ws.iter_rows(min_row=6, values_only=True) if r[0]}
+    assert linhas["(=) Lucro líquido"][0] == pytest.approx(5000 - 100 - 300 - 200 - 50 - 120 + 120 - 3000)
+    # revisão manual pela planilha: a conta sem regra passa a material de consumo, com confiança 100%
+    wb = openpyxl.load_workbook(destino)
+    wv = wb["Vínculo de contas"]
+    cab = [c.value for c in wv[4]]
+    for row in wv.iter_rows(min_row=5):
+        if str(row[0].value) == "51130600099":
+            row[cab.index(COL_TRAT_REV)].value = "material_consumo"
+    wb.save(destino)
+    assert importar_revisao(pasta, destino)["revisadas"] == 1
+    r = despesas.vinculo(pasta).set_index("conta").loc["51130600099"]
+    assert r["tratamento"] == "material_consumo" and r["confianca"] == 1 and not r["revisar"] and r["origem"] == "revisão manual"

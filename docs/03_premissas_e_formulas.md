@@ -323,3 +323,34 @@ CBS, IBS – além de IPI, IS, ICMS e o ajuste da ROB (LB₁ ÷ ROB₁ − LB₁
 manter a margem preserva a margem sobre a ROB: P = (CMV·D + c0·(1 + m0·k)) ÷ (1 + m0·k − m0·D), k = aCBS + aIBS.
 Apresentação: evolução ano a ano (efeitos contra o ano anterior e o que muda no cronograma), ponte por UF e slide de fatores por
 empresa, UF e grupo de cClassTrib; nos rankings por categoria, "Sem classificação na árvore" fica nos totais e fora do ranking.
+
+## 16. Módulo 2 – resultado completo (despesas e outras receitas da ECD)
+
+O módulo 1 simula a operação (vendas e compras). O módulo 2 leva o efeito da reforma até o lucro líquido, a partir do balancete
+da ECD do ano-base (o mesmo arquivo de "Balancete contábil (ECD)…"; as contas de natureza 04 – resultado ficam na tabela
+`contabil_resultado` do dados.db).
+
+1. **Contas e hierarquia.** Cada conta analítica de resultado, somada no ano, com a cadeia de contas sintéticas acima dela no mesmo
+   mês (o plano de contas pode mudar no ano: códigos de 11 dígitos com zeros à direita e códigos curtos convivem; a compensação
+   "5/51" não captura as despesas "51xxxxxxxxx").
+2. **Vínculo (fase intermediária).** `config/despesas_regras.csv`: a primeira regra que casa vale (palavras na descrição – `A+B`
+   = todas, `|` = alternativas, termos de até 4 letras só como palavra inteira; contexto nas contas superiores; exceto). Cada regra
+   dá o tratamento, o grupo da DRE e a **confiança**. Abaixo de `confianca_minima_despesas` (70%) a conta é marcada para
+   **revisão manual** – no painel (aba "4 · Resultado completo", coluna Tratamento) ou no Excel (aba "Vínculo de contas", colunas
+   "Tratamento revisado"/"Grupo DRE revisado", depois "Importar revisão"). A revisão fica em `despesas_revisao` (confiança 100%).
+3. **Tratamentos** (`config/despesas_tratamentos.csv`): tipo (despesa, receita, icms_custo, sem_efeito, operacao, fora), se gera
+   crédito de CBS/IBS, se gera crédito de PIS/COFINS hoje, PIS/COFINS e ISS/ICMS embutidos no preço do fornecedor, redução de alíquota.
+4. **Multiplicador por ano** (valor do ano = valor contábil × multiplicador):
+   - despesa – o fornecedor mantém o preço líquido de tributos: G0 = 1/(1 − 9,25%·créd. atual); B = G0·(1 − PC embutido − ISS/ICMS
+     embutido); V = B/(1 − PC·vigente − ISS/ICMS·fator ICMS); CBS/IBS = k·V·(1 − ISS/ICMS·fator), k = (CBS+IBS)·(1 − redução), zero no
+     teste compensável; despesa = V + CBS/IBS·(1 − creditável) − 9,25%·créd. atual·PC vigente·V;
+   - outra receita – preço ao cliente mantido: V = 1/(1 + k·(1 − ISS·fator)); multiplicador = 1 + V·(1 − PC·vigente − ISS·fator) − (1 − PC − ISS);
+   - ICMS não recuperável (crédito de ICMS do imobilizado, DIFAL): × fator do ICMS; sem efeito: × 1.
+5. **DRE completa.** Lucro bruto = contábil do ano-base (vendas − deduções − CMV, com bonificações e perdas) + variação do lucro
+   bruto do módulo 1 + extrapolação proporcional às vendas sem custo (`extrapolar_cobertura_resultado`, fator = receita contábil ÷
+   receita simulada − 1); demais grupos = valor contábil ajustado; IR/CSLL = contábil − `aliquota_ir_csll` (34%) × variação do
+   resultado antes do IR/CSLL. No ano-base, o lucro líquido é igual ao resultado da ECD (conferência).
+6. **Limites (piloto).** Depreciação em estado estacionário (o efeito real é gradual, conforme a reposição dos bens); benefícios a
+   empregados (alimentação, saúde, educação) com crédito condicionado a acordo/convenção coletiva; serviços financeiros e seguros
+   com crédito a confirmar; verbas de fornecedor tratadas como receita de serviço; perdas de estoque no lucro bruto contábil (o
+   estorno do crédito na reforma não é modelado); estrutura de despesas e volume do ano-base constantes.

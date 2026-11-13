@@ -513,6 +513,11 @@ def importar_balancete(pasta: Path | str, arquivo: Path | str) -> dict:
         con.commit()
     finally:
         con.close()
+    try:                                       # módulo 2: todas as contas de resultado (despesas e outras receitas)
+        from .despesas import importar_resultado
+        importar_resultado(pasta, arquivo, df)
+    except ValueError:
+        pass
     g = out.groupby("grupo")["valor"].sum()
     return dict(meses=sorted(out["periodo"].unique().tolist()), contas=int(out["conta"].nunique()), totais=g.to_dict())
 

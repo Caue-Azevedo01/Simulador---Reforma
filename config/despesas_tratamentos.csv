@@ -1,0 +1,42 @@
+tratamento;tipo;grupo_padrao;creditavel;credito_pc_atual;pc_embutido;iss_icms_embutido;reducao;descricao;base_legal
+operacao;operacao;Lucro bruto (operação);0;0;0;0;0;Receita de vendas, deduções sobre vendas e CMV: o efeito da reforma vem do módulo 1 (vendas e compras);Módulo 1
+pessoal;sem_efeito;Despesas com pessoal;0;0;0;0;0;Salários, encargos, provisões, PLR, pró-labore: fora do campo do IBS/CBS (não é aquisição de bem ou serviço);LC 214/2025, art. 6º (relação de emprego)
+beneficio_bens;despesa;Despesas com pessoal;1;0;0,0925;0,205;0;Uniformes, fardamentos e EPI: não são uso e consumo pessoal – crédito integral;LC 214/2025, art. 57 (exceções ao uso e consumo pessoal)
+beneficio_alimentacao;despesa;Despesas com pessoal;1;0;0,0365;0,04;0,4;Alimentação do trabalhador: crédito se fornecida por força de acordo ou convenção coletiva (confirmar);LC 214/2025, art. 57 – confirmar previsão em convenção coletiva
+beneficio_saude;despesa;Despesas com pessoal;1;0;0,0365;0,02;0,6;Plano de saúde dos empregados: crédito se previsto em acordo/convenção coletiva (confirmar);LC 214/2025, art. 57 e regime específico de planos de saúde – confirmar
+beneficio_educacao;despesa;Despesas com pessoal;1;0;0,0365;0,05;0,6;Cursos e treinamentos dos empregados: crédito se ligado à atividade (confirmar);LC 214/2025, art. 57 – confirmar
+beneficio_sem_credito;despesa;Despesas com pessoal;0;0;0,0365;0,05;0;Eventos e benefícios de uso pessoal: sem crédito – o IBS/CBS cobrado vira custo;LC 214/2025, art. 57 (uso e consumo pessoal)
+aluguel_imovel_pj;despesa;Ocupação;1;1;0,0365;0;0,7;Aluguel de imóvel pago a PJ: hoje gera crédito de PIS/COFINS (9,25%) – na reforma, crédito da CBS/IBS com redução de 70% da alíquota;Lei 10.833/2003, art. 3º, IV e LC 214/2025, art. 261 (locação de imóveis)
+aluguel_imovel_pf;sem_efeito;Ocupação;0;0;0;0;0;Aluguel pago a pessoa física: em regra não contribuinte do IBS/CBS (salvo receita de locação acima de R$ 240 mil e mais de 3 imóveis);LC 214/2025, art. 251 – confirmar locadores
+condominio;sem_efeito;Ocupação;0;0;0;0;0;Condomínio edilício: não contribuinte (salvo opção pelo regime regular);LC 214/2025, art. 26
+ajuste_ifrs16;sem_efeito;Ocupação;0;0;0;0;0;Ajustes do IFRS 16 (estorno do aluguel, depreciação do direito de uso, juros do arrendamento): o tributo é calculado sobre o aluguel pago;CPC 06 (R2) – sem efeito tributário próprio
+energia;despesa;Utilidades e energia;1;1;0,0925;0,2;0;Energia elétrica: hoje crédito de PIS/COFINS (9,25%) e ICMS não recuperável no comércio – na reforma, crédito integral da CBS/IBS e fim do ICMS;Lei 10.833/2003, art. 3º, III e LC 214/2025, art. 47
+agua;despesa;Utilidades e energia;1;0;0,0925;0;0;Água e esgoto: sem crédito hoje – crédito integral na reforma;LC 214/2025, art. 47
+gas;despesa;Utilidades e energia;1;0;0,0925;0,18;0;Gás: sem crédito hoje (comércio) – crédito integral na reforma;LC 214/2025, art. 47
+combustivel;despesa;Utilidades e energia;1;0;0,06;0,18;0;Combustíveis (diesel de gerador, frota): monofásico hoje sem crédito no comércio – na reforma, crédito do IBS/CBS monofásico;LC 214/2025, arts. 172 a 180 (combustíveis)
+telecom;despesa;Utilidades e energia;1;0;0,0365;0,205;0;Telefonia, internet e comunicação de dados: ICMS-comunicação e PIS/COFINS cumulativo hoje – crédito integral na reforma;LC 214/2025, art. 47
+servico_pj;despesa;Serviços de terceiros;1;0;0,0365;0,05;0;Serviços tomados de PJ (assessorias, segurança, limpeza, temporários, marketing, manutenção): sem crédito hoje no comércio – crédito integral na reforma;LC 214/2025, art. 47 (crédito amplo)
+servico_ti;despesa;Serviços de terceiros;1;0;0,0365;0,029;0;Software, licenças, suporte e sustentação de TI: crédito integral na reforma;LC 214/2025, art. 47
+locacao_bens_moveis;despesa;Serviços de terceiros;1;1;0,0365;0;0;Locação de máquinas e equipamentos de PJ: hoje crédito de PIS/COFINS – na reforma, crédito integral;Lei 10.833/2003, art. 3º, IV e LC 214/2025, art. 47
+material_consumo;despesa;Manutenção e materiais;1;0;0,0925;0,205;0;Materiais de uso e consumo e de manutenção (bens): ICMS e PIS/COFINS sem crédito hoje – crédito integral na reforma;LC 214/2025, art. 47 (fim da restrição ao uso e consumo)
+frete;despesa;Despesas comerciais;1;0;0,0365;0,12;0;Fretes e transporte de cargas: hoje sem crédito (frete de transferência ou de uso e consumo) – crédito integral na reforma (frete na venda já dá crédito hoje – revisar);Lei 10.833/2003, art. 3º, IX e LC 214/2025, art. 47
+cartao_financeiro;despesa;Despesas comerciais;1;0;0,0465;0,02;0;Comissões de cartão (MDR), tarifas bancárias e aluguel de POS: serviços financeiros – crédito ao adquirente nas tarifas e comissões (confirmar);LC 214/2025, regime específico de serviços financeiros – confirmar crédito
+seguro;despesa;Outras despesas;1;0;0,0465;0;0;Seguros (multirrisco, garantia): regime específico – crédito ao adquirente contribuinte (confirmar);LC 214/2025, regime específico de seguros – confirmar
+deprec_bens;despesa;Depreciação e amortização;1;0;0,0925;0,12;0;Depreciação de máquinas, equipamentos, móveis, computadores e veículos: em estado estacionário, o bem novo é comprado com crédito integral e a depreciação cai;LC 214/2025, art. 47 (crédito imediato do ativo imobilizado) – efeito gradual
+deprec_benfeitorias;despesa;Depreciação e amortização;1;1;0,0365;0,1;0;Depreciação de benfeitorias e instalações: hoje crédito de PIS/COFINS – na reforma, crédito integral na construção;Lei 10.833/2003, art. 3º, VII e LC 214/2025, art. 47 – efeito gradual
+deprec_software;despesa;Depreciação e amortização;1;0;0,0365;0,029;0;Amortização de software: crédito integral na aquisição na reforma;LC 214/2025, art. 47 – efeito gradual
+deprec_sem_efeito;sem_efeito;Depreciação e amortização;0;0;0;0;0;Depreciação de reavaliação/valor justo e cessão de uso: sem efeito tributário;—
+icms_nao_recuperavel;icms_custo;Tributos e taxas;0;0;0;0;0;ICMS não recuperável (crédito do imobilizado, diferencial de alíquota): cai junto com o ICMS (fator do ICMS no ano) e some em 2033;LC 214/2025 e EC 132/2023 – extinção do ICMS
+tributo;sem_efeito;Tributos e taxas;0;0;0;0;0;Tributos, taxas, IPTU, emolumentos, contribuições: não são aquisição de bem ou serviço;—
+tributo_outras_receitas;sem_efeito;Outras receitas operacionais;0;0;0;0;0;PIS/COFINS/ISS sobre outras receitas: o efeito da reforma já é calculado na própria receita (sem dupla contagem);—
+contingencia;sem_efeito;Provisões e contingências;0;0;0;0;0;Contingências, indenizações, multas, devedores duvidosos: sem efeito;—
+outras_sem_efeito;sem_efeito;Outras despesas;0;0;0;0;0;Doações, sobras e faltas de caixa, associações de classe e outras sem aquisição de bem ou serviço tributado;—
+financeiro;sem_efeito;Resultado financeiro;0;0;0;0;0;Juros, rendimentos, descontos, atualização monetária, JCP, equivalência: sem efeito (operações de crédito e rendimentos – conservador);LC 214/2025 – operações financeiras – sem crédito modelado
+ir_csll;sem_efeito;IR e CSLL;0;0;0;0;0;IR e CSLL do período (contábil);—
+receita_servico;receita;Outras receitas operacionais;0;0;0,0925;0,05;0;Receita de serviços prestados: hoje PIS/COFINS 9,25% e ISS – na reforma, CBS/IBS por fora com o preço ao cliente mantido;LC 214/2025, art. 4º
+receita_aluguel;receita;Outras receitas operacionais;0;0;0,0925;0;0,7;Receita de aluguel: hoje PIS/COFINS 9,25% – na reforma, CBS/IBS com redução de 70% e preço mantido;LC 214/2025, art. 261
+receita_sucata;receita;Outras receitas operacionais;0;0;0;0;0;Venda de sucata: hoje PIS/COFINS suspenso (venda a PJ do lucro real) – na reforma, CBS/IBS normal com preço mantido (revisar);Lei 11.196/2005, art. 48 e LC 214/2025
+receita_verbas;receita;Outras receitas operacionais;0;0;0,0925;0;0;Verbas comerciais e ressarcimento de marketing pagos por fornecedores: tratados como receita de serviço (propaganda cooperada) – se forem desconto, reduzem o crédito das compras (revisar);LC 214/2025 – natureza da verba a confirmar
+receita_venda_imobilizado;receita;Não operacional;0;0;0;0;0;Venda de ativo imobilizado: hoje sem PIS/COFINS – na reforma, CBS/IBS normal com preço mantido;LC 214/2025, art. 4º
+recuperacao_tributos;sem_efeito;Outras receitas operacionais;0;0;0;0;0;Recuperação de tributos e ganho na venda de créditos: sem efeito;—
+fora;fora;Fora do resultado;0;0;0;0;0;Contas de compensação (transferências): fora do resultado;—

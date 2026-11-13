@@ -1,0 +1,84 @@
+ordem;palavras;contexto;exceto;tratamento;grupo_dre;confianca;observacao
+10;TRANSFERENCIA;COMPENSACAO;;fora;Fora do resultado;0,99;Conta de compensação
+11;;COMPENSACAO;;fora;Fora do resultado;0,95;Conta de compensação
+20;RECEITA+VENDA+MERCADORIA|RECEITA+REVENDA+MERCADORIA;;;operacao;Lucro bruto (operação);0,99;Receita de vendas – módulo 1
+21;ICMS+VENDAS|PIS+VENDAS|COFINS+VENDAS|ICMS BENEF;;;operacao;Lucro bruto (operação);0,98;Dedução sobre vendas – módulo 1
+22;DEVOLUCAO+VENDA|VENDAS CANCELADAS;;;operacao;Lucro bruto (operação);0,97;Devoluções e cancelamentos – módulo 1
+23;ICMS CREDITADO|CUSTOS DAS MERCADORIAS|CMV|BONIFICAC;;;operacao;Lucro bruto (operação);0,97;CMV – módulo 1
+24;PERDAS|PROVISAO PERDAS DE ESTOQUE;CUSTO;;operacao;Lucro bruto (operação);0,6;Perdas de estoque ficam no lucro bruto contábil. Na reforma, o crédito das mercadorias perdidas (furto, perecimento) é estornado – revisar risco
+30;COMISSAO+CARTAO|COMISSOES DE CARTAO|ALUGUEL DE POS|ALUGUEL POS|DESPESAS BANCARIAS|CUSTO DE OPERACOES;;;cartao_financeiro;Despesas comerciais;0,6;Serviço financeiro – confirmar o crédito ao adquirente
+31;COMISSAO+VENDAS|COMISSAO IFOOD|COMISSAO SOBRE;;;servico_pj;Despesas comerciais;0,75;Comissão paga a terceiro (marketplace, representante)
+32;PIS+SERVICO|COFINS+SERVICO|ISS|PIS/COFINS S/ OUTRAS;;;tributo_outras_receitas;Outras receitas operacionais;0,9;Tributo sobre outras receitas – efeito calculado na receita
+33;HONORARIOS S/ RECUPERACAO;;;servico_pj;Serviços de terceiros;0,75;Honorários de êxito (serviço tomado)
+40;RECEITA+ALUGUE|RECEITA DE ALUGUEIS;;;receita_aluguel;Outras receitas operacionais;0,85;Receita de aluguel
+41;SUCATA;;;receita_sucata;Outras receitas operacionais;0,65;Venda de sucata
+42;VERBAS COMERCIAIS|RESSARCIMENTO DESPESAS DE MARKETING|ACORDO DE CRESCIMENTO|RECOMPOSICAO DE MARGEM;;;receita_verbas;Outras receitas operacionais;0,45;Natureza da verba de fornecedor a confirmar (serviço x desconto)
+43;RECEITA COM SERVICOS|SERVICOS PRESTADOS;RECEITA;;receita_servico;Outras receitas operacionais;0,8;Receita de serviço
+44;PORTAL DE FORNECEDORES;;;receita_servico;Outras receitas operacionais;0,5;Portal de fornecedores – receita de serviço (revisar)
+45;RECUPERACAO DE IMPOSTOS|RECUPERACAO FISCAL|CREDITOS TRIBUTARIOS|RECUPERACAO DE DESPESA|DOACOES RECEBIDAS;;;recuperacao_tributos;Outras receitas operacionais;0,85;Recuperação – sem efeito
+46;VALOR DA VENDA|VENDA DE IMOBILIZADO;;;receita_venda_imobilizado;Não operacional;0,6;Venda de imobilizado
+47;VALOR LIQUIDO DO BEM|BAIXA DO BEM;;;outras_sem_efeito;Não operacional;0,85;Baixa de imobilizado (custo contábil)
+50;IMPOSTO DE RENDA|CONTRIBUICAO SOCIAL;IMPOSTO DE RENDA;;ir_csll;IR e CSLL;0,98;IR/CSLL
+51;IFRS;;;ajuste_ifrs16;Ocupação;0,9;Ajuste IFRS 16
+52;DIREITO DE USO|CESSAO DE USO|REAVALIACAO|VALOR JUSTO;DEPRECIACAO;;deprec_sem_efeito;Depreciação e amortização;0,85;Sem efeito (IFRS 16 / reavaliação)
+49;JUROS S/ ARRENDAMENTOS;;;ajuste_ifrs16;Resultado financeiro;0,9;Juros do arrendamento (IFRS 16)
+60;JUROS|RENDIMENTO|DESCONTOS OBTIDOS|DESCONTOS CONCEDIDOS|ATUALIZACAO MONETARIA|ANTECIPACAO DE TITULOS|ANTECIPACAO CONTAS|ANTECIPACAO CARTAO|IOF|EQUIVALENCIA|VARIACAO CAMBIAL;;;financeiro;Resultado financeiro;0,85;Resultado financeiro
+70;PRO LABORE|ORDENADOS|SALARIO|HORAS EXTRAS|ADICIONAL NOTURNO|PARTICIPACAO NOS LUCROS|PROV P/FERIAS|PROV S/13|PROVISAO PARA 13|PROVISAO PARA FERIAS|FERIAS|AVISO PREVIO|PREMIO ASSIDUIDADE|AJUDA DE CUSTO|REEMBOLSO DESPESA COM PESSOAL|INSS|FGTS|INDENIZACOES TRABALHISTAS;;;pessoal;Despesas com pessoal;0,95;Folha e encargos
+71;COMISSOES;PESSOAL;;pessoal;Despesas com pessoal;0,9;Comissão de empregados
+72;FARDAMENTO|EPI|UNIFORME;;;beneficio_bens;Despesas com pessoal;0,85;Uniformes/EPI
+73;ALIMENTACAO DO TRABALHADOR|ALIMENTACAO AO TRABALHADOR;;;beneficio_alimentacao;Despesas com pessoal;0,5;Crédito depende de previsão em convenção coletiva
+74;ASSISTENCIA MEDICA|ASSISTENCIA ODONTOLOGICA;;;beneficio_saude;Despesas com pessoal;0,5;Crédito depende de previsão em convenção coletiva
+75;TREINAMENTO|CURSOS|BOLSAS DE ESTUDO;;;beneficio_educacao;Despesas com pessoal;0,5;Crédito a confirmar
+76;VALE TRANSPORTE;;;pessoal;Despesas com pessoal;0,6;Vale-transporte: transporte coletivo urbano com redução de alíquota – sem efeito relevante
+76,5;TRANSPORTE DE FUNCIONARIO;;;servico_pj;Despesas com pessoal;0,5;Fretamento de empregados: crédito a confirmar (art. 57)
+77;ESTAGIARIOS|SEGURO DE VIDA;;;pessoal;Despesas com pessoal;0,7;Bolsa de estágio / seguro de vida
+78;EVENTOS SOCIAIS|ACIDENTE ASSOCIADOS;;;beneficio_sem_credito;Despesas com pessoal;0,55;Uso e consumo pessoal – sem crédito
+80;ALUGUEL PF;;;aluguel_imovel_pf;Ocupação;0,8;Locador pessoa física
+81;ALUGUEL PJ|ALUGUEL VARIAVEL|ALUGUEIS E CONDOMINIOS;;;aluguel_imovel_pj;Ocupação;0,8;Aluguel de imóvel de PJ
+82;CONDOMINIO;;;condominio;Ocupação;0,7;Condomínio
+83;IPTU;;;tributo;Ocupação;0,95;IPTU
+84;RESSARCIMENTO IPTU;;;tributo;Ocupação;0,9;Ressarcimento de IPTU
+90;ENERGIA;;;energia;Utilidades e energia;0,95;Energia elétrica (inclui provisões, reversões e ressarcimentos)
+91;AGUA;;;agua;Utilidades e energia;0,9;Água e esgoto
+92;GAS;;;gas;Utilidades e energia;0,85;Gás
+93;OLEO DIESEL|COMBUSTIVEL;;;combustivel;Utilidades e energia;0,85;Combustível
+94;TELEFONIA|INTERNET|COMUNICACAO DE DADOS|COMUNICACOES;;;telecom;Utilidades e energia;0,85;Telecomunicações
+95;CORREIOS|MALOTES;;;servico_pj;Utilidades e energia;0,7;Serviço postal
+100;LOCACAO DE SOFTWARE|SUSTENTACAO DE SOFTWARE|SUPORTE INFRAESTRUTURA|CUSTOMIZACAO DE SISTEMA|SERVICOS DE TECNOLOGIA|ASSESSORIA EM SISTEMAS;;;servico_ti;Serviços de terceiros;0,85;Software e TI
+101;LOCACAO DE EQUIPAMENTOS|LOCACAO EQPTOS|LOCACAO DE IMPRESSORA|LOCACAO DE COFRE|LOCACAO DE VEICULOS|ALUGUEL DE VEICULOS;;;locacao_bens_moveis;Serviços de terceiros;0,8;Locação de bens móveis de PJ
+102;SEGURO;;SEGURO DE VIDA;seguro;Outras despesas;0,6;Seguro – confirmar crédito
+103;HOLDING;;;servico_pj;Serviços de terceiros;0,6;Serviço da holding (parte relacionada) – confirmar nota fiscal e regime
+104;ECAD|ROYALTIES|DIREITOS AUTORAIS;;;servico_pj;Serviços de terceiros;0,6;Direitos autorais
+105;PROTECAO AO CREDITO|GARANTIA ESTENDIDA;;;servico_pj;Outras despesas;0,55;Serviço
+106;ASSESSORIA|CONSULTORIA|AUDITORIA|SEGURANCA E VIGILANCIA|RECRUTAMENTO|SERVICOS TEMPORARIOS|INVENTARIO|CONTROLE PRAGAS|COLETA DE LIXO|TRANSPORTE DE VALORES|SERVICOS PRESTADOS PJ|SERVICOS DE ENGENHARIA|SERVICOS DE AUDITORIA|PESQUISA DE MERCADO|AFERICAO;;;servico_pj;Serviços de terceiros;0,85;Serviço tomado de PJ
+107;MATERIAL;;;material_consumo;Manutenção e materiais;0,85;Material de uso e consumo / manutenção
+108;MANUTENCAO|CONTRATOS DE MANUTENCAO;;;servico_pj;Manutenção e materiais;0,8;Serviço de manutenção
+109;REPRODUCOES|REVISTAS E PUBLICACOES|LANCHES|BRINDES;;;material_consumo;Outras despesas;0,6;Bens de consumo
+110;REFEICOES;;;beneficio_sem_credito;Outras despesas;0,45;Refeições em viagem – crédito a confirmar
+111;HOSPEDAGEM|PASSAGENS|CONDUCAO|ESTACIONAMENTO|PEDAGIO|DIARIAS|OUTRAS DESPESAS DE VIAGENS|DESPESAS COM VIAGENS;;;servico_pj;Outras despesas;0,6;Viagens a serviço
+112;LICENCIAMENTO;;;tributo;Tributos e taxas;0,9;Licenciamento de veículos (taxa)
+113;FRETES;;;frete;Despesas comerciais;0,65;Frete – confirmar se é na venda (já dá crédito hoje)
+114;ARMAZENAGEM;;;servico_pj;Despesas comerciais;0,7;Armazenagem
+115;TELEVISAO|RADIO|OUTDOOR|JORNAIS|REVISTAS / JORNAIS|INFLUENCIADORES|ENCARTE|COMUNICACAO VISUAL|DISTRIBUICAO - GUERRILHA|CRM|PROPAGANDA|MARKETING;;;servico_pj;Marketing;0,8;Marketing e publicidade
+120;CRED ICMS IMOBILIZADO|DIF. ALIQUOTA|DIF ALIQUOTA|DIFAL;;;icms_nao_recuperavel;Tributos e taxas;0,85;ICMS não recuperável
+121;AUTO DE INFRACAO|MULTAS;;;contingencia;Tributos e taxas;0,85;Multa
+122;OUTROS IMPOSTOS;;;tributo;Tributos e taxas;0,45;Natureza a confirmar
+123;IMPOSTOS|TAXAS|EMOLUMENTOS|CUSTAS|CONTRIBUICAO SINDICAL;;;tributo;Tributos e taxas;0,85;Tributos e taxas
+130;BENFEITORIAS|INSTALACOES|EDIFICACOES;DEPRECIACAO;;deprec_benfeitorias;Depreciação e amortização;0,5;Efeito gradual (estado estacionário) – revisar
+131;SOFTWARE|AMORTIZACAO;DEPRECIACAO;;deprec_software;Depreciação e amortização;0,5;Efeito gradual (estado estacionário) – revisar
+132;;DEPRECIACAO;;deprec_bens;Depreciação e amortização;0,5;Efeito gradual (estado estacionário) – revisar
+140;CONTINGENCIA|CONTIGENCIA|INDENIZAC|DEVEDORES DUVIDOSOS|JUDICIAIS;;;contingencia;Provisões e contingências;0,9;Contingências e indenizações
+141;QUEBRA|SOBRAS|FALTAS;;;outras_sem_efeito;Outras despesas;0,85;Diferenças de caixa e quebras
+142;DOACOES;;;outras_sem_efeito;Outras despesas;0,55;Doação – fornecimento não oneroso pode ter débito (revisar)
+143;ASSOC|ASSOCIACAO DE CLASSE|CONTRIB. ASSOC;;;outras_sem_efeito;Outras despesas;0,7;Associação de classe
+150;;PESSOAL|ENCARGOS;;pessoal;Despesas com pessoal;0,6;Pelo grupo da conta
+151;;MARKETING|PROPAGANDA;;servico_pj;Marketing;0,55;Pelo grupo da conta
+152;;FINANCEIR;;financeiro;Resultado financeiro;0,6;Pelo grupo da conta
+153;;IMPOSTO DE RENDA;;ir_csll;IR e CSLL;0,8;Pelo grupo da conta
+154;;SERVICOS;;servico_pj;Serviços de terceiros;0,5;Pelo grupo da conta
+155;;UTILIDADES;;servico_pj;Utilidades e energia;0,4;Pelo grupo da conta
+156;;MANUTENCAO;;material_consumo;Manutenção e materiais;0,45;Pelo grupo da conta
+157;;RECEITA;;receita_servico;Outras receitas operacionais;0,3;Receita não identificada – revisar
+158;;NAO OPERACIONA;;outras_sem_efeito;Não operacional;0,35;Não operacional não identificado – revisar
+159;;CUSTO;;operacao;Lucro bruto (operação);0,5;Custo não identificado – revisar
+199;;;;servico_pj;Outras despesas;0,2;Sem regra – revisar

@@ -1005,6 +1005,9 @@ class Painel(QMainWindow):
         self.aba_res = QScrollArea(); self.aba_res.setWidgetResizable(True); rl.addWidget(self.aba_res, 1)
         rl.addWidget(self._barra_exportar())
         self.abas.addTab(res, "3 · Resultado")
+        self.aba_rc = self._aba_resultado_completo()
+        self.abas.addTab(self.aba_rc, "4 · Resultado completo (ECD)")
+        self.abas.currentChanged.connect(self._rc_ao_abrir)
         self.abas.addTab(self._aba_parametros(), "Parâmetros")
         self.abas.addTab(self._aba_manual(), "Manual")
         dl.addWidget(self.abas, 1)
@@ -1175,6 +1178,9 @@ class Painel(QMainWindow):
         self.cb_pol.setCurrentText(POLITICAS.get(pol, POLITICAS["sistema"]))
         self.ed_pasta.setText(proj.get("pasta_saida") or self.cfg.get("pasta_saida", PASTA))
         self.ed_nome.setText(proj.get("nome_arquivo") or nome_relatorio(proj["nome"]))
+        self._rc_proj = None                       # módulo 2: recarrega o vínculo do novo projeto
+        if getattr(self, "aba_rc", None) is not None and self.abas.currentWidget() is self.aba_rc:
+            QTimer.singleShot(0, self._rc_carrega)
         self._le_resumo()
         self._le_triagem()
         self._le_ufs_informadas()
@@ -2433,6 +2439,156 @@ class Painel(QMainWindow):
             negrito.append(all(v is None for v in x["valores"]) or x["linha"].startswith("(="))
         l.addWidget(tabela([("Linha", 340)] + [(str(a), 120) for a in dre["anos"]], linhas, direita=set(range(1, len(dre["anos"]) + 1)), negrito=negrito))
         lay.addWidget(f); lay.addStretch(1)
+
+    # ---------------- módulo 2: resultado completo (despesas e outras receitas da ECD)
+    def _aba_resultado_completo(self):
+        w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 14, 18, 14)
+        f, l = secao("Módulo 2 · Resultado completo: despesas e outras receitas da ECD",
+                     "Cada conta de resultado do balancete (ECD) do ano-base é vinculada a um tratamento de IBS/CBS (gera crédito, gera débito, "
+                     "ICMS que acaba ou sem efeito), com o % de confiança do vínculo. As contas abaixo da confiança mínima ficam marcadas para "
+                     "revisão: escolha o tratamento na coluna e a revisão é gravada no projeto. O resultado soma a operação (módulo 1) às despesas "
+                     "e outras receitas ajustadas ano a ano, até o lucro líquido. Premissas: fornecedor mantém o preço líquido; preço ao cliente mantido.")
+        lay.addWidget(f)
+        bar = QHBoxLayout()
+        b1 = QPushButton("↻  Vincular contas da ECD"); b1.clicked.connect(lambda: self._rc_carrega(True)); bar.addWidget(b1)
+        self.ck_rc_rev = QCheckBox("Só as contas a revisar"); self.ck_rc_rev.setChecked(True); self.ck_rc_rev.toggled.connect(lambda *_: self._rc_tabela())
+        bar.addWidget(self.ck_rc_rev)
+        self.ed_rc_busca = QLineEdit(); self.ed_rc_busca.setPlaceholderText("Buscar conta, descrição ou tratamento…")
+        self.ed_rc_busca.textChanged.connect(lambda *_: self._rc_tabela()); bar.addWidget(self.ed_rc_busca, 1)
+        b3 = QPushButton("Importar revisão (Excel)…"); b3.clicked.connect(self.rc_importar); bar.addWidget(b3)
+        b2 = QPushButton("⤓  Gerar resultado completo (Excel)…"); b2.setObjectName("primario"); b2.clicked.connect(self.rc_gerar); bar.addWidget(b2)
+        lay.addLayout(bar)
+        self.lbl_rc = QLabel("Abra um projeto com o balancete contábil (ECD) importado."); self.lbl_rc.setObjectName("subtitulo"); self.lbl_rc.setWordWrap(True)
+        lay.addWidget(self.lbl_rc)
+        self.tab_rc = QTableWidget(0, 9)
+        self.tab_rc.setHorizontalHeaderLabels(["Conta", "Descrição", "Contas superiores", "Valor ano-base (R$)", "Tratamento", "Grupo da DRE",
+                                               "Confiança", "Origem", "Regra / observação"])
+        for j, wd in enumerate((105, 230, 260, 120, 190, 170, 75, 95, 360)):
+            self.tab_rc.setColumnWidth(j, wd)
+        self.tab_rc.verticalHeader().setVisible(False); self.tab_rc.setAlternatingRowColors(True)
+        self.tab_rc.setEditTriggers(QAbstractItemView.NoEditTriggers); self.tab_rc.horizontalHeader().setStretchLastSection(True)
+        self.tab_rc.setWordWrap(False); self.tab_rc.verticalHeader().setDefaultSectionSize(30)
+        lay.addWidget(self.tab_rc, 1)
+        self._rc_cl, self._rc_proj, self._rc_trat = None, None, None
+        return w
+
+    def _rc_ao_abrir(self, i):
+        if self.abas.widget(i) is self.aba_rc and self.proj and self._rc_proj != self.proj["id"]:
+            self._rc_carrega()
+
+    def _rc_carrega(self, avisar=False):
+        if not self.proj:
+            return
+        from simulador import despesas
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self._rc_trat = despesas.tratamentos()
+            self._rc_cl = despesas.vinculo(pasta_projeto(self.proj))
+        except Exception as e:  # noqa: BLE001
+            QApplication.restoreOverrideCursor()
+            QMessageBox.critical(self, "Resultado completo", f"Não foi possível vincular as contas:\n{e}")
+            return
+        QApplication.restoreOverrideCursor()
+        self._rc_proj = self.proj["id"]
+        if self._rc_cl is None or self._rc_cl.empty:
+            self.lbl_rc.setText("Este projeto ainda não tem o balancete contábil (ECD). Importe-o na aba Documentos › Balancete contábil (ECD)…")
+            self.tab_rc.setRowCount(0)
+            if avisar:
+                QMessageBox.information(self, "Resultado completo", "Importe antes o balancete contábil (ECD) do ano-base.")
+            return
+        self._rc_resumo(); self._rc_tabela()
+
+    def _rc_resumo(self):
+        from simulador import despesas
+        r = despesas.resumo_vinculo(self._rc_cl)
+        ano = int(self._rc_cl["ano"].iloc[0])
+        self.lbl_rc.setText(f"ECD {ano}: {fmt_int(r['contas'])} contas de resultado · confiança média {fmt_pct(r['confianca_media'])} (ponderada pelo valor) · "
+                            f"<b>{fmt_int(r['a_revisar'])} a revisar</b> ({fmt_pct(r['pct_a_revisar'])} do valor, {fmt_rs(r['valor_a_revisar'])}) · "
+                            f"{fmt_int(r['revisadas'])} revisadas manualmente.")
+
+    def _rc_tabela(self):
+        cl = self._rc_cl
+        if cl is None or cl.empty:
+            return
+        v = cl[cl["tipo"] != "fora"]
+        if self.ck_rc_rev.isChecked():
+            v = v[v["revisar"] | (v["origem"] == "revisão manual")]
+        q = self.ed_rc_busca.text().strip().upper()
+        if q:
+            v = v[(v["conta"] + " " + v["descricao"].str.upper() + " " + v["tratamento"].str.upper() + " " + v["grupo_dre"].str.upper()).str.contains(q, regex=False)]
+        v = v.reindex(v["valor"].abs().sort_values(ascending=False).index)
+        self.tab_rc.setRowCount(len(v))
+        trats = list(self._rc_trat.index)
+        for i, r in enumerate(v.itertuples()):
+            cor = VERMELHO if r.revisar else (VERDE if r.origem == "revisão manual" else None)
+            for j, x in enumerate((r.conta, r.descricao, r.superiores, fmt_rs(r.valor), None, r.grupo_dre, fmt_pct(r.confianca), r.origem,
+                                   f"{r.regra} – {r.observacao}" if r.observacao else r.regra)):
+                if j == 4:
+                    continue
+                self.tab_rc.setItem(i, j, item_tab(x, Qt.AlignRight if j in (3, 6) else Qt.AlignLeft, cor if j == 6 else None))
+            cb = QComboBox(); cb.addItems(trats); cb.setCurrentText(r.tratamento)
+            cb.setToolTip(str(self._rc_trat.loc[r.tratamento, "descricao"]))
+            cb.activated.connect(lambda _i, c=r.conta, w=cb: self._rc_revisa(c, w.currentText()))
+            self.tab_rc.setCellWidget(i, 4, cb)
+
+    def _rc_revisa(self, conta, trat):
+        from simulador import despesas
+        despesas.salvar_revisao(pasta_projeto(self.proj), {conta: (trat, "")})
+        self._log(f"Resultado completo: conta {conta} revisada para “{trat}”.")
+        self._rc_cl = despesas.vinculo(pasta_projeto(self.proj))
+        self._rc_resumo()
+
+    def rc_importar(self):
+        if not self.proj:
+            return
+        arq, _ = QFileDialog.getOpenFileName(self, "Importar revisão do vínculo", self.ed_pasta.text() or PASTA, "Excel (*.xlsx)")
+        if not arq:
+            return
+        from simulador.resultado_completo import importar_revisao
+        try:
+            r = importar_revisao(pasta_projeto(self.proj), arq)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.critical(self, "Importar revisão", f"Não foi possível importar:\n{e}")
+            return
+        txt = f"{fmt_int(r['revisadas'])} contas revisadas."
+        if r["invalidos"]:
+            txt += "\n\nTratamentos não reconhecidos (ignorados):\n" + "\n".join(r["invalidos"][:15])
+        self._log("Resultado completo: revisão importada – " + txt.split("\n")[0])
+        QMessageBox.information(self, "Importar revisão", txt)
+        self._rc_carrega()
+
+    def rc_gerar(self):
+        if not self.proj:
+            return
+        pasta = pasta_projeto(self.proj)
+        if not os.path.exists(os.path.join(pasta, "simulador.db")):
+            QMessageBox.information(self, "Resultado completo", "Processe o projeto antes: o resultado completo parte das vendas e compras (módulo 1).")
+            return
+        dest = self.ed_pasta.text().strip() or PASTA
+        sug = os.path.join(dest if os.path.isdir(dest) else PASTA, f"Resultado completo (ECD) – {self.proj['nome']}.xlsx")
+        arq, _ = QFileDialog.getSaveFileName(self, "Gerar resultado completo", sug, "Excel (*.xlsx)")
+        if not arq:
+            return
+        from simulador.resultado_completo import gerar
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            r = gerar(pasta, arq, cliente=self.proj["nome"])
+        except PermissionError:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "Resultado completo", "O arquivo está aberto no Excel – feche-o e gere de novo.")
+            return
+        except Exception as e:  # noqa: BLE001
+            QApplication.restoreOverrideCursor()
+            QMessageBox.critical(self, "Resultado completo", f"Não foi possível gerar:\n{e}")
+            return
+        QApplication.restoreOverrideCursor()
+        ll = r["lucro_liquido"]
+        anos = sorted(ll)
+        self._log(f"Resultado completo gerado: {arq}")
+        self._rc_carrega()
+        if QMessageBox.question(self, "Resultado completo", f"Gerado em:\n{arq}\n\nLucro líquido: " + " · ".join(
+                f"{a}: {fmt_rs(ll[a])}" for a in anos if a in (anos[0], 2027, anos[-1])) + "\n\nAbrir agora?") == QMessageBox.Yes:
+            self._abrir(arq)
 
     # ---------------- utilidades
     def _log(self, txt):

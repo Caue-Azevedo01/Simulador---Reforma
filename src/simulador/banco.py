@@ -52,6 +52,10 @@ CREATE TABLE IF NOT EXISTS arvore_produtos (
     item TEXT PRIMARY KEY, departamento TEXT, secao TEXT, grupo TEXT, subgrupo TEXT, categoria TEXT, descricao TEXT, status TEXT);
 CREATE TABLE IF NOT EXISTS contabil_mensal (
     periodo TEXT, grupo TEXT, conta TEXT, descricao TEXT, valor REAL, arquivo TEXT);
+CREATE TABLE IF NOT EXISTS contabil_resultado (
+    periodo TEXT, conta TEXT, descricao TEXT, nivel REAL, superiores TEXT, valor REAL, arquivo TEXT);
+CREATE TABLE IF NOT EXISTS despesas_revisao (
+    conta TEXT PRIMARY KEY, tratamento TEXT, grupo_dre TEXT, revisado_em TEXT);
 """
 ESQUEMA = ESQUEMA_CONTROLE + ESQUEMA_BASE
 INDICES = [
