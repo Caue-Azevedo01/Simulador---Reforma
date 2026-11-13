@@ -86,6 +86,8 @@ class Deck:
         self.layout = self.prs.slide_layouts[6]
         self.rodape = rodape
         self.n = 0
+        self.chave = ""                 # chave do slide em criação (ordem configurável: config/apresentacao_ordem.csv)
+        self.registro = []              # (slide, chave, caixa do número da página)
 
     # ---- elementos básicos
     def tb(self, s, x, y, w, h, text, size=14, color=INK, bold=False, font=BODY, align=PP_ALIGN.LEFT, anchor=MSO_ANCHOR.TOP, italic=False):
@@ -139,11 +141,13 @@ class Deck:
             self.tb(s, 0.6, 1.43, 12.1, 0.3, sub, size=13, color=MUTED)
         self.box(s, 0, 7.42, 13.333, 0.08, NAVY, radius=False)
         self.tb(s, 0.6, 7.02, 10.5, 0.3, self.rodape, size=10, color=MUTED)
-        self.tb(s, 12.0, 7.02, 0.75, 0.3, str(self.n), size=10, color=MUTED, align=PP_ALIGN.RIGHT)
+        num = self.tb(s, 12.0, 7.02, 0.75, 0.3, str(self.n), size=10, color=MUTED, align=PP_ALIGN.RIGHT)
+        self.registro.append((s, self.chave, num))
         return s
 
     def capa(self, cliente: str, base: str):
         s = self.prs.slides.add_slide(self.layout); self.n += 1
+        self.registro.append((s, "capa", None))
         s.background.fill.solid(); s.background.fill.fore_color.rgb = CAPA
         self.box(s, 0, 0, 13.333, 0.1, GOLD, radius=False); self.box(s, 0, 7.4, 13.333, 0.1, GOLD, radius=False)
         self.box(s, 5.1, 0.95, 3.13, 1.85, WHITE)
@@ -160,8 +164,34 @@ class Deck:
 
     def encerramento(self):
         s = self.prs.slides.add_slide(self.layout); self.n += 1
+        self.registro.append((s, "encerramento", None))
         s.background.fill.solid(); s.background.fill.fore_color.rgb = NAVY
         self.logo(s, "logo_bms_branco.png", 4.67, 2.6, 4.0)
+
+    def ordenar(self, ordem: list[str]) -> None:
+        """Reordena os slides pela lista de chaves (na ordem de criação dentro da mesma chave), exclui os que não estão na lista
+        e renumera as páginas."""
+        if not ordem:
+            return
+        lst = self.prs.slides._sldIdLst
+        ids = list(lst)
+        por_slide = {id(s): ids[i] for i, s in enumerate(self.prs.slides)}
+        novo = []
+        for k in ordem:
+            novo += [(s, num) for s, c, num in self.registro if c == k]
+        manter = {id(s) for s, _ in novo}
+        for s, c, _ in self.registro:
+            if id(s) not in manter:
+                el = por_slide[id(s)]
+                self.prs.part.drop_rel(el.rId)
+                lst.remove(el)
+        for el in list(lst):
+            lst.remove(el)
+        for s, _ in novo:
+            lst.append(por_slide[id(s)])
+        for n, (s, num) in enumerate(novo, 1):
+            if num is not None:
+                num.text_frame.paragraphs[0].runs[0].text = str(n)
 
     # ---- tabela e gráficos
     def tabela(self, s, x, y, w, h, cab, linhas, larguras, size=12, destaque=None, cores=None):
@@ -338,6 +368,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
     d.capa(cliente or "Cliente", base_txt)
 
     # ---------------------------------------------------------------- premissas: alíquotas
+    d.chave = "aliquotas"
     pa = cfg.parametros_anos()
     s = d.slide("Premissas da simulação", "Alíquotas consideradas: IBS e CBS ano a ano",
                 f"Cronograma da EC 132/2023 e LC 214/2025 – alíquotas de referência estimadas; comparação principal: {a0} x {F}")
@@ -352,6 +383,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
          "CBS de referência 11,3% (TCU). Imposto Seletivo pela MP 1.399/2026 a partir de 02/02/2027 (próximo slide).", size=12, color=GOLD, bold=True)
 
     # ---------------------------------------------------------------- premissas: Imposto Seletivo
+    d.chave = "is_premissa"
     cis0 = agg[(agg["dimensao"] == "categoria_is") & (agg["ano"] == a0) & (agg["chave"] != "Fora do IS")].set_index("chave")["receita_bruta"]
     cisF = agg[(agg["dimensao"] == "categoria_is") & (agg["ano"] == F) & (agg["chave"] != "Fora do IS")].set_index("chave")
     imp_pct = (cisF["is_importado"] / cisF["imposto_seletivo"].where(cisF["imposto_seletivo"] > 0)).fillna(0) if "is_importado" in cisF else pd.Series(dtype=float)
@@ -382,6 +414,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
          size=10, italic=True, color=MUTED)
 
     # ---------------------------------------------------------------- premissas: legislação x hipóteses
+    d.chave = "hipoteses"
     t0 = tot.loc[a0]
     compra = t0["custo_compra"] + t0["icms_credito"] + t0["pis_cofins_credito"] + t0["ipi_custo"]
     s = d.slide("Premissas da simulação", "Premissas: legislação vigente e hipóteses econômicas",
@@ -396,13 +429,13 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                                   "alíquotas do Imposto Seletivo de 2027. ", {})],
                                 [("Ainda a definir: ", {"bold": True, "color": RED}),
                                  ("alíquota de referência do IBS (Senado) e alíquotas do Imposto Seletivo a partir de 2028 (lei). "
-                                  "Riscos quantificados no próximo slide.", {})]], size=12)
+                                  "Riscos quantificados no fim da apresentação (premissas de risco).", {})]], size=12)
     hip = [("Preço ao consumidor constante", "mede o tamanho do efeito; não é previsão de preço."),
            ("Volume e mix constantes", "sem elasticidade de demanda."),
            ("Custo de compra líquido constante", "o fornecedor mantém o preço líquido de tributos; o IPI sai em 2027."),
            ("ICMS da compra com ST", "calculado pela alíquota interna da UF e creditado; o ST retido fica no custo."),
-           ("Só vendas", "transferências, devoluções de compra, remessas e cupons já registrados no ECF ficam fora (CFOP)."),
-           ("Crédito de entrada pelo CMV vendido", "proxy das compras do período; sem créditos de despesas.")]
+           ("Só vendas", "ficam fora transferências, devoluções de compra, remessas e notas de vendas já registradas no cupom (CFOP 5929)."),
+           ("Crédito das compras sobre o vendido", "calculado sobre o custo do que foi vendido (estoque estável); sem créditos de despesas – conservador.")]
     d.tb(s, 7.0, 1.85, 5.75, 0.4, "Hipóteses econômicas da modelagem", size=15, bold=True, color=NAVY)
     for i, (t, x) in enumerate(hip):
         y = 2.3 + i * 0.75
@@ -410,6 +443,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         d.tb(s, 7.6, y + 0.03, 5.05, 0.6, [[(t + ": ", {"bold": True, "color": NAVY}), (x, {})]], size=12, anchor=MSO_ANCHOR.MIDDLE)
 
     # ---------------------------------------------------------------- premissas de risco (quantificadas)
+    d.chave = "riscos"
     per = agg[agg["dimensao"] == "periodo"]
     meses_antes = [k for k in per["chave"].unique() if len(str(k)) == 7 and str(k)[4] == "-" and int(str(k)[5:7]) < inicio_is]
     pF = per[(per["ano"] == F) & per["chave"].isin(meses_antes)]
@@ -445,6 +479,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
          size=10, italic=True, color=MUTED)
 
     # ---------------------------------------------------------------- base considerada
+    d.chave = "base_considerada"
     if banco.existe(con, "resumo_custo"):
         cus = banco.ler(con, "SELECT status_custo, linhas, receita_bruta FROM resumo_custo ORDER BY receita_bruta DESC")
         tl, tr = cus["linhas"].sum(), cus["receita_bruta"].sum()
@@ -480,6 +515,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                            "A receita sem custo tem margem e regime próprios: se relevante, completar o custo antes da decisão.", "Atenção: ")
 
     # ---------------------------------------------------------------- conciliação com o realizado
+    d.chave = "conciliacao"
     if banco.existe(con, "conciliacao_base"):
         cc = banco.ler(con, "SELECT * FROM conciliacao_base ORDER BY ordem")
         val = lambda v, k: "–" if pd.isna(v) or (abs(v * fator) < 0.05e6 and k != "linhas") else (br(v, 0) if k == "linhas" else br(v * fator / 1e6, 1))
@@ -507,13 +543,14 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                  [4.3, 1.05, 1.1, 0.95, 1.0, 0.7, 1.1, 0.95, 0.95], size=10 if n <= 11 else 9,
                  destaque=lambda i: lin[i][0].startswith(("(=)", "DRE")),
                  cores=lambda i, j: (RED if lin[i][0].startswith("(−)") and j > 0 else (GREEN if lin[i][0].startswith("Diferença") and j > 0 else None)))
-        txt = (f"{mi(abs(fora))} de saídas que não são venda (transferências entre lojas, devoluções de compra, remessas, vasilhames e cupons já "
-               f"registrados no ECF) saem da base pelo CFOP. " if abs(fora) > 0.05e6 else "")
+        txt = (f"{mi(abs(fora))} de saídas que não são venda (transferências entre lojas, devoluções de compra, remessas, vasilhames e notas "
+               f"emitidas para vendas já registradas no cupom – CFOP 5929) saem da base pelo CFOP. " if abs(fora) > 0.05e6 else "")
         d.leitura(s, min(2.1 + 0.33 * (n + 1), 6.2), txt + (f"A base simulada é igual à DRE de {a0} do simulador em todas as linhas (diferença zero); "
                   if ok_dif else f"ATENÇÃO: a base simulada difere da DRE de {a0} do simulador – ver aba “Conciliação realizado”; ") +
                   "CMV e lucro bruto só existem para as vendas com custo apurado. Detalhe por CFOP na aba “Conciliação realizado”.")
 
     # ---------------------------------------------------------------- base por ano: contábil x notas recebidas x base simulada
+    d.chave = "base_ano"
     if banco.existe(con, "base_por_ano"):
         bpa = banco.ler(con, "SELECT * FROM base_por_ano")
         for ano, q in quadro_por_ano(bpa).items():
@@ -554,6 +591,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
             d.leitura(s, min(2.1 + 0.36 * (len(lin) + 1), 6.0), " ".join(txt), "Leitura: ")
 
     # ---------------------------------------------------------------- resumo executivo
+    d.chave = "resumo"
     s = d.slide("Resumo executivo", "Lucro bruto: " + " → ".join(f"{mi(lb[a])} em {a}" for a in A3),
                 f"Preço mantido, {un} – {a0} realizado; {F}: CBS cheia, fim do PIS/COFINS e IPI, entrada do IS"
                 + (f"; {a1}: ICMS extinto e IBS/CBS plenos" if a1 != F else ""))
@@ -588,6 +626,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
          size=14, anchor=MSO_ANCHOR.MIDDLE)
 
     # ---------------------------------------------------------------- metodologia
+    d.chave = "metodologia"
     s = d.slide("Metodologia", "Como a simulação foi construída", "Da nota fiscal de venda à DRE por ano, item a item")
     etapas = [("Vendas", "Saídas de venda por loja × item × CFOP: receita, ICMS, PIS/COFINS e IPI (sem transferências e devoluções)."),
               ("Custo", "Custo médio das compras para revenda (loja + item → item), líquido dos tributos recuperáveis."),
@@ -604,6 +643,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                       "Planilha de apoio com todas as visões exportada junto com esta apresentação.", "Rastreabilidade: ")
 
     # ---------------------------------------------------------------- mix por grupo
+    d.chave = "mix"
     grp = agg[(agg["dimensao"] == "grupo") & (agg["ano"] == a0)].sort_values("receita_bruta", ascending=False)
     if len(grp):
         zero = grp.loc[grp["chave"].str.contains("Zero"), "receita_bruta"].sum() / rb
@@ -622,6 +662,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
              "higiene e limpeza (Anexo VIII) e demais anexos. O enquadramento por item está na aba Benefícios da planilha.", size=12)
 
     # ---------------------------------------------------------------- trajetória
+    d.chave = "trajetoria"
     s = d.slide("Resultados da simulação", f"A margem bruta vai de {pp(mg[a0])} em {a0} a " + " e ".join(f"{pp(mg[a])} em {a}" for a in anos_cmp),
                 f"Margem bruta e carga tributária total (com IS), % da receita bruta – preço ao consumidor mantido; trajetória até {a1} como referência")
     d.grafico(s, XL_CHART_TYPE.LINE_MARKERS, 0.5, 1.85, 12.3, 4.9, [str(a) for a in anos],
@@ -630,6 +671,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                        "Margem sobre a ROB pós-reforma (sem CBS/IBS).")
 
     # ---------------------------------------------------------------- evolução ano a ano: o que muda e quanto pesa na margem
+    d.chave = "evolucao"
     pa_i = pa.set_index("ano")
     lin = [[str(a0), pp(mg[a0], 2), "–"] + ["–"] * len(CAB_EF) + ["realizado (base)"]]   # 2 casas: mostra efeitos pequenos (ex.: IS de janeiro em 2028)
     for a_ant, a in zip(anos[:-1], anos[1:]):
@@ -678,6 +720,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         lin = linhas_dre(ords)
         if not lin:
             continue
+        d.chave = "dre" if ords is sec1 else "reconciliacao"
         s = d.slide("Resultados da simulação", titulo, sub)
         n = len(lin)
         cab_d = [f"R$ mi ({un_txt})", f"{a0} (realizado)"] + [str(a) for a in anos_cmp] + [f"Var. {a} x {a0}" for a in anos_cmp]
@@ -692,6 +735,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                                + ". O custo de compra líquido é constante por hipótese – a reconciliação com os créditos está no próximo slide.")
 
     # ---------------------------------------------------------------- ponte da margem (empresa e UF) e fatores por UF e grupo
+    d.chave = "ponte"
     for AF in anos_cmp:
         pt_ = ponte_margem(agg, "total", a0, AF).iloc[0]
         ef = [(rot, float(pt_[c + "_pp"])) for c, rot in EFEITOS if abs(float(pt_[c + "_pp"])) >= 0.0005]
@@ -719,6 +763,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                 nome_ = "Empresa (total)" if rot_ == "Empresa" else f"{rot_}: {curto(r_['chave'], 24)}"
                 lin.append([nome_, pp(r_["receita_bruta"] / rb), pp(r_["margem_0"])] + efs(r_) + [pp(r_["margem_1"]), sg(r_["variacao_margem_pp"])[:-1]])
                 nivel.append(rot_)
+        d.chave = "fatores"
         s = d.slide("Resultados da simulação", f"Fatores da variação da margem {a0} x {AF}: empresa, UF e grupo de cClassTrib",
                     "Efeitos em p.p. da ROB de cada visão – alíquota aberta por motivo (fim do PIS/COFINS, CBS, IBS)")
         d.tabela(s, 0.6, 1.85, 12.1, 0.4 * (len(lin) + 1), ["Visão", "Share", f"Mg {a0}"] + CAB_EF + [f"Mg {AF}", "Δ p.p."], lin,
@@ -728,6 +773,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         d.tb(s, 0.6, min(2.0 + 0.4 * (len(lin) + 1), 6.3), 12.1, 0.6, LEG_EF, size=9, italic=True, color=MUTED)
 
     # ---------------------------------------------------------------- disclaimer de elasticidade + share de vendas por categoria
+    d.chave = "disclaimer"
     shc = share_categorias(agg, a0, F, DC, DT)
     if len(shc):
         s = d.slide("Resultados da simulação", "Disclaimer: elasticidade não considerada – preço, volume e mix estáticos",
@@ -762,6 +808,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
              "“Share e elasticidade”.", size=9, italic=True, color=MUTED)
 
     # ---------------------------------------------------------------- margem por grupo + preço
+    d.chave = "margem_grupo"
     g = agg[agg["dimensao"] == "grupo"]
     if len(g):
         piv = g.pivot_table(index="chave", columns="ano", values="margem_bruta")
@@ -778,6 +825,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                  cores=lambda i, j: (RED if lin[i][j].startswith("+") else GREEN) if j else None)
 
     # ---------------------------------------------------------------- tipo mercadológico (capítulo NCM)
+    d.chave = "var_lucro_categoria"
     cap = agg[agg["dimensao"] == DC]
     if len(cap):
         b0 = cap[cap["ano"] == a0].set_index("chave")
@@ -816,6 +864,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
             pc = ponte_margem(agg, DC, a0, AF).set_index("chave")
             top10 = [c for c in b0_ok.sort_values("receita_bruta", ascending=False).head(10).index if c in pc.index]
             rb_cat = float(pc["receita_bruta"].sum()) or 1.0          # share de vendas da categoria no total
+            d.chave = "categoria"
             s = d.slide("Resultados por categoria", f"Margem {a0} x {AF} por categoria: o que explica a variação",
                         "Efeitos em p.p. da ROB da categoria, alíquota aberta por motivo – 10 maiores categorias; margem sobre a ROB pós-reforma")
             lin = []
@@ -850,6 +899,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                                + [pp(r2["margem_1"]), sg(r2["variacao_margem_pp"])[:-1]])
                     nivel.append(1)
             n = len(lin)
+            d.chave = "subcategoria"
             s = d.slide("Resultados por categoria", (f"Subcategorias: margem {a0} x {AF} por grupo e subgrupo" if ARV else
                                                      f"Subcategorias: margem {a0} x {AF} por tratamento tributário"),
                         ("Árvore mercadológica do cliente: cada grupo aberto pelos subgrupos de maior receita – efeitos em p.p. da receita" if ARV else
@@ -866,6 +916,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                     "Todas as categorias e tratamentos na aba “Margem por categoria”."), size=10, italic=True, color=MUTED)
 
         # ------------------------------------------------------------ preço para manter a margem do ano-base
+        d.chave = "preco"
         if "variacao_preco_margem" in agg:
             vm = lambda dim, ano: agg[(agg["dimensao"] == dim) & (agg["ano"] == ano)].set_index("chave")["variacao_preco_margem"]
             top8 = list(b0_ok.sort_values("receita_bruta", ascending=False).head(10).index)
@@ -890,6 +941,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                  size=10)
 
     # ---------------------------------------------------------------- UF
+    d.chave = "uf"
     uf = agg[(agg["dimensao"] == "uf") & (agg["chave"] != "N/I")]
     if uf["chave"].nunique() > 1:
         piv = uf.pivot_table(index="ano", columns="chave", values="margem_bruta")
@@ -902,6 +954,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                  [0.55, 1.1, 0.6] + [2.65 / len(A3)] * len(A3), size=11)
 
     # ---------------------------------------------------------------- top itens
+    d.chave = "itens"
     it = agg[agg["dimensao"] == "item"]
     if len(it):
         iA = {a: it[it["ano"] == a].set_index("chave") for a in A3}
@@ -930,6 +983,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                      if 1 <= jj <= len(anos_cmp) else None)
 
     # ---------------------------------------------------------------- Imposto Seletivo
+    d.chave = "is"
     cis = agg[(agg["dimensao"] == "categoria_is") & (agg["chave"] != "Fora do IS")]
     if len(cis) and float(tot["imposto_seletivo"].max()) > 0:
         aliq = isel.set_index("categoria")["aliquota"]
@@ -958,6 +1012,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                   "Preço = variação para manter a margem do ano-base. Cigarros: 66,7% sobre 15% do preço de varejo + R$ 3,50 por maço.")
 
     # ---------------------------------------------------------------- enquadramento (benefícios)
+    d.chave = "enquadramento"
     if banco.existe(con, "beneficios"):
         ben = banco.ler(con, "SELECT situacao, descricao_situacao, faturamento, item, descricao, mensagem FROM beneficios")
         fat = ben["faturamento"].sum()
@@ -974,6 +1029,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                                      for x in rev.itertuples()] or "Nenhum item pendente de revisão.", size=10)
 
     # ---------------------------------------------------------------- próximos passos
+    d.chave = "proximos"
     s = d.slide("Próximos passos", "Próximos passos", "Do diagnóstico ao plano de ação")
     nx = [("Validar", "cadastro dos itens de maior faturamento (NCM e cClassTrib) e os itens marcados para revisão"),
           ("Completar", "custo dos itens sem compra localizada e itens transformados"),
@@ -990,6 +1046,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
         d.tb(s, x + 0.9, y + 0.27, 1.9, 0.5, v, size=16, bold=True, color=NAVY, anchor=MSO_ANCHOR.MIDDLE)
         d.tb(s, x + 0.25, y + 0.95, 2.45, 1.2, t, size=12)
     d.encerramento()
+    d.ordenar(cfg.ordem_apresentacao())       # ordem e seleção dos slides (config/apresentacao_ordem.csv)
 
     d.prs.core_properties.title = f"Simulação Reforma Tributária – {cliente}"
     d.prs.core_properties.author = "BMS Consultoria Tributária"

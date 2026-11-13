@@ -59,6 +59,14 @@ class Configuracao:
         df["fator_importado"] = _num(df["fator_importado"]).replace(0, 1.0) if "fator_importado" in df else 1.0
         return df
 
+    def ordem_apresentacao(self) -> list[str]:
+        """Chaves dos slides na ordem da apresentação; incluir = 0 tira o slide (config/apresentacao_ordem.csv). Sem arquivo: ordem de criação."""
+        arq = self.pasta / "apresentacao_ordem.csv"
+        if not arq.exists():
+            return []
+        df = _csv("apresentacao_ordem.csv", self.pasta)
+        return [k.strip() for k, i in zip(df["chave"], _num(df["incluir"])) if i and k.strip()]
+
     def cfop_vendas(self) -> pd.DataFrame:
         """Natureza das Saídas pelos 3 últimos dígitos do CFOP (5/6/7xxx): o que é venda entra na simulação (simular = 1)."""
         arq = self.pasta / "cfop_vendas.csv"

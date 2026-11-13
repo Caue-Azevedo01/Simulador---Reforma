@@ -758,7 +758,7 @@ def test_arvore_mercadologica_do_cliente(tmp_path):
     assert {"Por grupo (árvore)", "Por subgrupo (árvore)", "Por departamento"} <= set(openpyxl.load_workbook(destino, read_only=True).sheetnames)
     from pptx import Presentation
     textos = [sh.text_frame.text for s in Presentation(str(destino.with_suffix(".pptx"))).slides for sh in s.shapes if sh.has_text_frame]
-    assert any("por grupo e subgrupo" in t for t in textos) and any("árvore mercadológica do cliente" in t for t in textos)
+    assert any("por grupo e subgrupo" in t for t in textos) and any("árvore mercadológica do cliente" in t.lower() for t in textos)
 
 
 def test_extrair_pendencias(tmp_path):
