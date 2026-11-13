@@ -84,7 +84,7 @@ def o_que_muda(p0, p1) -> str:
     if p1["is_vigente"] > p0["is_vigente"]:
         m.append("entra o IS" + (" (fev)" if int(p1.get("is_mes_inicio", 1) or 1) > 1 else ""))
     elif p1["is_vigente"] and int(p0.get("is_mes_inicio", 1) or 1) > 1 and int(p1.get("is_mes_inicio", 1) or 1) <= 1:
-        m.append("IS o ano todo")
+        m.append("IS também em janeiro (ano todo) e sai o IPI de janeiro dos produtos do IS")
     if p1["teste_compensavel"] and not p0["teste_compensavel"]:
         m.append(f"CBS {f(p1['cbs'])} e IBS {f(p1['ibs'])} de teste (compensáveis)")
     elif p1["cbs"] != p0["cbs"] or (p0["teste_compensavel"] and not p1["teste_compensavel"]):

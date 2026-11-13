@@ -316,8 +316,9 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
     rotc = lambda c, desc, n: (curto(c, n + 6) if not str(desc or "").strip() else f"{c} – {curto(desc, n)}")
     # efeitos da ponte com a alíquota aberta por motivo (fim do PIS/COFINS, CBS, IBS) e o ajuste da ROB pós-reforma
     CAB_EF = ["PIS/COF", "CBS", "IBS", "IPI", "IS", "ICMS/out.", "ROB"]
-    efs = lambda r: [sg(r["ef_pis_cofins_pp"])[:-1], sg(r["ef_cbs_pp"])[:-1], sg(r["ef_ibs_pp"])[:-1], sg(r["ef_ipi_pp"])[:-1],
-                     sg(r["ef_is_pp"])[:-1], sg(r["ef_icms_pp"] + r["ef_outros_pp"])[:-1], sg(r["ef_rob_pp"])[:-1]]
+    efs = lambda r, cs=1: [sg(r["ef_pis_cofins_pp"], cs)[:-1], sg(r["ef_cbs_pp"], cs)[:-1], sg(r["ef_ibs_pp"], cs)[:-1],
+                           sg(r["ef_ipi_pp"], cs)[:-1], sg(r["ef_is_pp"], cs)[:-1], sg(r["ef_icms_pp"] + r["ef_outros_pp"], cs)[:-1],
+                           sg(r["ef_rob_pp"], cs)[:-1]]
     LEG_EF = ("PIS/COF = fim do PIS/COFINS; CBS e IBS = alíquota sobre a venda conforme o cClassTrib (padrão, redução de 60% ou zero); "
               "IPI = fim do IPI; IS = Imposto Seletivo sem crédito; ICMS/out. = transição do ICMS (zero em 2027; extinto em 2033); "
               "ROB = margem medida sobre a receita bruta sem CBS/IBS (por fora). Efeitos em p.p.; somam a variação da margem.")
@@ -616,10 +617,10 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
 
     # ---------------------------------------------------------------- evolução ano a ano: o que muda e quanto pesa na margem
     pa_i = pa.set_index("ano")
-    lin = [[str(a0), pp(mg[a0]), "–"] + ["–"] * len(CAB_EF) + ["realizado (base)"]]
+    lin = [[str(a0), pp(mg[a0], 2), "–"] + ["–"] * len(CAB_EF) + ["realizado (base)"]]   # 2 casas: mostra efeitos pequenos (ex.: IS de janeiro em 2028)
     for a_ant, a in zip(anos[:-1], anos[1:]):
         r_ = ponte_margem(agg, "total", a_ant, a).iloc[0]
-        lin.append([str(a), pp(r_["margem_1"]), sg(r_["variacao_margem_pp"])[:-1]] + efs(r_)
+        lin.append([str(a), pp(r_["margem_1"], 2), sg(r_["variacao_margem_pp"], 2)[:-1]] + efs(r_, 2)
                    + [o_que_muda(pa_i.loc[a_ant], pa_i.loc[a]) if a in pa_i.index and a_ant in pa_i.index else ""])
     s = d.slide("Resultados da simulação", "Evolução da margem ano a ano: o que muda em cada ano",
                 "Variação da margem bruta contra o ano anterior, por efeito (p.p.) – preço ao consumidor mantido; margem sobre a ROB pós-reforma")
