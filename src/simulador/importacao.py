@@ -176,6 +176,79 @@ def padronizar_saidas(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     return out, avisos
 
 
+FATOR_UNIDADE = 5.0      # preço unitário 5x abaixo (ou acima) do preço típico do item no mês = quantidade em outra unidade
+
+
+def ratear_quantidade_repetida(df: pd.DataFrame, chave: tuple[str, ...] = ("periodo", "loja", "item")) -> tuple[pd.DataFrame, int]:
+    """Planilha agregada por loja × item × CFOP que repete a quantidade TOTAL da loja em cada linha de CFOP (ex.: RMS jan–mar/2025:
+    1.926 un. no 5405 com R$ 4.777 e de novo 1.926 un. no 5102 com R$ 5,18): rateia a quantidade pela receita de cada linha.
+
+    Grupo (mesma chave) com 2+ linhas, todas com a mesma quantidade (> 0) e receita > 0, em que a menor receita é menos da metade
+    da maior (vendas iguais de verdade teriam receitas parecidas). Devolve o DataFrame corrigido e o número de linhas rateadas."""
+    k = [c for c in chave if c in df.columns]
+    if df.empty or len(k) < len(chave):
+        return df, 0
+    q, rb = df["quantidade"].astype(float), df["receita_bruta"].astype(float)
+    g = df.groupby(k, sort=False)
+    n = g["quantidade"].transform("size")
+    if not (n > 1).any():
+        return df, 0
+    qmin, qmax = g["quantidade"].transform("min"), g["quantidade"].transform("max")
+    rbmin, srb, rbmax = g["receita_bruta"].transform("min"), g["receita_bruta"].transform("sum"), g["receita_bruta"].transform("max")
+    rat = (n > 1) & (qmin == qmax) & (qmin > 0) & (rbmin > 0) & (rbmin < 0.5 * rbmax)
+    if not rat.any():
+        return df, 0
+    df = df.copy()
+    df.loc[rat, "quantidade"] = q[rat] * rb[rat] / srb[rat]
+    return df, int(rat.sum())
+
+
+def corrigir_unidade_quantidade(df: pd.DataFrame, fator: float = FATOR_UNIDADE, min_linhas: int = 3) -> tuple[pd.DataFrame, int]:
+    """Quantidade numa unidade diferente da usual do item (ex.: NF-e da loja 44 em mar/2025 com 862.400 "unidades" de um pacote
+    de R$ 2,45 a R$ 0,07 cada): quando o preço unitário da linha fica `fator` vezes abaixo ou acima do preço típico do item no mês
+    (mediana das linhas, com pelo menos `min_linhas`), a quantidade é refeita pela receita ÷ preço típico."""
+    if df.empty:
+        return df, 0
+    q, rb = df["quantidade"].astype(float), df["receita_bruta"].astype(float)
+    ok = (q > 0) & (rb > 0)
+    pu = (rb / q).where(ok)
+    g = pu.groupby([df["item"], df["periodo"]])
+    ref, cnt = g.transform("median"), g.transform("count")
+    r = pu / ref
+    fora = ok & (cnt >= min_linhas) & ref.notna() & ((r < 1 / fator) | (r > fator))
+    if not fora.any():
+        return df, 0
+    df = df.copy()
+    df.loc[fora, "quantidade"] = rb[fora] / ref[fora]
+    return df, int(fora.sum())
+
+
+def corrigir_quantidade_repetida(con) -> int:
+    """Corrige a quantidade das Saídas já importadas (dados.db): 1) quantidade total repetida em cada CFOP (rateio pela receita,
+    arquivo por arquivo); 2) quantidade em outra unidade (pelo preço típico do item no mês, em todas as Saídas). A quantidade
+    original fica em `quantidade_original`; a cada execução a correção é refeita a partir dela (as regras podem mudar).
+    Devolve as linhas corrigidas."""
+    cols = [r[1] for r in con.execute("PRAGMA table_info(saidas)")]
+    if "quantidade_original" in cols:
+        con.execute("UPDATE saidas SET quantidade = quantidade_original WHERE quantidade_original IS NOT NULL")
+        con.execute("UPDATE saidas SET quantidade_original = NULL")
+    else:
+        con.execute("ALTER TABLE saidas ADD COLUMN quantidade_original REAL")
+    con.commit()
+    s = pd.read_sql("SELECT id, COALESCE(arquivo, '') arquivo, periodo, loja, item, quantidade, receita_bruta FROM saidas", con)
+    q0 = s["quantidade"].copy()
+    partes = []
+    for _, x in s.groupby("arquivo", sort=False):
+        partes.append(ratear_quantidade_repetida(x)[0])
+    s = pd.concat(partes).loc[s.index] if partes else s
+    s, _ = corrigir_unidade_quantidade(s)
+    m = (s["quantidade"] - q0).abs() > 1e-9
+    con.executemany("UPDATE saidas SET quantidade_original = quantidade, quantidade = ? WHERE id = ?",
+                    list(zip(s.loc[m, "quantidade"].astype(float), s.loc[m, "id"].astype(int))))
+    con.commit()
+    return int(m.sum())
+
+
 def padronizar_cadastro(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     out = pd.DataFrame({"item": _col(df, "item").map(chave), "descricao": _col(df, "descricao").astype(str).str.strip().str.upper(),
                         "ncm": _ncm(_col(df, "ncm")), "cst": _col(df, "cst").map(chave).str.zfill(3),
@@ -242,6 +315,13 @@ def _grava_leituras(con, tipo: str, leituras: list[ResultadoLeitura], resumo: li
                 df.loc[ruins, "periodo"] = mes_nome
                 av.append(f"{int(ruins.sum()):,} linhas sem data reconhecida: período pelo nome do arquivo ({mes_nome})".replace(",", "."))
         if tipo == "saidas":
+            df, n_rat = ratear_quantidade_repetida(df)
+            if n_rat:
+                av.append(f"{n_rat:,} linhas com a quantidade total da loja repetida em cada CFOP: quantidade rateada pela receita".replace(",", "."))
+            df, n_un = corrigir_unidade_quantidade(df)
+            if n_un:
+                av.append(f"{n_un:,} linhas com preço unitário 5x fora do preço típico do item no mês (quantidade em outra unidade): "
+                          "quantidade refeita pelo preço típico".replace(",", "."))
             df.insert(0, "id", np.arange(base_id + 1, base_id + 1 + len(df))); base_id += len(df)
         if tipo == "cadastro":
             con.execute("DELETE FROM cadastro WHERE item IN (SELECT value FROM json_each(?))", (json.dumps(df["item"].tolist()),))

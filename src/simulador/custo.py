@@ -31,7 +31,8 @@ def _medias(e: pd.DataFrame, chave: list[str]) -> pd.DataFrame:
                          "pc_unit": g["pis_cofins"] / q, "pcnc_unit": g["pc_sem_credito"] / q}).reset_index()
 
 
-def premissas_entradas(e: pd.DataFrame, uf_loja: dict[str, str], aliq_uf: dict[str, float], st_credita: bool = False) -> pd.DataFrame:
+def premissas_entradas(e: pd.DataFrame, uf_loja: dict[str, str], aliq_uf: dict[str, float], st_credita: bool = False,
+                       proprio_st_credita: bool = True) -> pd.DataFrame:
     """Crédito de ICMS e custo líquido da compra, pelas premissas do estudo Cliente (docs/03, item 5).
 
     - Crédito de ICMS = ICMS próprio. O ICMS-ST retido fica no custo (premissa do estudo, abr–nov/2025); com o parâmetro
@@ -41,6 +42,8 @@ def premissas_entradas(e: pd.DataFrame, uf_loja: dict[str, str], aliq_uf: dict[s
         * sem alíquota:          alíquota interna da UF da loja × (valor contábil − ST retido).
     - Linhas com Valor Contábil: custo líquido = valor contábil − crédito de ICMS − IPI − PIS − COFINS.
       Sem Valor Contábil, vale o Valor Líquido informado.
+    - `icms_proprio_st_credita` = 0 (proprio_st_credita=False): na compra com ST o ICMS próprio NÃO é calculado nem creditado –
+      o custo fica com o valor contábil inteiro (menos IPI e PIS/COFINS), como no CMV do relatório de lucro do cliente.
     ICMS antecipado não é deduzido do custo nem creditado (premissa do estudo).
     """
     e = e.copy()
@@ -56,7 +59,7 @@ def premissas_entradas(e: pd.DataFrame, uf_loja: dict[str, str], aliq_uf: dict[s
     st = (e["cst_icms"].fillna("").str.endswith("60")
           & (e["cfop"].str.startswith("1") | (e["icms"].fillna(0) <= 0)) & (vc > 0))
     proprio_st = np.where(aliq > 0, aliq * (vc - ret - e["ipi"].fillna(0)), a_uf.fillna(0.0) * (vc - ret))
-    proprio = np.where(st, proprio_st, e["icms"].fillna(0.0))
+    proprio = np.where(st, proprio_st if proprio_st_credita else 0.0, e["icms"].fillna(0.0))
     credito = proprio + (ret if st_credita else 0.0)
     calc = e["vl_contabil"].notna() & (vc != 0)
     e["vl_liquido"] = np.where(calc, vc - credito - e["ipi"].fillna(0) - e["pis_cofins"].fillna(0), e["vl_liquido"])
@@ -156,7 +159,8 @@ def calcular_custos(con, cfg: Configuracao) -> pd.DataFrame:
         lista = ",".join("'" + c + "'" for c in sorted(cfops))
         e = banco.ler(con, "SELECT loja, item, periodo, cfop, cst_cofins, quantidade, vl_liquido, icms, ipi, pis_cofins, "
                            f"uf, vl_contabil, cst_icms, aliq_icms, icms_st FROM entradas WHERE cfop IN ({lista})")
-        e = premissas_entradas(e, uf_loja, cfg.aliquota_icms_uf(), bool(cfg.gerais_num("icms_st_retido_credita", 0)))
+        e = premissas_entradas(e, uf_loja, cfg.aliquota_icms_uf(), bool(cfg.gerais_num("icms_st_retido_credita", 0)),
+                                bool(cfg.gerais_num("icms_proprio_st_credita", 1)))
         e = e[e["cfop"].isin(cfops) & (e["vl_liquido"] > 0) & (e["quantidade"] > 0)]
         e = pd.DataFrame({"loja": e["loja"], "item": e["item"], "periodo": e["periodo"], "quantidade": e["quantidade"],
                           "vl_liquido": e["vl_liquido"], "icms": e["icms"], "ipi": e["ipi"], "pis_cofins": e["pis_cofins"],

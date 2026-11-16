@@ -7,6 +7,8 @@ sep_csv;PONTO_E_VIRGULA;Separador dos CSV exportados (PONTO_E_VIRGULA, VIRGULA o
 decimal_csv;,;Separador decimal dos CSV exportados
 custo_janela_meses;0;Custo da venda: compra do mesmo mês ou, se não houver, a mais recente antes dela. Limite de meses para voltar (0 = sem limite)
 icms_st_retido_credita;0;Compras com ST: 0 = ICMS-ST retido fica no custo (premissa do estudo Cliente), 1 = vira crédito de ICMS
+icms_proprio_st_credita;0;Compras com ST: 1 = ICMS próprio calculado (alíquota × valor sem ST) abatido do custo como crédito (premissa do estudo Cliente), 0 = não abate, o custo fica como no CMV do cliente
+ratear_quantidade_repetida;1;Saídas: 1 = corrige a quantidade (total da loja repetido em cada CFOP, rateado pela receita da linha – e quantidade em outra unidade, com preço unitário 5x fora do típico do item no mês, refeita pelo preço típico), 0 = mantém
 uf_padrao;;UF usada para as lojas sem UF (sem operação interna com UF e sem UF informada no painel) (ex.: BA)
 ano_comparacao;2027;Ano da comparação principal da apresentação (2025 x este ano)
 confianca_minima_despesas;0,7;Módulo 2 (resultado completo): contas da ECD vinculadas com confiança abaixo deste valor ficam marcadas para revisão manual

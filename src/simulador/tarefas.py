@@ -28,7 +28,7 @@ from . import banco, documentos
 from .beneficios import SITUACOES_OK, processar_beneficios
 from .config import Configuracao
 from .exportacao import exportar_tudo
-from .importacao import TIPOS, completar_uf, conferir_base, importar
+from .importacao import TIPOS, completar_uf, conferir_base, corrigir_quantidade_repetida, importar
 from .relatorio import gerar_excel
 from .simulacao import atualizar_itens, processar_resultado
 
@@ -338,6 +338,11 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
                 print(f"   aviso: {f.name} está em uso – a versão nova substitui no fim.")
     passo(4, "Preparando os dados do banco do projeto…")
     con_dados = documentos.conectar(pasta)
+    if cfg.gerais_num("ratear_quantidade_repetida", 1):
+        n_rat = corrigir_quantidade_repetida(con_dados)
+        if n_rat:
+            print(f"   {n_rat:,} linhas de Saídas com quantidade corrigida (total repetido em cada CFOP, rateado pela receita; ou "
+                  "quantidade em outra unidade, refeita pelo preço típico do item no mês) – original em quantidade_original".replace(",", "."))
     n_uf = completar_uf(con_dados, cfg.gerais().get("uf_padrao", ""))
     sem_uf = con_dados.execute("SELECT loja, SUM(receita_bruta) FROM saidas WHERE COALESCE(uf, '') = '' GROUP BY loja ORDER BY 2 DESC").fetchall()
     con_dados.close()
