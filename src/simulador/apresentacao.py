@@ -324,8 +324,81 @@ def _ponte_grafico(d: "Deck", s, x, y, w, h, m0: float, efeitos: list[tuple[str,
     return ch
 
 
-def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, cliente: str = "", politica: str = "") -> Path:
+def _tributos_ano(p0, p1) -> str:
+    """Rótulo curto do que muda no ano, para o balão do gráfico da trajetória."""
+    f = lambda x: f"{x * 100:.1f}".replace(".", ",") + "%"
+    m = []
+    if p1["teste_compensavel"] and not p0["teste_compensavel"]:
+        return f"Teste: CBS {f(p1['cbs'])} + IBS {f(p1['ibs'])} (compensável)"
+    if p1["pis_cofins_vigente"] < p0["pis_cofins_vigente"]:
+        m.append(f"Sai PIS/COFINS, entra CBS {f(p1['cbs'])}")
+    elif p1["cbs"] != p0["cbs"] and not p0["teste_compensavel"]:
+        m.append(f"CBS {f(p1['cbs'])}")
+    if p1["ipi_vigente"] < p0["ipi_vigente"]:
+        m.append("IPI zero")
+    if p1["is_vigente"] > p0["is_vigente"]:
+        m.append("entra o IS" + (" (fev)" if int(p1.get("is_mes_inicio", 1) or 1) > 1 else ""))
+    elif p1["is_vigente"] and int(p0.get("is_mes_inicio", 1) or 1) > 1 and int(p1.get("is_mes_inicio", 1) or 1) <= 1:
+        m.append("IS o ano todo")
+    if p1["fator_icms"] != p0["fator_icms"]:
+        m.append("ICMS extinto, IBS pleno" if p1["fator_icms"] == 0 else f"ICMS {f(p1['fator_icms'])} · IBS {f(p1['ibs'])}")
+    return " · ".join(m) or "sem mudança de alíquota"
+
+
+def baloes_trajetoria(d, s, ch, anos, mg, tot, par, a0, X=0.5, Y=1.85, W=12.3, H=4.9) -> None:
+    """Modelo completo: um balão por ano no gráfico da margem, com o tributo que muda e o impacto na margem (p.p. contra o ano anterior).
+    O eixo e a área de plotagem ficam fixos para o bico do balão apontar para o ponto da margem."""
+    import math
+    from lxml import etree
+    from pptx.oxml.ns import qn
+    top = math.ceil(max(float(mg.max()), float(tot["carga_com_is"].max())) * 1.12 / 0.05) * 0.05
+    ch.value_axis.minimum_scale = 0; ch.value_axis.maximum_scale = top
+    px0, py0, pw, ph = 0.06, 0.27, 0.92, 0.56            # área interna do gráfico (fração do quadro)
+    plot = ch._chartSpace.chart.plotArea
+    lay = plot.find(qn("c:layout"))
+    if lay is None:
+        lay = etree.Element(qn("c:layout")); plot.insert(0, lay)
+    for c in list(lay):
+        lay.remove(c)
+    ml = etree.SubElement(lay, qn("c:manualLayout"))
+    for tag, val in (("layoutTarget", "inner"), ("xMode", "edge"), ("yMode", "edge"), ("x", px0), ("y", py0), ("w", pw), ("h", ph)):
+        etree.SubElement(ml, qn(f"c:{tag}")).set("val", str(val))
+    for cb in ch._chartSpace.findall(".//" + qn("c:crossBetween")):
+        cb.set("val", "between")                            # pontos no centro de cada ano
+    n = len(anos)
+    slot = W * pw / n
+    bw, bh, by = min(slot - 0.06, 1.5), 0.74, Y + 0.0
+    for i, a in enumerate(anos):
+        cx = X + W * px0 + slot * (i + 0.5)
+        py = Y + H * py0 + H * ph * (1 - float(mg[a]) / top)
+        if i == 0:
+            cab, txt, fundo, cor = f"{a} · base", f"Margem {pp(mg[a])} – realizado", NAVY_L, NAVY
+        else:
+            dv = float(mg[a] - mg[anos[i - 1]])
+            cab = f"{a}  " + ("±0,0 p.p." if abs(dv) < 0.00005 else sg(dv, 2 if abs(dv) < 0.0005 else 1)[:-1] + " p.p.")
+            txt = _tributos_ano(par.loc[anos[i - 1]], par.loc[a]) if a in par.index and anos[i - 1] in par.index else ""
+            fundo, cor = (RGBColor(0xE6, 0xF2, 0xEC), GREEN) if dv > 0.00005 else ((RGBColor(0xF8, 0xE3, 0xE3), RED) if dv < -0.00005 else (LIGHT, INK))
+        b = s.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGULAR_CALLOUT, Inches(cx - bw / 2), Inches(by), Inches(bw), Inches(bh))
+        b.fill.solid(); b.fill.fore_color.rgb = fundo; b.line.color.rgb = cor; b.line.width = Pt(1); b.shadow.inherit = False
+        b.adjustments[0] = 0.0
+        b.adjustments[1] = (py - 0.3 - (by + bh / 2)) / bh        # bico até logo acima do rótulo do ponto da margem
+        tf = b.text_frame; tf.word_wrap = True; tf.vertical_anchor = MSO_ANCHOR.TOP
+        tf.margin_left = tf.margin_right = Inches(0.04); tf.margin_top = Inches(0.03); tf.margin_bottom = Inches(0.02)
+        for k, (tx, tam, neg, c) in enumerate(((cab, 10, True, cor), (txt, 8, False, INK))):
+            pg = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
+            pg.alignment = PP_ALIGN.CENTER
+            r = pg.add_run(); r.text = tx; r.font.size = Pt(tam); r.font.bold = neg; r.font.color.rgb = c; r.font.name = BODY
+
+
+MODELOS = ("resumido", "completo")
+
+
+def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, cliente: str = "", politica: str = "",
+               modelo: str = "resumido") -> Path:
+    """modelo = "resumido" (padrão) ou "completo": o completo põe balões por ano no gráfico da trajetória da margem, lista todos os
+    grupos e subgrupos nas subcategorias (várias páginas) e abre o preço para manter a margem até o subgrupo."""
     cfg = cfg or Configuracao(); destino = Path(destino)
+    COMPLETO = modelo == "completo"
     info = banco.ler(con, "SELECT * FROM base_info").iloc[0].to_dict() if banco.existe(con, "base_info") else {}
     fator = float(info.get("fator_dre", 1) or 1)
     un = _unidade(info); base_txt = _periodo_txt(info)
@@ -363,6 +436,21 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
     isel = cfg.imposto_seletivo()
     num = lambda x: float(str(x).replace(",", ".") or 0)
     casas = lambda a: 0 if abs(a * 100 - round(a * 100)) < 1e-9 else (1 if abs(a * 1000 - round(a * 1000)) < 1e-9 else 2)
+
+    def paginar(lin, nivel, por=21):
+        """Fatia a tabela grupo/subgrupo em páginas; a página que começa no meio de um grupo repete a linha do grupo ("cont.")."""
+        pags, atual, niv, grupo = [], [], [], None
+        for l_, n_ in zip(lin, nivel):
+            if n_ == 0:
+                grupo = l_
+            if len(atual) >= por or (n_ == 0 and len(atual) >= por - 1):     # não deixa grupo sozinho no pé da página
+                pags.append((atual, niv)); atual, niv = [], []
+                if n_ == 1 and grupo is not None:
+                    atual.append([grupo[0] + " (cont.)"] + grupo[1:]); niv.append(0)
+            atual.append(l_); niv.append(n_)
+        if atual:
+            pags.append((atual, niv))
+        return pags
 
     d = Deck(f"Simulação Reforma Tributária – {cliente} – base {base_txt} ({un}) – sujeita à validação de premissas")
     d.capa(cliente or "Cliente", base_txt)
@@ -665,9 +753,11 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
     d.chave = "trajetoria"
     s = d.slide("Resultados da simulação", f"A margem bruta vai de {pp(mg[a0])} em {a0} a " + " e ".join(f"{pp(mg[a])} em {a}" for a in anos_cmp),
                 f"Margem bruta e carga tributária total (com IS), % da receita bruta – preço ao consumidor mantido; trajetória até {a1} como referência")
-    d.grafico(s, XL_CHART_TYPE.LINE_MARKERS, 0.5, 1.85, 12.3, 4.9, [str(a) for a in anos],
-              {"Margem bruta": mg.values, "Carga tributária c/ IS": tot["carga_com_is"].values}, cores=[NAVY, GOLD])
-    d.leitura(s, 6.75, f"em {F} entram a CBS cheia e o IS, com o ICMS ainda integral; depois, a margem acompanha a troca do ICMS pelo IBS até {a1}. "
+    ch_t = d.grafico(s, XL_CHART_TYPE.LINE_MARKERS, 0.5, 1.85, 12.3, 4.72 if COMPLETO else 4.9, [str(a) for a in anos],
+                     {"Margem bruta": mg.values, "Carga tributária c/ IS": tot["carga_com_is"].values}, cores=[NAVY, GOLD])
+    if COMPLETO:
+        baloes_trajetoria(d, s, ch_t, anos, mg, tot, par, a0, H=4.72)
+    d.leitura(s, 6.57 if COMPLETO else 6.75, f"em {F} entram a CBS cheia e o IS, com o ICMS ainda integral; depois, a margem acompanha a troca do ICMS pelo IBS até {a1}. "
                        "Margem sobre a ROB pós-reforma (sem CBS/IBS).")
 
     # ---------------------------------------------------------------- evolução ano a ano: o que muda e quanto pesa na margem
@@ -884,7 +974,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                 continue
             sc = separa_categoria(sc)
             lin, nivel = [], []
-            for c in top10:
+            for c in ([] if COMPLETO else top10):
                 r_ = pc.loc[c]
                 sub = sc[sc["categoria"] == c].sort_values("receita_bruta", ascending=False)
                 sub = sub[sub["receita_bruta"] >= 0.01 * r_["receita_bruta"]].head(4)     # até 4 subcategorias por categoria
@@ -898,13 +988,38 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                     lin.append([f"     {curto(r2['tratamento'], 34)}", pp(r2["receita_bruta"] / rb_cat), pp(r2["margem_0"])] + efs(r2)
                                + [pp(r2["margem_1"]), sg(r2["variacao_margem_pp"])[:-1]])
                     nivel.append(1)
-            n = len(lin)
             d.chave = "subcategoria"
+            nc = len(CAB_EF)
+            if COMPLETO:                       # todos os grupos (por receita) e todos os subgrupos de cada um, em várias páginas
+                ordem_g = [c for c in pc.sort_values("receita_bruta", ascending=False).index if c != SEM_CLASSE] + \
+                          [c for c in pc.index if c == SEM_CLASSE]
+                for c in ordem_g:
+                    r_ = pc.loc[c]
+                    lin.append([rotc(c, r_["descricao"], 30), pp(r_["receita_bruta"] / rb_cat), pp(r_["margem_0"])] + efs(r_)
+                               + [pp(r_["margem_1"]), sg(r_["variacao_margem_pp"])[:-1]])
+                    nivel.append(0)
+                    for r2 in sc[sc["categoria"] == c].sort_values("receita_bruta", ascending=False).itertuples(index=False):
+                        r2 = r2._asdict()
+                        lin.append([f"     {curto(r2['tratamento'], 34)}", pp(r2["receita_bruta"] / rb_cat), pp(r2["margem_0"])] + efs(r2)
+                                   + [pp(r2["margem_1"]), sg(r2["variacao_margem_pp"])[:-1]])
+                        nivel.append(1)
+                pags = paginar(lin, nivel, por=20)
+                for k, (lp, nv) in enumerate(pags, 1):
+                    s = d.slide("Resultados por categoria", f"Subcategorias: margem {a0} x {AF} – todos os grupos e subgrupos ({k}/{len(pags)})",
+                                "Árvore mercadológica do cliente, grupos por receita e subgrupos dentro de cada grupo – efeitos em p.p. da ROB pós-reforma"
+                                if ARV else "Todas as categorias abertas pelo tratamento do item – efeitos em p.p. da ROB pós-reforma")
+                    d.tabela(s, 0.6, 1.85, 12.1, 0.225 * (len(lp) + 1), ["Grupo / subgrupo" if ARV else "Categoria / tratamento", "Share", f"Mg {a0}"]
+                             + CAB_EF + [f"Mg {AF}", "Δ p.p."], lp, escala([3.2, 0.62, 0.7] + [0.68] * nc + [0.7, 0.68], 12.1), size=8,
+                             destaque=lambda i, nv=nv: nv[i] == 0,
+                             cores=lambda i, j, lp=lp: cor_pp(lp[i][j]) if 3 <= j <= 2 + nc or j == 4 + nc else None)
+                    d.tb(s, 0.6, 6.72, 12.1, 0.3, disc + " Share = participação na receita bruta total. " + LEG_EF[:LEG_EF.index(";")] + "…",
+                         size=8, italic=True, color=MUTED)
+                continue
+            n = len(lin)
             s = d.slide("Resultados por categoria", (f"Subcategorias: margem {a0} x {AF} por grupo e subgrupo" if ARV else
                                                      f"Subcategorias: margem {a0} x {AF} por tratamento tributário"),
                         ("Árvore mercadológica do cliente: cada grupo aberto pelos subgrupos de maior receita – efeitos em p.p. da receita" if ARV else
                          "Cada categoria aberta pelo tratamento do item: alíquota zero, redução de 60%, alíquota padrão (aumento de carga) e Imposto Seletivo"))
-            nc = len(CAB_EF)
             d.tabela(s, 0.6, 1.85, 12.1, 0.27 * (n + 1), ["Grupo / subgrupo" if ARV else "Categoria / tratamento", "Share", f"Mg {a0}"] + CAB_EF
                      + [f"Mg {AF}", "Δ p.p."], lin, escala([3.2, 0.62, 0.7] + [0.68] * nc + [0.7, 0.68], 12.1), size=9,
                      destaque=lambda i, nivel=nivel: nivel[i] == 0,
@@ -928,17 +1043,41 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
             lin = [["Empresa (total)", "100,0%"] + [fv(float(vm("total", a).iloc[0])) for a in anos_p]]
             lin += [[rotc(c, b0.loc[c, "descricao"], 30), pp(b0.loc[c, "receita_bruta"] / rb)] + [fv(vmA[a].get(c, np.nan)) for a in anos_p]
                     for c in top12]
-            s = d.slide("Resultados por categoria", f"Quanto o preço precisa subir ou cair, ano a ano, para manter a margem de {a0}",
-                        f"Variação do preço ao consumidor frente ao preço de {a0} que preserva a margem bruta de {a0} – empresa e 10 maiores categorias")
-            d.tabela(s, 0.6, 1.85, 12.1, 0.36 * (len(lin) + 1), ["Categoria", f"Share {a0}"] + [str(a) for a in anos_p], lin,
-                     escala([3.3, 0.85] + [0.9] * len(anos_p), 12.1), size=10, destaque=lambda i: i == 0,
-                     cores=lambda i, j: (RED if lin[i][j].startswith("+") else (GREEN if lin[i][j].startswith("−") else None)) if j >= 2 else None)
-            d.tb(s, 0.6, min(1.95 + 0.395 * (len(lin) + 1), 6.3), 12.1, 0.7,
-                 [[("Leitura: ", {"bold": True, "color": NAVY}),
-                   (f"cada célula compara com o preço de {a0} (não é acumulado ano a ano). Vermelho = o preço precisa subir; verde = há espaço "
-                    f"para reduzir sem perder margem. Em {F} pesam a CBS cheia e o IS; de 2029 a {a1}, a troca do ICMS pelo IBS. Volume constante "
-                    "(sem elasticidade). Todas as categorias e visões na planilha (coluna “Variação de preço p/ manter a margem”).", {})]],
-                 size=10)
+            if COMPLETO:                       # empresa, todos os grupos e todos os subgrupos, em várias páginas
+                vmS = {a: vm(DS, a) for a in anos_p}
+                s0 = separa_categoria(agg[(agg["dimensao"] == DS) & (agg["ano"] == a0)][["chave", "receita_bruta"]].copy())
+                lin, nivel = [], []
+                for c in [c for c in b0.sort_values("receita_bruta", ascending=False).index if c != SEM_CLASSE] + \
+                         [c for c in b0.index if c == SEM_CLASSE]:
+                    lin.append([rotc(c, b0.loc[c, "descricao"], 30), pp(b0.loc[c, "receita_bruta"] / rb)] + [fv(vmA[a].get(c, np.nan)) for a in anos_p])
+                    nivel.append(0)
+                    for r2 in s0[s0["categoria"] == c].sort_values("receita_bruta", ascending=False).itertuples(index=False):
+                        lin.append([f"     {curto(r2.tratamento, 34)}", pp(r2.receita_bruta / rb)] + [fv(vmS[a].get(r2.chave, np.nan)) for a in anos_p])
+                        nivel.append(1)
+                emp = [["Empresa (total)", "100,0%"] + [fv(float(vm("total", a).iloc[0])) for a in anos_p]]
+                pags = paginar(lin, nivel, por=19)
+                for k, (lp, nv) in enumerate(pags, 1):
+                    lp, nv = emp + lp, [2] + nv
+                    s = d.slide("Resultados por categoria", f"Preço para manter a margem de {a0}: grupos e subgrupos ({k}/{len(pags)})",
+                                f"Variação do preço ao consumidor frente a {a0}, por ano – vermelho = subir; verde = espaço para reduzir; volume constante")
+                    d.tabela(s, 0.6, 1.85, 12.1, 0.225 * (len(lp) + 1), ["Grupo / subgrupo" if ARV else "Categoria / tratamento", f"Share {a0}"]
+                             + [str(a) for a in anos_p], lp, escala([3.3, 0.85] + [0.9] * len(anos_p), 12.1), size=8,
+                             destaque=lambda i, nv=nv: nv[i] in (0, 2),
+                             cores=lambda i, j, lp=lp: (RED if lp[i][j].startswith("+") else (GREEN if lp[i][j].startswith("−") else None)) if j >= 2 else None)
+                    d.tb(s, 0.6, 6.72, 12.1, 0.3, f"Cada célula compara com o preço de {a0} (não é acumulado). Share = participação na receita bruta total.",
+                         size=8, italic=True, color=MUTED)
+            if not COMPLETO:
+                s = d.slide("Resultados por categoria", f"Quanto o preço precisa subir ou cair, ano a ano, para manter a margem de {a0}",
+                            f"Variação do preço ao consumidor frente ao preço de {a0} que preserva a margem bruta de {a0} – empresa e 10 maiores categorias")
+                d.tabela(s, 0.6, 1.85, 12.1, 0.36 * (len(lin) + 1), ["Categoria", f"Share {a0}"] + [str(a) for a in anos_p], lin,
+                         escala([3.3, 0.85] + [0.9] * len(anos_p), 12.1), size=10, destaque=lambda i: i == 0,
+                         cores=lambda i, j: (RED if lin[i][j].startswith("+") else (GREEN if lin[i][j].startswith("−") else None)) if j >= 2 else None)
+                d.tb(s, 0.6, min(1.95 + 0.395 * (len(lin) + 1), 6.3), 12.1, 0.7,
+                     [[("Leitura: ", {"bold": True, "color": NAVY}),
+                       (f"cada célula compara com o preço de {a0} (não é acumulado ano a ano). Vermelho = o preço precisa subir; verde = há espaço "
+                        f"para reduzir sem perder margem. Em {F} pesam a CBS cheia e o IS; de 2029 a {a1}, a troca do ICMS pelo IBS. Volume constante "
+                        "(sem elasticidade). Todas as categorias e visões na planilha (coluna “Variação de preço p/ manter a margem”).", {})]],
+                     size=10)
 
     # ---------------------------------------------------------------- UF
     d.chave = "uf"

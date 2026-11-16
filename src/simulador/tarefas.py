@@ -496,7 +496,8 @@ def importar_doc(pasta: Path, doc_id: int) -> int:
     return 0 if res["situacao"] == "OK" else 3
 
 
-def exportar(pasta: Path, destino: Path, csv: bool = False, pptx: bool = False) -> int:
+def exportar(pasta: Path, destino: Path, csv: bool = False, pptx: bool = False, modelo: str = "resumido") -> int:
+    """modelo da apresentação: resumido (mesmo nome do Excel), completo (nome + " (completa)") ou ambos."""
     db = pasta / "simulador.db"
     if not db.exists():
         print("ERRO: o projeto ainda não foi processado.")
@@ -509,10 +510,11 @@ def exportar(pasta: Path, destino: Path, csv: bool = False, pptx: bool = False) 
     print(f"   {destino}")
     if pptx:
         from .apresentacao import gerar_pptx
-        passo(50, "Montando a apresentação (PowerPoint)…")
-        apr = destino.with_suffix(".pptx")
-        gerar_pptx(con, apr, cfg, cliente=proj.get("nome", ""), politica=resumo.get("politica", ""))
-        print(f"   {apr}")
+        for mod in (["resumido", "completo"] if modelo == "ambos" else [modelo]):
+            passo(50 if mod == "resumido" else 60, f"Montando a apresentação {mod} (PowerPoint)…")
+            apr = destino.with_suffix(".pptx") if mod == "resumido" else destino.with_name(destino.stem + " (completa).pptx")
+            gerar_pptx(con, apr, cfg, cliente=proj.get("nome", ""), politica=resumo.get("politica", ""), modelo=mod)
+            print(f"   {apr}")
     if csv:
         passo(70, "Gravando os CSVs…")
         pasta_csv = destino.with_name(destino.stem + " (CSV)")
@@ -579,6 +581,8 @@ def main() -> None:
     x = sub.add_parser("pendencias"); x.add_argument("pasta"); x.add_argument("destino")
     rc_ = sub.add_parser("resultado"); rc_.add_argument("pasta"); rc_.add_argument("destino")
     e.add_argument("--pptx", action="store_true", help="gera também a apresentação em PowerPoint (mesmo nome, .pptx)")
+    e.add_argument("--modelo", default="resumido", choices=["resumido", "completo", "ambos"],
+                   help="apresentação resumida (padrão), completa (balões na trajetória, todos os grupos e subgrupos, preço por subgrupo) ou ambas")
     a = ap.parse_args()
     try:
         if a.cmd == "processar":
@@ -596,7 +600,7 @@ def main() -> None:
         elif a.cmd == "pendencias":
             rc = pendencias(Path(a.pasta), Path(a.destino))
         else:
-            rc = exportar(Path(a.pasta), Path(a.destino), a.csv, a.pptx)
+            rc = exportar(Path(a.pasta), Path(a.destino), a.csv, a.pptx, a.modelo)
     except PermissionError as ex:
         print(f"ERRO: arquivo em uso por outro programa (Excel ou outro processamento) – feche-o e tente de novo ({ex.filename})")
         rc = 5

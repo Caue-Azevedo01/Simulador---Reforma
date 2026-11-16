@@ -923,3 +923,29 @@ def test_modulo2_resultado_completo(tmp_path):
     assert importar_revisao(pasta, destino)["revisadas"] == 1
     r = despesas.vinculo(pasta).set_index("conta").loc["51130600099"]
     assert r["tratamento"] == "material_consumo" and r["confianca"] == 1 and not r["revisar"] and r["origem"] == "revisão manual"
+
+
+def test_apresentacao_resumida_e_completa(tmp_path):
+    """Modelos da apresentação: resumido (padrão) e completo (balões por ano na trajetória da margem, todas as subcategorias e preço
+    por subcategoria); "ambos" gera os dois arquivos."""
+    from pptx import Presentation
+    from pptx.enum.shapes import MSO_SHAPE
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador import tarefas
+    pasta = tmp_path / "proj"
+    pasta.mkdir()
+    _projeto_importado(pasta, gerar_ex(tmp_path / "originais"))
+    assert tarefas.processar(pasta) == 0
+    destino = tmp_path / "Rel.xlsx"
+    assert tarefas.exportar(pasta, destino, pptx=True, modelo="ambos") == 0
+    res, comp = Presentation(str(tmp_path / "Rel.pptx")), Presentation(str(tmp_path / "Rel (completa).pptx"))
+    baloes = lambda p: [sh for s in p.slides for sh in s.shapes
+                        if sh.shape_type == 1 and sh.auto_shape_type in (MSO_SHAPE.ROUNDED_RECTANGULAR_CALLOUT, MSO_SHAPE.BALLOON)]
+    assert not baloes(res)
+    b = baloes(comp)
+    assert len(b) == 9 and b[0].text_frame.text.startswith("2025") and "p.p." in b[2].text_frame.text   # um balão por ano, 2025 a 2033
+    textos = [sh.text_frame.text for s in comp.slides for sh in s.shapes if sh.has_text_frame]
+    assert any("todos os grupos e subgrupos" in t_ or "Subcategorias" in t_ for t_ in textos)
+    for i, sl in enumerate(comp.slides, 1):                   # nada passa da borda do slide
+        for sh in sl.shapes:
+            assert sh.left + sh.width <= comp.slide_width + 10 and sh.top + sh.height <= comp.slide_height + 10, (i, sh.name)

@@ -1085,6 +1085,10 @@ class Painel(QMainWindow):
         self.btn_exportar = QPushButton("⤓  Exportar Excel"); self.btn_exportar.setObjectName("primario"); self.btn_exportar.clicked.connect(self.exportar)
         acoes.addWidget(self.btn_exportar)
         self.ck_pptx = QCheckBox("Também gerar a apresentação (PowerPoint)"); self.ck_pptx.setChecked(True); acoes.addWidget(self.ck_pptx)
+        self.cb_modelo = QComboBox(); self.cb_modelo.addItems(["Resumida", "Completa", "Resumida e completa"])
+        self.cb_modelo.setToolTip("Completa: balões por ano no gráfico da margem, todos os grupos e subgrupos nas subcategorias e o preço "
+                                  "para manter a margem até o subgrupo (arquivo “… (completa).pptx”)")
+        self.ck_pptx.toggled.connect(self.cb_modelo.setEnabled); acoes.addWidget(self.cb_modelo)
         self.ck_csv = QCheckBox("Também gerar os CSVs"); acoes.addWidget(self.ck_csv)
         self.btn_abrir = QPushButton("Abrir relatório"); self.btn_abrir.clicked.connect(lambda: self._abrir((self.proj or {}).get("ultimo_relatorio")))
         acoes.addWidget(self.btn_abrir)
@@ -1768,7 +1772,7 @@ class Painel(QMainWindow):
         if self.ck_csv.isChecked():
             args.append("--csv")
         if self.ck_pptx.isChecked():
-            args.append("--pptx")
+            args += ["--pptx", "--modelo", {"Resumida": "resumido", "Completa": "completo"}.get(self.cb_modelo.currentText(), "ambos")]
         self._log(f"Exportando {self._destino}…")
         self._inicia("exportar", args)
 
@@ -1909,8 +1913,9 @@ class Painel(QMainWindow):
                 self.proj["ultimo_relatorio"] = self._destino
                 self.proj["exportado_em"] = _agora()
                 self._salva(); self._atualiza()
-                apr = os.path.splitext(self._destino)[0] + ".pptx"
-                extra = f"\n\nApresentação:\n{apr}" if self.ck_pptx.isChecked() and os.path.exists(apr) else ""
+                base_ = os.path.splitext(self._destino)[0]
+                aprs = [x for x in (base_ + ".pptx", base_ + " (completa).pptx") if os.path.exists(x)] if self.ck_pptx.isChecked() else []
+                extra = ("\n\nApresentação:\n" + "\n".join(aprs)) if aprs else ""
                 self.status_exp.setText(f"Exportado: {os.path.basename(self._destino)}")
                 if QMessageBox.question(self, "Exportar", f"Relatório gravado:\n{self._destino}{extra}\n\nAbrir agora?") == QMessageBox.Yes:
                     self._abrir(self._destino)
