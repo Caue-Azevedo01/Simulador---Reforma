@@ -14,3 +14,5 @@ ano_comparacao;2027;Ano da comparação principal da apresentação (2025 x este
 confianca_minima_despesas;0,7;Módulo 2 (resultado completo): contas da ECD vinculadas com confiança abaixo deste valor ficam marcadas para revisão manual
 extrapolar_cobertura_resultado;1;Módulo 2: 1 = a variação do lucro bruto do módulo 1 é estendida às vendas sem custo, na proporção da receita contábil, 0 = só a base simulada
 aliquota_ir_csll;0,34;Módulo 2: alíquota de IR + CSLL aplicada à variação do resultado antes dos tributos sobre o lucro
+producao_interna;1;Carnes desossadas ou fracionadas na loja (config/producao_interna.csv): 1 = custo do corte vendido = R$/kg médio da peça comprada (código COMPRA) no mês da venda ou no mais recente antes – sem absorver a perda da desossa – 0 = desliga
+producao_cobertura_max;0,2;Produção interna: o corte só usa o custo da peça se a compra do próprio código cobrir menos que esta fração da quantidade vendida no ano (0,2 = 20%)

@@ -9,6 +9,9 @@ Regras (docs/03_premissas_e_formulas.md, itens 5 e 6):
   (por isso as Entradas trazem meses ANTERIORES ao período das vendas). Em cada mês: loja + item → item (média da empresa,
   para lojas abastecidas por transferência de CD); vence o mês mais recente. Limite opcional: custo_janela_meses;
 - venda ou compra sem data: média de todas as compras (loja + item → item);
+- produção interna (config/producao_interna.csv, parâmetro producao_interna): corte de carne desossado/fracionado na loja, sem
+  compra do próprio código, custa o R$/kg médio da peça comprada (código "COMPRA") da família no mês da venda ou no mais recente
+  antes – como o custo do cliente, sem absorver a perda da desossa;
 - linha sem compra localizada fica "Sem custo – fora da análise" (aparece na cobertura de custo).
 Tudo vetorizado (groupby/merge do pandas), sem laço linha a linha.
 """
@@ -152,13 +155,30 @@ def calcular_custos(con, cfg: Configuracao) -> pd.DataFrame:
     janela = int(cfg.gerais_num("custo_janela_meses", 0))
     sem_cred = set(cfg.cst_pis_cofins().query("gera_credito == 0")["cst"].map(lambda x: str(int(x))))
 
-    def tabelas(cfops: set[str]):
+    # produção interna: famílias (peça comprada -> cortes vendidos) pela descrição de cada item NO PERÍODO – nos arquivos sem
+    # dígito verificador o mesmo código pode ser outro produto (ex.: 57487 = ketchup em jan–mar, carne paleta em abr–dez)
+    prod = None
+    fam = cfg.producao_interna() if hasattr(cfg, "producao_interna") else pd.DataFrame()
+    if int(cfg.gerais_num("producao_interna", 0)) and len(fam):
+        dv = banco.ler(con, "SELECT item, periodo, MAX(NULLIF(descricao, '')) AS descricao, SUM(quantidade) AS q FROM saidas "
+                            "GROUP BY item, periodo")
+        dv = _descricao_proxima(dv)
+        dv["familia"] = classificar_producao(dv["descricao"], fam, "venda")
+        de = banco.ler(con, "SELECT item, periodo, MAX(NULLIF(descricao, '')) AS descricao FROM entradas GROUP BY item, periodo")
+        de = _descricao_proxima(de)
+        de["familia"] = classificar_producao(de["descricao"], fam, "insumo")
+        prod = {"venda": dv[dv["familia"].notna()][["item", "periodo", "familia", "q"]],
+                "insumo": de[de["familia"].notna()][["item", "periodo", "familia"]], "pool": None}
+    qtd_compra: dict[str, float] = {}
+
+    def tabelas(cfops: set[str], com_pool: bool = False):
         """Entradas desses CFOPs -> médias por mês (merge_asof) e de todas as entradas (sem data), nos dois níveis da hierarquia."""
         if not cfops:
             return [], []
         lista = ",".join("'" + c + "'" for c in sorted(cfops))
         e = banco.ler(con, "SELECT loja, item, periodo, cfop, cst_cofins, quantidade, vl_liquido, icms, ipi, pis_cofins, "
                            f"uf, vl_contabil, cst_icms, aliq_icms, icms_st FROM entradas WHERE cfop IN ({lista})")
+        e["item"] = e["item"].astype(str)
         e = premissas_entradas(e, uf_loja, cfg.aliquota_icms_uf(), bool(cfg.gerais_num("icms_st_retido_credita", 0)),
                                 bool(cfg.gerais_num("icms_proprio_st_credita", 1)))
         e = e[e["cfop"].isin(cfops) & (e["vl_liquido"] > 0) & (e["quantidade"] > 0)]
@@ -167,12 +187,41 @@ def calcular_custos(con, cfg: Configuracao) -> pd.DataFrame:
                           "pc_sem_credito": np.where(e["cst_cofins"].isin(sem_cred), e["pis_cofins"], 0.0)})
         m = tabelas_mensais(e)
         g = [(chave, rotulo, _medias(e, chave)) for chave, rotulo in HIERARQUIA] if len(e) else []
+        if com_pool and prod is not None:
+            p = e.merge(prod["insumo"], on=["item", "periodo"], how="inner")
+            p = p.assign(mes=_mes(p["periodo"]))
+            p = p[p["mes"].notna()]
+            if len(p):
+                pm = _medias(p, ["familia", "mes"])
+                pm = pm[pm["custo_unit"] > 0].rename(columns={"mes": "mes_compra"}).sort_values("mes_compra")
+                pm["mes_compra_k"] = pm["mes_compra"]
+                pm["familia"] = pm["familia"].astype(str)
+                prod["pool"] = pm
         del e
         gc.collect()
         return m, g
 
     cfops = set(cfg.cfop_compras()["cfop"].map(lambda x: str(int(x))))
-    mensais, gerais = tabelas(cfops)                              # compras para revenda (fonte principal)
+    mensais, gerais = tabelas(cfops, com_pool=True)               # compras para revenda (fonte principal)
+    if prod is not None:
+        # corte com compra própria relevante (>= producao_cobertura_max da quantidade vendida) fica com o custo da compra
+        lim = cfg.gerais_num("producao_cobertura_max", 0.2)
+        v = prod["venda"]
+        vend = v.groupby("item")["q"].sum()
+        fam_item = v.groupby("item")["familia"].agg(lambda x: x.mode().iat[0])
+        # compra própria do corte: só as notas do mesmo código cuja descrição também é da família do corte
+        lista = ",".join("'" + c + "'" for c in sorted(cfops))
+        cq = banco.ler(con, f"SELECT item, descricao, SUM(quantidade) AS q FROM entradas WHERE cfop IN ({lista}) "
+                            "AND quantidade > 0 GROUP BY item, descricao")
+        cq["item"] = cq["item"].astype(str)
+        cq = cq[cq["item"].isin(fam_item.index)].reset_index(drop=True)
+        if len(cq):
+            casa = classificar_producao(cq["descricao"], fam, "venda") == cq["item"].map(fam_item)
+            qtd_compra.update(cq[casa].groupby("item")["q"].sum().to_dict())
+        cob = pd.Series({i: qtd_compra.get(i, 0.0) / q if q else 1.0 for i, q in vend.items()})
+        prod["venda"] = v[v["item"].isin(cob.index[cob < lim])][["item", "periodo", "familia"]]
+        if prod["pool"] is None or prod["venda"].empty:
+            prod = None
     # transferências recebidas (CD, produção própria): preço de transferência como custo, só para o que ficou sem compra
     transf = set(cfg.cfop_transferencias()["cfop"].map(lambda x: str(int(x)))) if hasattr(cfg, "cfop_transferencias") else set()
     mensais_t, gerais_t = tabelas(transf)
@@ -180,7 +229,7 @@ def calcular_custos(con, cfg: Configuracao) -> pd.DataFrame:
     resumo = []
     for k, per in enumerate(periodos or [""]):
         s = banco.ler(con, "SELECT id, loja, item, quantidade, periodo FROM saidas WHERE COALESCE(periodo, '') = ?", (per,))
-        out = _custo_vendas(s, mensais, gerais, janela, mensais_t, gerais_t)
+        out = _custo_vendas(s, mensais, gerais, janela, mensais_t, gerais_t, prod)
         banco.gravar(con, "custos_saidas", out, substituir=(k == 0))
         resumo.append(out.groupby("status_custo").agg(linhas=("saida_id", "size")))
         del s, out
@@ -190,13 +239,70 @@ def calcular_custos(con, cfg: Configuracao) -> pd.DataFrame:
 
 
 PREFIXO_TRANSF = "Transferência recebida – "
+PREFIXO_PROD = "Produção interna – "
+_EMBALAGEM = r"\d+[,.]?\d*\s?(?:G|GR|KG|ML|L|LT)\b"   # corte vendido em pacote (500G, 2,5KG): não é a peça por kg
 
 
-def _custo_vendas(s: pd.DataFrame, mensais, gerais, janela: int, mensais_t=(), gerais_t=()) -> pd.DataFrame:
+def classificar_producao(descricao: pd.Series, fam: pd.DataFrame, coluna: str) -> pd.Series:
+    """Família de produção interna de cada descrição (primeira regex da tabela que casa; coluna 'insumo' = peça comprada,
+    'venda' = corte vendido). O corte não pode ter "COMPRA" nem tamanho de embalagem (500G, 2,5KG) na descrição."""
+    import warnings
+    d = descricao.fillna("").astype(str).str.upper().str.strip()
+    out = pd.Series(None, index=descricao.index, dtype=object)
+    ok = pd.Series(True, index=d.index)
+    if coluna == "venda":
+        ok = ~d.str.contains("COMPRA", regex=False) & ~d.str.contains(_EMBALAGEM, regex=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        for _, f in fam.iterrows():
+            rx = str(f[coluna]).strip()
+            if rx:
+                out[out.isna() & ok & d.str.contains(rx, regex=True)] = str(f["familia"]).strip()
+    return out
+
+
+def _descricao_proxima(df: pd.DataFrame) -> pd.DataFrame:
+    """(item, periodo, descricao): período sem descrição usa a do período mais próximo do mesmo item."""
+    df = df.assign(item=df["item"].astype(str), mes=_mes(df["periodo"]))
+    com = df[df["descricao"].notna() & df["mes"].notna()][["item", "mes", "descricao"]].sort_values("mes")
+    sem = df[df["descricao"].isna() & df["mes"].notna()].drop(columns=["descricao"]).sort_values("mes")
+    if len(sem) and len(com):
+        sem = pd.merge_asof(sem, com.rename(columns={"mes": "mes_d"}).assign(mes=lambda x: x["mes_d"]).drop(columns="mes_d"),
+                            on="mes", by="item", direction="nearest")
+        df = pd.concat([df[df["descricao"].notna() | df["mes"].isna()], sem], ignore_index=True)
+    return df.drop(columns=["mes"])
+
+
+def _custo_producao(s: pd.DataFrame, prod: dict, janela: int) -> None:
+    """Corte de produção interna: R$/kg médio da peça comprada da família, no mês da venda ou no mais recente antes."""
+    x = s[["id", "item", "periodo"]].assign(item=s["item"].astype(str)).merge(prod["venda"], on=["item", "periodo"], how="inner")
+    if x.empty:
+        return
+    x = x.assign(mes=_mes(x["periodo"]), familia=x["familia"].astype(str))[["id", "familia", "mes"]]
+    x = x[x["mes"].notna()].sort_values("mes")
+    if x.empty:
+        return
+    y = pd.merge_asof(x, prod["pool"], left_on="mes", right_on="mes_compra_k", by="familia", direction="backward",
+                      tolerance=janela if janela > 0 else None)
+    y = y[y["mes_compra"].notna()].set_index("id")
+    if y.empty:
+        return
+    y["meses_antes"] = y["mes"] - y["mes_compra"]
+    y["status"] = PREFIXO_PROD + y["familia"].astype(str) + " – R$/kg da peça – " + y["meses_antes"].map(_faixa)
+    idx = s.index[s["id"].isin(y.index)]
+    ids = s.loc[idx, "id"]
+    for c in METRICAS + ["meses_antes"]:
+        s.loc[idx, c] = ids.map(y[c]).values
+    s.loc[idx, "status_custo"] = ids.map(y["status"]).values
+
+
+def _custo_vendas(s: pd.DataFrame, mensais, gerais, janela: int, mensais_t=(), gerais_t=(), prod=None) -> pd.DataFrame:
     s["status_custo"] = ""
     s["meses_antes"] = np.nan
     for m in METRICAS:
         s[m] = np.nan
+    if prod is not None:
+        _custo_producao(s, prod, janela)                      # cortes de carne desossados/fracionados na loja
 
     def aplica(mens, gers, prefixo=""):
         falta = s["status_custo"] == ""

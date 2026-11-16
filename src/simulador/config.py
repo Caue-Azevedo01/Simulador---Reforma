@@ -94,6 +94,13 @@ class Configuracao:
         df = self._cfops_entrada()
         return df[df["tipo"].str.startswith("transf")].reset_index(drop=True)
 
+    def producao_interna(self) -> pd.DataFrame:
+        """Famílias de produção interna (carne desossada/fracionada na loja): regex da peça comprada e do corte vendido."""
+        arq = self.pasta / "producao_interna.csv"
+        if not arq.exists():
+            return pd.DataFrame(columns=["familia", "insumo", "venda", "descricao"])
+        return _csv("producao_interna.csv", self.pasta)
+
     def aliquota_icms_uf(self) -> dict[str, float]:
         """Alíquota interna (modal) de ICMS por UF, em fração (0,205)."""
         df = _csv("aliquota_icms_uf.csv", self.pasta)
