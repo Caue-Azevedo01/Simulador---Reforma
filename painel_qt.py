@@ -115,6 +115,7 @@ QProgressBar {{ border: 1px solid {BORDA}; border-radius: 7px; background: {AZUL
 QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {GOLD}, stop:1 #F2B655); border-radius: 6px; }}
 QPlainTextEdit {{ background: {CARTAO_2}; border: 1px solid {BORDA}; border-radius: 8px; font-family: Consolas; font-size: 9pt; }}
 QTextBrowser {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 8px; }}
+QTextBrowser#manual {{ background: {FUNDO}; border: none; }}
 QLineEdit {{ background: #FAFCFF; border: 1px solid {BORDA}; border-radius: 6px; padding: 6px 8px; min-height: 18px; }}
 QLineEdit:focus {{ border-color: {NAVY_2}; }}
 QListWidget {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 8px; }}
@@ -1250,45 +1251,88 @@ class Painel(QMainWindow):
         return f
 
     def _aba_parametros(self):
-        w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 14, 18, 14)
-        t = QLabel("Parâmetros da simulação (pasta config/)"); t.setObjectName("secao"); lay.addWidget(t)
-        s = QLabel("Abra no Excel, altere e salve (separador ;). O painel avisa que o resultado ficou desatualizado; processe de novo.")
-        s.setObjectName("subtitulo"); lay.addWidget(s)
-        tab = QTableWidget(len(PARAMETROS), 3)
-        tab.setHorizontalHeaderLabels(["Arquivo", "O que define", "Ação"])
-        tab.verticalHeader().setVisible(False); tab.verticalHeader().setDefaultSectionSize(40)
-        tab.setAlternatingRowColors(True); tab.setSelectionMode(QAbstractItemView.NoSelection)
-        hd = tab.horizontalHeader()
-        hd.setSectionResizeMode(0, QHeaderView.Interactive); tab.setColumnWidth(0, 260)
+        w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 14, 18, 14); lay.setSpacing(12)
+        f, l = secao("Parâmetros da simulação", "Arquivos da pasta config/ que valem para todos os projetos. Abra no Excel, altere e salve "
+                     "(separador ;).")
+        aviso = QLabel("ⓘ  Depois de alterar um parâmetro, processe de novo: o painel avisa quando o resultado ficou desatualizado.")
+        aviso.setObjectName("info"); aviso.setWordWrap(True); l.addWidget(aviso)
+        tab = QTableWidget(len(PARAMETROS), 4)
+        tab.setHorizontalHeaderLabels(["Parâmetro", "O que define", "Arquivo", ""])
+        tab.verticalHeader().setVisible(False); tab.verticalHeader().setDefaultSectionSize(44)
+        tab.setAlternatingRowColors(True); tab.setSelectionMode(QAbstractItemView.NoSelection); tab.setShowGrid(False)
+        hd = tab.horizontalHeader(); hd.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        hd.setSectionResizeMode(0, QHeaderView.Interactive); tab.setColumnWidth(0, 240)
         hd.setSectionResizeMode(1, QHeaderView.Stretch)
-        hd.setSectionResizeMode(2, QHeaderView.Fixed); tab.setColumnWidth(2, 110)
+        hd.setSectionResizeMode(2, QHeaderView.Interactive); tab.setColumnWidth(2, 220)
+        hd.setSectionResizeMode(3, QHeaderView.Fixed); tab.setColumnWidth(3, 170)
         for i, (arq, nome, desc) in enumerate(PARAMETROS):
-            tab.setItem(i, 0, item_tab(nome, negrito=True)); tab.setItem(i, 1, item_tab(desc))
-            b = QPushButton("Abrir"); b.setObjectName("na_celula"); b.clicked.connect(lambda _=None, a=arq: self._abrir(os.path.join(PASTA, "config", a)))
-            cx = QWidget(); cxl = QHBoxLayout(cx); cxl.setContentsMargins(10, 4, 10, 4); cxl.addWidget(b)
-            tab.setCellWidget(i, 2, cx)
-        lay.addSpacing(6)
-        lay.addWidget(tab, 1)
+            tab.setItem(i, 0, item_tab(nome, negrito=True, cor=NAVY)); tab.setItem(i, 1, item_tab(desc))
+            tab.setItem(i, 2, item_tab(arq, cor=TEXTO2))
+            sg = segmento([("Abrir no Excel", "", lambda _=None, a=arq: self._abrir(os.path.join(PASTA, "config", a)),
+                            f"Abrir config/{arq}", False)])
+            cx = QWidget(); cxl = QHBoxLayout(cx); cxl.setContentsMargins(8, 5, 12, 5); cxl.addWidget(sg, 0, Qt.AlignRight)
+            tab.setCellWidget(i, 3, cx)
+        l.addSpacing(4)
+        l.addWidget(tab, 1)
+        lay.addWidget(f, 1)
         return w
 
     def _aba_manual(self):
-        tb = QTextBrowser(); tb.setOpenExternalLinks(True)
-        h = [f"<h2 style='color:{NAVY}'>Como usar</h2>",
-             "<ol><li><b>Adicionar arquivos ou pasta:</b> o painel reconhece o tipo (nome do arquivo, colunas e CFOP) e abre a conferência "
-             "das colunas, com os primeiros valores. Confirme ou troque; <b>só as colunas escolhidas vão para o banco do projeto</b>, "
-             "uma vez. O arquivo original não é copiado nem apagado.</li>"
-             "<li><b>Processar:</b> escolha os meses de <b>vendas</b> a simular. As compras servem só para o custo das mercadorias "
-             "vendidas (compra do mês ou a mais recente antes dela).</li>"
-             "<li><b>Benefícios e Resultado:</b> enquadramento, projeção 2025–2033, DRE e cobertura de custo.</li>"
-             "<li><b>Exportar:</b> Excel e apresentação em PowerPoint.</li></ol>",
-             f"<h3 style='color:{NAVY}'>Documentos</h3><ul>"]
-        for d in MANUAL_DOCS:
-            h.append(f"<li><b>{d[0]}</b> ({d[1]}) – {d[2]}. {d[3]}</li>")
-        h.append(f"</ul><h3 style='color:{NAVY}'>Política do cClassTrib</h3><ul>" + "".join(f"<li>{x}</li>" for x in MANUAL_POLITICAS) + "</ul>")
-        h.append(f"<h3 style='color:{NAVY}'>Projetos</h3><ul>" + "".join(f"<li>{x}</li>" for x in MANUAL_PROJETOS) + "</ul>")
-        h.append(f"<h3 style='color:{NAVY}'>Dicas</h3><ul>" + "".join(f"<li>{x}</li>" for x in MANUAL_DICAS) + "</ul>")
-        tb.setHtml("".join(h))
-        return tb
+        """Manual em cartões (rich text do Qt: tabelas fazem o papel de cartão, passos numerados e etiquetas)."""
+        tb = QTextBrowser(); tb.setOpenExternalLinks(True); tb.setObjectName("manual")
+        tb.document().setDocumentMargin(22)
+
+        def cartao(titulo, corpo, sub=""):
+            s = f"<div style='color:{TEXTO2}; margin-top:2px;'>{sub}</div>" if sub else ""
+            return (f"<table width='100%' cellspacing='0' cellpadding='16' border='1' style='border-color:{BORDA}; border-style:solid; "
+                    f"background-color:{CARTAO}; margin-bottom:14px;'><tr><td>"
+                    f"<div style='font-size:12.5pt; font-weight:700; color:{NAVY};'>{titulo}</div>{s}"
+                    f"<div style='margin-top:10px;'>{corpo}</div></td></tr></table>")
+
+        def lista(itens):
+            linhas = []
+            for x in itens:
+                nome, _, resto = x.partition(":")      # "Nome: explicação" -> nome em negrito
+                txt = f"<b style='color:{NAVY}'>{nome}:</b>{resto}" if resto and len(nome) < 60 else x
+                linhas.append(f"<tr><td width='18' valign='top' style='color:{GOLD}; font-weight:700;'>•</td>"
+                              f"<td style='padding-bottom:6px;'>{txt}</td></tr>")
+            return "<table cellspacing='0' cellpadding='2'>" + "".join(linhas) + "</table>"
+
+        passos = (("Adicionar arquivos ou pasta", "o painel reconhece o tipo (nome do arquivo, colunas e CFOP) e abre a conferência das "
+                   "colunas, com os primeiros valores. Confirme ou troque; <b>só as colunas escolhidas vão para o banco do projeto</b>, uma "
+                   "vez. O arquivo original não é copiado nem apagado."),
+                  ("Processar", "escolha os meses de <b>vendas</b> a simular. As compras servem só para o custo das mercadorias vendidas "
+                   "(compra do mês ou a mais recente antes dela)."),
+                  ("Benefícios e Resultado", "enquadramento, projeção 2025–2033, DRE e cobertura de custo."),
+                  ("Exportar", "Excel e apresentação em PowerPoint."))
+        corpo = "<table width='100%' cellspacing='0' cellpadding='6'>"
+        for i, (nome, txt) in enumerate(passos, 1):
+            corpo += (f"<tr><td width='34' valign='top' align='center'><table cellspacing='0' cellpadding='4'><tr>"
+                      f"<td width='26' align='center' style='background-color:{NAVY}; color:white; font-weight:700;'>{i}</td></tr></table></td>"
+                      f"<td valign='top'><b style='color:{NAVY}'>{nome}</b> — {txt}</td></tr>")
+        corpo += "</table>"
+        h = [f"<div style='font-size:17pt; font-weight:700; color:{NAVY};'>Manual do simulador</div>"
+             f"<div style='color:{TEXTO2}; margin-bottom:14px;'>Módulo 1 · Operação — do arquivo do cliente ao relatório em Excel e "
+             "PowerPoint.</div>",
+             cartao("Como usar", corpo, "Quatro etapas, as mesmas do indicador no topo da tela.")]
+        docs = "<table width='100%' cellspacing='0' cellpadding='8'>"
+        for k, d in enumerate(MANUAL_DOCS):
+            obrig = d[1].upper().startswith("OBRIG")
+            selo = (f"<span style='background-color:{'#F8ECEC' if obrig else AZUL_LINHA}; color:{VERMELHO if obrig else TEXTO2}; "
+                    f"font-size:8pt; font-weight:700;'>&nbsp;{d[1]}&nbsp;</span>")
+            borda = f"border-top:1px solid {AZUL_LINHA};" if k else ""
+            docs += (f"<tr><td style='{borda}'><b style='color:{NAVY}'>{d[0]}</b>&nbsp;&nbsp;{selo}"
+                     f"<div style='color:{TEXTO2}; font-size:9pt;'>{d[2]}</div><div style='margin-top:3px;'>{d[3]}</div></td></tr>")
+        docs += "</table>"
+        h.append(cartao("Documentos", docs, "O que o cliente precisa enviar."))
+        h.append(cartao("Política do cClassTrib", lista(MANUAL_POLITICAS), "Escolhida na aba Documentos, ao lado do botão Processar."))
+        h.append("<table width='100%' cellspacing='0' cellpadding='0'><tr>"
+                 f"<td width='50%' valign='top' style='padding-right:7px;'>{cartao('Projetos', lista(MANUAL_PROJETOS))}</td>"
+                 f"<td width='50%' valign='top' style='padding-left:7px;'>{cartao('Dicas', lista(MANUAL_DICAS))}</td>"
+                 "</tr></table>")
+        tb.setHtml(f"<div style='font-size:10pt; color:{TEXTO};'>{''.join(h)}</div>")
+        w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 8, 18, 14); lay.addWidget(tb)
+        return w
 
     # ---------------- configuração local
     @staticmethod
