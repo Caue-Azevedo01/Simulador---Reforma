@@ -3225,8 +3225,10 @@ class Painel(QMainWindow):
                 QApplication.restoreOverrideCursor()
         self.proj["rc_gerado_em"] = _agora(); self._salva()
         self._rc_carrega()
-        if QMessageBox.question(self, "Resultado completo", f"Gerado em:\n{arq}" + (f"\n{ppt}" if ppt else "") + "\n\nLucro líquido: " + " · ".join(
+        if QMessageBox.question(self, "Resultado completo", f"Gerado em:\n{arq}" + (f"\n{ppt}" if ppt else "") + "\n\nLucro líquido – A (receita bruta estática): " + " · ".join(
                 f"{a}: {fmt_rs(ll[a])}" for a in anos if a in (anos[0], 2027, anos[-1])) +
+                "\nLucro líquido – B (receita líquida estática): " + " · ".join(
+                f"{a}: {fmt_rs(r['lucro_liquido_B'][a])}" for a in anos if a in (anos[0], 2027, anos[-1])) +
                 (f"\n\n{r['a_identificar']} conta(s) a identificar na aba “Contas a identificar”." if r.get("a_identificar") else "") +
                 "\n\nAbrir agora?") == QMessageBox.Yes:
             self._abrir(arq)
