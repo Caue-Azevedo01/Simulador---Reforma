@@ -34,7 +34,7 @@ import painel_reforma as base  # noqa: E402  – funções de projeto, formataç
 from painel_reforma import (CHECKLIST, EXTENSOES, MANUAL_DICAS, MANUAL_DOCS, MANUAL_POLITICAS, MANUAL_PROJETOS,  # noqa: E402
                             OBRIGATORIOS, PARAMETROS, POLITICA_LEGADA, POLITICAS, TIPOS_DOC, assinatura_parametros, classifica,
                             cria_projeto, data_iso_br, dentro_do_projeto, fmt_int, fmt_num, fmt_pct, fmt_rs, grava_projeto,
-                            itens_do_projeto, lista_projetos, nome_relatorio, pasta_projeto, python_console)
+                            _agora, itens_do_projeto, lista_projetos, nome_relatorio, pasta_projeto, python_console)
 
 # ------------------------------------------------------------------ identidade visual BMS
 NAVY, NAVY_2, GOLD = "#002366", "#0B3A8C", "#E59A19"
@@ -53,9 +53,11 @@ CONFIG_QT = os.path.join(PASTA, "painel_qt.json")
 ROTULO_ORIGEM = {"nome": "✔ nome", "sugestão": "≈ sugestão", "conteúdo": "≈ conteúdo", "usuário": "✎ escolhida"}
 MESES = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
 
-PASSOS_M2 = ("Operação (módulo 1)", "Balancete (ECD)", "Vínculo revisado", "Resultado")
+PASSOS_M2 = ("Operação (módulo 1)", "Balancete (ECD)", "Vínculo revisado", "Exportar")
+G_OK, G_PASTA = "", ""
 VISTAS_RC = ("Contas vinculadas", "A revisar", "A identificar / fora", "Resultado")
 TODOS_TRAT = "Todos os tratamentos"
+CAB_TODAS = ("☐ Selecionar tudo", "☑ Selecionar tudo")
 
 # Textos do Manual próprios deste painel (os de painel_reforma.py descrevem o painel antigo em Tk: cópia das planilhas,
 # duplo clique para renomear, tecla Delete, "Limpar todos" e modo escuro não existem aqui).
@@ -2718,6 +2720,12 @@ class Painel(QMainWindow):
         cl.addLayout(tit, 1)
         cl.addSpacing(16)
         etapas, self.passos2 = monta_etapas(PASSOS_M2)
+        destinos = ((lambda: self._troca_modulo(0)), self.balancete, (lambda: self.vista_rc.setCurrentIndex(1)),
+                    (lambda: self.vista_rc.setCurrentIndex(3)))
+        dicas = ("Ir ao módulo 1", "Importar ou trocar o balancete (ECD)", "Ir para as contas a revisar", "Ir para o Resultado e exportar")
+        for lb, fn, dc in zip(self.passos2, destinos, dicas):
+            lb.setCursor(Qt.PointingHandCursor); lb.setToolTip(dc)
+            lb.mousePressEvent = lambda _e, f=fn: f()
         cl.addWidget(etapas, 0, Qt.AlignVCenter)
         dl.addWidget(cab)
         bt = QWidget(); bl = QHBoxLayout(bt); bl.setContentsMargins(14, 2, 14, 0)
@@ -2735,11 +2743,34 @@ class Painel(QMainWindow):
         self.pilha_rc = QStackedWidget()
         self.aba_rc = self._aba_resultado_completo()
         self.pilha_rc.addWidget(self.aba_rc)
-        self.aba_rc_res = QScrollArea(); self.aba_rc_res.setWidgetResizable(True)
-        self.pilha_rc.addWidget(self.aba_rc_res)
+        pg = QWidget(); pl = QVBoxLayout(pg); pl.setContentsMargins(0, 0, 0, 0); pl.setSpacing(0)
+        self.aba_rc_res = QScrollArea(); self.aba_rc_res.setWidgetResizable(True); pl.addWidget(self.aba_rc_res, 1)
+        pl.addWidget(self._rc_barra_exportar())
+        self.pilha_rc.addWidget(pg)
         dl.addWidget(self.pilha_rc, 1)
         self._rc_res_chave = None
         return w
+
+    def _rc_barra_exportar(self):
+        """Exportação do módulo 2 (na aba Resultado): Excel do resultado completo + apresentação consolidada resumida/completa."""
+        f = QFrame(); f.setObjectName("cartao"); lay = QVBoxLayout(f); lay.setContentsMargins(18, 10, 18, 10)
+        self.lbl_rc_exp = QLabel(""); self.lbl_rc_exp.setObjectName("subtitulo"); self.lbl_rc_exp.setWordWrap(True)
+        self.lbl_rc_exp.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred); lay.addWidget(self.lbl_rc_exp)
+        h = QHBoxLayout(); h.setSpacing(10)
+        h.addWidget(QLabel("<b>Exportar</b>"))
+        self.ck_rc_pptx = QCheckBox("Apresentação (PowerPoint)"); self.ck_rc_pptx.setChecked(True); h.addWidget(self.ck_rc_pptx)
+        self.cb_rc_modelo = QComboBox(); self.cb_rc_modelo.addItems(["Resumida", "Completa", "Resumida e completa"])
+        self.cb_rc_modelo.setToolTip("Resumida: anos-chave (ano-base, 2027 e regime pleno). Completa: acrescenta a DRE e o efeito por grupo em "
+                                     "todos os anos, todos os tratamentos e a lista inteira de contas a identificar (arquivo “… (completa).pptx”)")
+        self.ck_rc_pptx.toggled.connect(self.cb_rc_modelo.setEnabled); h.addWidget(self.cb_rc_modelo)
+        h.addStretch(1)
+        h.addWidget(segmento([("Abrir pasta", G_PASTA, lambda: self._abrir(self.ed_pasta.text()), "Abrir a pasta de exportação", False)]))
+        b = QPushButton(" Exportar (Excel + PowerPoint)"); b.setObjectName("primario"); b.setIcon(icone(G_OK, "#FFFFFF"))
+        b.setToolTip("Gera o Excel do resultado completo e, se marcado, a apresentação consolidada"); b.clicked.connect(self.rc_gerar)
+        self.ck_rc_pptx.toggled.connect(lambda on: b.setText(" Exportar (Excel + PowerPoint)" if on else " Exportar (Excel)"))
+        h.addWidget(b)
+        lay.addLayout(h)
+        return f
 
     def _rc_vista(self, i):
         if i == 3:
@@ -2786,9 +2817,6 @@ class Painel(QMainWindow):
             c.setObjectName("cartao"); c.setStyleSheet("padding: 10px 14px;"); c.setWordWrap(True)
             c.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred); resumo.addWidget(c, 1)
         l_.addLayout(resumo)
-        lb = QHBoxLayout(); lb.addStretch(1)
-        bg = QPushButton(" Gerar resultado completo (Excel)"); bg.setObjectName("primario"); bg.clicked.connect(self.rc_gerar)
-        lb.addWidget(bg); l_.addLayout(lb)
         lay.addWidget(f)
         f, l_ = secao("DRE completa por ano (R$)", "Positivo = receita ou lucro; negativo = despesa. Linhas de memória não somam no resultado.")
         linhas, negrito = [], []
@@ -2830,7 +2858,20 @@ class Painel(QMainWindow):
         if vinc:
             from simulador import despesas
             vinc = despesas.resumo_vinculo(rc)["a_revisar"] == 0
-        ger = bool(p and pr and p.get("rc_gerado_em") and p["rc_gerado_em"] >= pr["em"])
+        ger = bool(p and pr and p.get("rc_gerado_em") and p["rc_gerado_em"] >= max(pr["em"], p.get("rc_revisado_em") or ""))
+        if hasattr(self, "lbl_rc_exp"):
+            pend = [] if proc else ["processar a operação no módulo 1"]
+            if not meses:
+                pend.append("importar o balancete (ECD)")
+            if not vinc:
+                pend.append("revisar as contas da aba A revisar")
+            if ger:
+                self.lbl_rc_exp.setText(f"<b style='color:{VERDE}'>✔ Exportado em {data_iso_br(p['rc_gerado_em'])}</b> – nada mudou desde então.")
+            elif pend:
+                self.lbl_rc_exp.setText(f"<b style='color:{AMBAR}'>Antes de exportar:</b> " + "; ".join(pend) +
+                                        ". Dá para exportar assim mesmo (as contas ainda não revisadas usam a sugestão do sistema).")
+            else:
+                self.lbl_rc_exp.setText(f"<b style='color:{VERDE}'>Tudo pronto para exportar.</b>")
         feitos = [proc, bool(meses), vinc, ger]
         atual = feitos.index(False) if False in feitos else None
         for i, lb in enumerate(self.passos2):
@@ -2870,29 +2911,31 @@ class Painel(QMainWindow):
         self.cb_rc_trat.activated.connect(lambda *_: self._rc_tabela()); bar.addWidget(self.cb_rc_trat)
         self.ed_rc_busca = QLineEdit(); self.ed_rc_busca.setPlaceholderText("Buscar conta, descrição ou tratamento…")
         self.ed_rc_busca.textChanged.connect(lambda *_: self._rc_tabela()); bar.addWidget(self.ed_rc_busca, 1)
-        self.seg_rc_aprovar = segmento([("Aprovar todas as listadas", "", self.rc_aprovar_todas,
-                                         "Aprova o tratamento mostrado em todas as contas listadas (com os filtros aplicados)", False)])
+        self.seg_rc_aprovar = segmento([("Aprovar selecionadas", G_OK, self.rc_aprovar_sel,
+                                         "Grava o tratamento mostrado nas contas marcadas na coluna Aprovar", False)])
+        self.btn_rc_aprovar = self.seg_rc_aprovar.botoes[0]
         bar.addWidget(self.seg_rc_aprovar)
         bar.addWidget(segmento([("Importar revisão (Excel)", "", self.rc_importar,
                                  "Importar uma planilha com o tratamento revisado das contas", False)]))
         lay.addLayout(bar)
-        bar2 = QHBoxLayout(); bar2.setSpacing(8); bar2.addStretch(1)
-        self.ck_rc_pptx = QCheckBox("Também gerar a apresentação consolidada (PowerPoint)"); self.ck_rc_pptx.setChecked(True)
-        self.ck_rc_pptx.setToolTip("Apresentação com o resultado consolidado: operação (módulo 1) + despesas e outras receitas (módulo 2)")
-        bar2.addWidget(self.ck_rc_pptx)
-        b2 = QPushButton(" Gerar resultado completo (Excel)"); b2.setObjectName("primario"); b2.setIcon(icone("", "#FFFFFF"))
-        b2.setToolTip("Gerar o Excel com o resultado completo até o lucro líquido"); b2.clicked.connect(self.rc_gerar); bar2.addWidget(b2)
+        bar2 = QHBoxLayout(); bar2.setSpacing(8)
+        dica = QLabel("Marque as contas na coluna Aprovar (ou “Selecionar tudo” no cabeçalho) e clique em Aprovar selecionadas. "
+                      "Com a revisão concluída, vá para 4 · Resultado para conferir e exportar.")
+        dica.setObjectName("subtitulo"); dica.setWordWrap(True); dica.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        bar2.addWidget(dica, 1)
+        bir = QPushButton(" Ir para o Resultado"); bir.clicked.connect(lambda: self.vista_rc.setCurrentIndex(3)); bar2.addWidget(bir)
         lay.addLayout(bar2)
         self.lbl_rc = QLabel("Abra um projeto com o balancete contábil (ECD) importado."); self.lbl_rc.setObjectName("subtitulo"); self.lbl_rc.setWordWrap(True)
         lay.addWidget(self.lbl_rc)
         self.tab_rc = QTableWidget(0, 10)
-        self.tab_rc.setHorizontalHeaderLabels(["Aprovar", "Conta", "Descrição", "Contas superiores", "Valor ano-base (R$)", "Tratamento",
+        self.tab_rc.setHorizontalHeaderLabels([CAB_TODAS[0], "Conta", "Descrição", "Contas superiores", "Valor ano-base (R$)", "Tratamento",
                                                "Grupo da DRE", "Confiança", "Origem", "Regra / observação"])
         self.tab_rc.horizontalHeaderItem(0).setToolTip("Marque para aprovar o tratamento da linha (sugerido pelo sistema ou trocado por você): "
                                                        "a conta vai para Contas vinculadas ou, se “a_identificar”, para A identificar / fora")
-        for j, wd in enumerate((70, 110, 230, 210, 160, 180, 180, 95, 110, 360)):
+        for j, wd in enumerate((135, 110, 230, 210, 160, 180, 180, 95, 110, 360)):
             self.tab_rc.setColumnWidth(j, wd)
         self.tab_rc.itemChanged.connect(self._rc_marcou)
+        self.tab_rc.horizontalHeader().sectionClicked.connect(self._rc_cabecalho)
         self._rc_desenhando = False
         self.tab_rc.verticalHeader().setVisible(False); self.tab_rc.setAlternatingRowColors(True)
         self.tab_rc.setEditTriggers(QAbstractItemView.NoEditTriggers); self.tab_rc.horizontalHeader().setStretchLastSection(True)
@@ -3001,6 +3044,7 @@ class Painel(QMainWindow):
             self.tab_rc.setCellWidget(i, 5, cb)
         self._rc_desenhando = False
         self.tab_rc.verticalScrollBar().setValue(rolagem)
+        self._rc_marcadas()
 
     def _rc_combo(self, conta):
         for i in range(self.tab_rc.rowCount()):
@@ -3018,29 +3062,43 @@ class Painel(QMainWindow):
         self._rc_revisa({conta: cb.currentText()})
 
     def _rc_marcou(self, it):
-        if self._rc_desenhando or it.column() != 0 or it.checkState() != Qt.Checked:
-            return
-        conta = it.data(Qt.UserRole)
-        cb = self._rc_combo(conta)
-        if cb is not None:
-            QTimer.singleShot(0, lambda: self._rc_revisa({conta: cb.currentText()}))
+        if not self._rc_desenhando and it.column() == 0:
+            self._rc_marcadas()
 
-    def rc_aprovar_todas(self):
-        contas = getattr(self, "_rc_vis", [])
-        if not contas or self.vista_rc.currentIndex() != 1:
+    def _rc_selecionadas(self) -> list[str]:
+        return [self.tab_rc.item(i, 0).data(Qt.UserRole) for i in range(self.tab_rc.rowCount())
+                if self.tab_rc.item(i, 0) is not None and self.tab_rc.item(i, 0).checkState() == Qt.Checked]
+
+    def _rc_marcadas(self):
+        n, tot = len(self._rc_selecionadas()), self.tab_rc.rowCount()
+        self.btn_rc_aprovar.setText(f" Aprovar selecionadas ({fmt_int(n)})" if n else " Aprovar selecionadas")
+        self.btn_rc_aprovar.setEnabled(bool(n))
+        self.tab_rc.horizontalHeaderItem(0).setText(CAB_TODAS[1] if tot and n == tot else CAB_TODAS[0])
+
+    def _rc_cabecalho(self, j):
+        """Clique no cabeçalho “Selecionar tudo”: marca (ou desmarca) todas as contas listadas."""
+        if j != 0 or self.vista_rc.currentIndex() != 1 or not self.tab_rc.rowCount():
             return
-        if QMessageBox.question(self, "Aprovar contas", f"Aprovar o tratamento mostrado em {fmt_int(len(contas))} conta(s) listada(s)?") != QMessageBox.Yes:
-            return
+        todas = len(self._rc_selecionadas()) == self.tab_rc.rowCount()
+        self._rc_desenhando = True
+        for i in range(self.tab_rc.rowCount()):
+            self.tab_rc.item(i, 0).setCheckState(Qt.Unchecked if todas else Qt.Checked)
+        self._rc_desenhando = False
+        self._rc_marcadas()
+
+    def rc_aprovar_sel(self):
         itens = {}
-        for c in contas:
+        for c in self._rc_selecionadas():
             cb = self._rc_combo(c)
             if cb is not None:
                 itens[c] = cb.currentText()
-        self._rc_revisa(itens)
+        if itens:
+            self._rc_revisa(itens)
 
     def _rc_revisa(self, itens: dict):
         from simulador import despesas
         despesas.salvar_revisao(pasta_projeto(self.proj), {c: (t_, "") for c, t_ in itens.items()})
+        self.proj["rc_revisado_em"] = _agora(); self._salva()
         if len(itens) == 1:
             c, t_ = next(iter(itens.items()))
             self._log_rc(f"Resultado completo: conta {c} aprovada como “{t_}”.")
@@ -3099,11 +3157,15 @@ class Painel(QMainWindow):
         ppt = None
         if self.ck_rc_pptx.isChecked():
             from simulador.apresentacao_completa import gerar_pptx_completo
-            ppt = os.path.splitext(arq)[0] + ".pptx"
+            raiz = os.path.splitext(arq)[0]
+            esc = self.cb_rc_modelo.currentIndex()            # 0 resumida, 1 completa, 2 as duas
+            alvos = ([("resumido", raiz + ".pptx")] if esc in (0, 2) else []) + ([("completo", raiz + " (completa).pptx")] if esc in (1, 2) else [])
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
-                gerar_pptx_completo(pasta, ppt, cliente=self.proj["nome"])
-                self._log_rc(f"Apresentação consolidada gerada: {ppt}")
+                for mod, arq_p in alvos:
+                    gerar_pptx_completo(pasta, arq_p, cliente=self.proj["nome"], modelo=mod)
+                    self._log_rc(f"Apresentação consolidada ({'completa' if mod == 'completo' else 'resumida'}) gerada: {arq_p}")
+                ppt = "\n".join(a_ for _, a_ in alvos)
             except PermissionError:
                 ppt = None
                 QMessageBox.warning(self, "Resultado completo", "A apresentação está aberta no PowerPoint – feche-a e gere de novo.")

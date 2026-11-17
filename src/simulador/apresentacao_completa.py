@@ -47,8 +47,12 @@ def _linha(dre: pd.DataFrame, inicio: str) -> pd.Series:
     return dre.loc[dre["linha"].str.startswith(inicio)].iloc[0]
 
 
-def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = None, cliente: str = "") -> Path:
+def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = None, cliente: str = "",
+                        modelo: str = "resumido") -> Path:
+    """modelo = "resumido" (anos-chave: ano-base, 2027 e regime pleno) ou "completo" (acrescenta a DRE e o efeito por grupo em
+    todos os anos, todos os tratamentos e a lista inteira de contas a identificar)."""
     cfg = cfg or Configuracao(); destino = Path(destino)
+    COMPLETO = modelo == "completo"
     r = montar(pasta, cfg)
     cl, calc, dre, anos = r["cl"], r["calc"], r["dre"], r["anos"]
     a0, a1 = anos[0], anos[-1]
@@ -120,6 +124,13 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
     n = len(linhas)
     d.tabela(s, 0.6, 1.8, 12.1, min(0.25 * (n + 1), 5.1), ["Linha"] + [str(a) for a in A3], linhas,
              [12.1 - 2.2 * len(A3)] + [2.2] * len(A3), size=9 if n > 18 else 10, destaque=lambda i: dest[i])
+    if COMPLETO:
+        for bloco in [anos[i:i + 5] for i in range(0, len(anos), 5)]:
+            s = d.slide("DRE consolidada", f"DRE consolidada ano a ano – {bloco[0]} a {bloco[-1]}", "R$ por ano.")
+            lin_ = [[l_[0]] + [pp(float(x[str(a)])) if x["tipo"] == "pct" else mi(float(x[str(a)])) for a in bloco]
+                    for l_, (_, x) in zip(linhas, sel.iterrows())]
+            d.tabela(s, 0.6, 1.8, 12.1, min(0.25 * (n + 1), 5.1), ["Linha"] + [str(a) for a in bloco], lin_,
+                     [12.1 - 1.55 * len(bloco)] + [1.55] * len(bloco), size=9 if n > 18 else 10, destaque=lambda i: dest[i])
 
     # ---- efeito por grupo
     s = d.slide("Despesas", f"Efeito da reforma por grupo de despesa – {F} e {a1} frente a {a0}",
@@ -133,6 +144,15 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
     cor = lambda i, j: (RED if linhas[i][j].startswith("−") else GREEN) if j >= 2 else None
     d.tabela(s, 0.6, 1.8, 12.1, 0.3 * (len(linhas) + 1), ["Grupo da DRE", f"Valor contábil {a0}", f"Efeito {F}", f"Efeito {a1}"], linhas,
              [5.5, 2.2, 2.2, 2.2], size=11, destaque=lambda i: i == len(linhas) - 1, cores=cor)
+    if COMPLETO:
+        an_ = [a for a in anos if a != a0]
+        for bloco in [an_[i:i + 4] for i in range(0, len(an_), 4)]:
+            s = d.slide("Despesas", f"Efeito por grupo de despesa ano a ano – {bloco[0]} a {bloco[-1]}", f"Variação frente a {a0}, em R$.")
+            lin_ = [[g, mi(float(base.get(g, 0)))] + [mi(float(ef.loc[g, a])) for a in bloco] for g in ordem]
+            lin_.append(["Total", mi(float(base.reindex(ordem).sum()))] + [mi(float(ef[a].sum())) for a in bloco])
+            d.tabela(s, 0.6, 1.8, 12.1, 0.3 * (len(lin_) + 1), ["Grupo da DRE", f"Valor contábil {a0}"] + [f"Efeito {a}" for a in bloco], lin_,
+                     [4.1, 2.0] + [6.0 / len(bloco)] * len(bloco), size=11, destaque=lambda i, k=len(lin_): i == k - 1,
+                     cores=lambda i, j, L=lin_: (RED if L[i][j].startswith("−") else GREEN) if j >= 2 else None)
 
     # ---- principais tratamentos
     s = d.slide("Despesas", f"Principais tratamentos de IBS/CBS – efeito em {a1}", "Os 12 tratamentos de maior efeito (em valor absoluto).")
@@ -145,6 +165,19 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
                    cores=lambda i, j: (RED if linhas[i][j].startswith("−") else GREEN) if j == 3 else None)
     for i in range(len(linhas) + 1):
         tb_.cell(i, 1).text_frame.paragraphs[0].alignment = PP_ALIGN.LEFT
+    if COMPLETO:
+        todos = list(tt[a1].abs().sort_values(ascending=False).index)
+        for k in range(0, len(todos), 13):
+            pg = todos[k:k + 13]
+            s = d.slide("Despesas", f"Todos os tratamentos de IBS/CBS ({k // 13 + 1}/{(len(todos) - 1) // 13 + 1})",
+                        f"Efeito em {F} e {a1} frente a {a0}.")
+            lin_ = [[x, _corta(trat.loc[x, "descricao"].split(":")[0], 62), mi(float(bt.get(x, 0))), mi(float(tt.loc[x, F])),
+                     mi(float(tt.loc[x, a1]))] for x in pg]
+            tb_ = d.tabela(s, 0.6, 1.8, 12.1, 0.36 * (len(lin_) + 1), ["Tratamento", "O que é", f"Valor contábil {a0}", f"Efeito {F}", f"Efeito {a1}"],
+                           lin_, [2.2, 4.9, 1.7, 1.65, 1.65], size=10,
+                           cores=lambda i, j, L=lin_: (RED if L[i][j].startswith("−") else GREEN) if j >= 3 else None)
+            for i in range(len(lin_) + 1):
+                tb_.cell(i, 1).text_frame.paragraphs[0].alignment = PP_ALIGN.LEFT
 
     # ---- contas a identificar
     ai = contas_a_identificar(cl)
@@ -161,6 +194,14 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
         d.leitura(s, 2.0 + 0.33 * (len(linhas) + 1),
                   f"{len(so_ai)} conta(s), {mi(float(so_ai['valor'].abs().sum()))} em valor absoluto. Pedimos que indiquem do que se trata cada uma "
                   "(coluna “Do que se trata?” da aba Contas a identificar do Excel) para concluir o tratamento.", rotulo="Próximo passo: ")
+        if COMPLETO and len(so_ai) > 14:
+            resto = so_ai.iloc[14:]
+            for k in range(0, len(resto), 16):
+                pg = resto.iloc[k:k + 16]
+                s = d.slide("Pendências", f"Contas a identificar – continuação ({k // 16 + 1}/{(len(resto) - 1) // 16 + 1})")
+                lin_ = [[str(x.conta), curto(x.descricao, 48), curto(x.superiores, 50), mi(float(x.valor), 2)] for x in pg.itertuples()]
+                d.tabela(s, 0.6, 1.6, 12.1, 0.31 * (len(lin_) + 1), ["Conta", "Descrição", "Contas superiores", f"Valor {a0}"], lin_,
+                         [1.6, 4.3, 4.4, 1.8], size=10)
 
     # ---- premissas
     s = d.slide("Premissas", "Premissas do resultado consolidado")
