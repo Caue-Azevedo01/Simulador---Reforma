@@ -26,7 +26,7 @@ from PySide6.QtGui import QAction, QBrush, QColor, QFont, QIcon, QPainter, QPen,
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,  # noqa: E402
                                QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-                               QScrollArea, QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser,
+                               QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QButtonGroup, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser,
                                QVBoxLayout, QWidget)
 
 import painel_reforma as base  # noqa: E402  – funções de projeto, formatação e textos do manual (sem abrir janela Tk)
@@ -50,6 +50,8 @@ CONFIG_QT = os.path.join(PASTA, "painel_qt.json")
 ROTULO_ORIGEM = {"nome": "✔ nome", "sugestão": "≈ sugestão", "conteúdo": "≈ conteúdo", "usuário": "✎ escolhida"}
 MESES = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
 
+PASSOS_M2 = ("Operação (módulo 1)", "Balancete (ECD)", "Vínculo revisado", "Resultado")
+
 QSS = f"""
 QMainWindow, QDialog {{ background: {FUNDO}; }}
 QWidget {{ font-family: 'Segoe UI'; font-size: 10pt; color: {TEXTO}; }}
@@ -64,6 +66,9 @@ QTabWidget > QStackedWidget > QWidget {{ background: {FUNDO}; }}
 #lateral QListWidget::item:hover {{ background: rgba(255, 255, 255, 0.08); }}
 #lateral QPushButton {{ background: rgba(255, 255, 255, 0.06); color: white; border: 1px solid #3B5BA0; padding: 6px; border-radius: 6px; }}
 #lateral QPushButton:hover {{ background: {NAVY_2}; }}
+#lateral QPushButton#modulo {{ text-align: left; padding: 8px 10px; border: none; background: transparent; font-size: 10pt; }}
+#lateral QPushButton#modulo:hover {{ background: rgba(255, 255, 255, 0.08); }}
+#lateral QPushButton#modulo:checked {{ background: {NAVY_2}; border-left: 3px solid {GOLD}; font-weight: 700; }}
 #cabecalho {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {CARTAO}, stop:1 {AZUL_CLARO}); border-bottom: 3px solid {GOLD}; }}
 #titulo {{ font-size: 17pt; font-weight: 700; color: {NAVY}; }}
 #subtitulo {{ color: {TEXTO2}; background: transparent; }}
@@ -977,6 +982,12 @@ class Painel(QMainWindow):
             lg = QLabel(); lg.setPixmap(QPixmap(LOGO_BRANCO).scaledToWidth(150, Qt.SmoothTransformation)); ll.addWidget(lg)
         t = QLabel("Simulador da Reforma\nTributária"); t.setStyleSheet(f"color: {GOLD}; font-weight: 700; font-size: 11pt;"); ll.addWidget(t)
         ll.addSpacing(12)
+        ll.addWidget(QLabel("MÓDULOS"))
+        self.grp_mod = QButtonGroup(self); self.grp_mod.setExclusive(True)
+        for i, txt in enumerate(("1 · Operação\nvendas, compras e margem", "2 · Resultado completo\ndespesas da ECD até o lucro")):
+            b = QPushButton(txt); b.setObjectName("modulo"); b.setCheckable(True); self.grp_mod.addButton(b, i); ll.addWidget(b)
+        self.grp_mod.idClicked.connect(self._troca_modulo)
+        ll.addSpacing(10)
         ll.addWidget(QLabel("PROJETOS"))
         self.lst_proj = QListWidget(); self.lst_proj.itemClicked.connect(self._clique_projeto); self.lst_proj.setWordWrap(True)
         self.lst_proj.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); ll.addWidget(self.lst_proj, 1)
@@ -1005,13 +1016,15 @@ class Painel(QMainWindow):
         self.aba_res = QScrollArea(); self.aba_res.setWidgetResizable(True); rl.addWidget(self.aba_res, 1)
         rl.addWidget(self._barra_exportar())
         self.abas.addTab(res, "3 · Resultado")
-        self.aba_rc = self._aba_resultado_completo()
-        self.abas.addTab(self.aba_rc, "4 · Resultado completo (ECD)")
-        self.abas.currentChanged.connect(self._rc_ao_abrir)
         self.abas.addTab(self._aba_parametros(), "Parâmetros")
         self.abas.addTab(self._aba_manual(), "Manual")
         dl.addWidget(self.abas, 1)
-        h.addWidget(dir_, 1)
+        self.pilha = QStackedWidget()               # cada módulo com o seu ambiente; o projeto (e o banco) é o mesmo
+        self.pilha.addWidget(dir_)
+        self.pilha.addWidget(self._modulo2())
+        h.addWidget(self.pilha, 1)
+        m = 1 if self.cfg.get("modulo") == 2 else 0
+        self.grp_mod.button(m).setChecked(True); self.pilha.setCurrentIndex(m)
 
     def _aba_documentos(self):
         w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 14, 18, 14)
@@ -1183,7 +1196,7 @@ class Painel(QMainWindow):
         self.ed_pasta.setText(proj.get("pasta_saida") or self.cfg.get("pasta_saida", PASTA))
         self.ed_nome.setText(proj.get("nome_arquivo") or nome_relatorio(proj["nome"]))
         self._rc_proj = None                       # módulo 2: recarrega o vínculo do novo projeto
-        if getattr(self, "aba_rc", None) is not None and self.abas.currentWidget() is self.aba_rc:
+        if self.pilha.currentIndex() == 1:
             QTimer.singleShot(0, self._rc_carrega)
         self._le_resumo()
         self._le_triagem()
@@ -1514,6 +1527,7 @@ class Painel(QMainWindow):
             except Exception:  # noqa: BLE001
                 meses = []
             partes.append(f"✔ balancete {mes_txt(meses[0])} a {mes_txt(meses[-1])}" if meses else "balancete: não informado")
+            self._meses_bal = meses
             self.lbl_compl.setText("   ·   ".join(partes) if self.proj else "")
             self.lbl_compl.setToolTip(" · ".join(partes) if self.proj else "")
 
@@ -1586,6 +1600,9 @@ class Painel(QMainWindow):
             return (f"{len(r['meses'])} mês(es) ({mes_txt(r['meses'][0])} a {mes_txt(r['meses'][-1])}), {r['contas']} contas: receita de "
                     f"vendas {fmt_rs(t_.get('receita', 0))}, CMV {fmt_rs(t_.get('cmv', 0))}.")
         self._complemento("Balancete contábil (ECD)…", "Planilhas (*.xlsx *.xls *.csv)", documentos.importar_balancete, msg)
+        self._rc_proj = None                       # módulo 2: o vínculo das contas parte do balancete
+        if self.pilha.currentIndex() == 1:
+            self._rc_carrega()
 
     def _processado_atual(self):
         pr = (self.proj or {}).get("processado")
@@ -1646,6 +1663,7 @@ class Painel(QMainWindow):
                 ic.setText("–"); ic.setStyleSheet(f"font-size: 14pt; color: {TEXTO2};")
                 det.setText("Opcional — sem ele, o sistema enquadra cada item pela NCM das vendas.")
         self._atualiza_passos()
+        self._atualiza_m2()
 
     def _atualiza_passos(self):
         docs = all(any(t in (it.get("tipos") or []) and it.get("usar") and (it.get("doc_ids") or {}).get(t) is not None
@@ -2445,6 +2463,79 @@ class Painel(QMainWindow):
         l.addWidget(tabela([("Linha", 340)] + [(str(a), 120) for a in dre["anos"]], linhas, direita=set(range(1, len(dre["anos"]) + 1)), negrito=negrito))
         lay.addWidget(f); lay.addStretch(1)
 
+    # ---------------- módulos
+    def _troca_modulo(self, i):
+        self.pilha.setCurrentIndex(i)
+        self.grp_mod.button(i).setChecked(True)
+        self.cfg["modulo"] = i + 1; self._grava_cfg()
+        if i == 1:
+            self._atualiza_m2()
+            if self.proj and self._rc_proj != self.proj["id"]:
+                self._rc_carrega()
+
+    def _modulo2(self):
+        """Ambiente do módulo 2: cabeçalho e etapas próprios; usa o projeto e o processamento do módulo 1."""
+        w = QWidget(); dl = QVBoxLayout(w); dl.setContentsMargins(0, 0, 0, 0); dl.setSpacing(0)
+        cab = QFrame(); cab.setObjectName("cabecalho"); cl = QHBoxLayout(cab); cl.setContentsMargins(22, 14, 22, 12)
+        tit = QVBoxLayout()
+        self.lbl_cliente2 = QLabel("Nenhum projeto aberto"); self.lbl_cliente2.setObjectName("titulo"); self.lbl_cliente2.setMinimumWidth(10)
+        self.lbl_sub2 = QLabel("Módulo 2 · Resultado completo – despesas e outras receitas da ECD até o lucro líquido")
+        self.lbl_sub2.setObjectName("subtitulo"); self.lbl_sub2.setWordWrap(True)
+        tit.addWidget(self.lbl_cliente2); tit.addWidget(self.lbl_sub2)
+        cl.addLayout(tit, 1)
+        self.passos2 = []
+        for i, n in enumerate(PASSOS_M2):
+            lb = QLabel(f"{i + 1}  {n}"); lb.setStyleSheet("padding: 4px 10px; border-radius: 10px;")
+            cl.addWidget(lb); self.passos2.append(lb)
+        dl.addWidget(cab)
+        self.abas2 = QTabWidget()
+        self.aba_rc = self._aba_resultado_completo()
+        self.abas2.addTab(self.aba_rc, "Vínculo das contas e resultado")
+        dl.addWidget(self.abas2, 1)
+        return w
+
+    def _atualiza_m2(self):
+        if not hasattr(self, "passos2"):
+            return
+        p = self.proj
+        self.lbl_cliente2.setText(p["nome"] if p else "Nenhum projeto aberto")
+        pr = (p or {}).get("processado")
+        proc = bool(p) and self._processado_atual()
+        meses = getattr(self, "_meses_bal", []) if p else []
+        if not p:
+            lig = "Abra ou crie um projeto na lista ao lado."
+        elif proc:
+            lig = (f"<b style='color:{VERDE}'>✔ Operação (módulo 1)</b> processada em {data_iso_br(pr['em'])}: receita, CMV e tributos sobre "
+                   "vendas e compras vêm desse processamento.")
+        elif pr:
+            lig = (f"<b style='color:{AMBAR}'>! Operação (módulo 1)</b> desatualizada (documentos ou parâmetros mudaram depois de "
+                   f"{data_iso_br(pr['em'])}) – processe de novo no módulo 1.")
+        else:
+            lig = f"<b style='color:{VERMELHO}'>✖ Operação (módulo 1)</b> ainda não processada – o resultado completo parte dela."
+        if p:
+            lig += ("<br>" + (f"<b style='color:{VERDE}'>✔ Balancete (ECD)</b> {mes_txt(meses[0])} a {mes_txt(meses[-1])}." if meses else
+                              f"<b style='color:{VERMELHO}'>✖ Balancete (ECD)</b> não importado – use o botão ao lado."))
+        self.lbl_lig.setText(lig)
+        rc = self._rc_cl if (p and self._rc_proj == p["id"]) else None
+        vinc = rc is not None and not rc.empty
+        if vinc:
+            from simulador import despesas
+            vinc = despesas.resumo_vinculo(rc)["a_revisar"] == 0
+        ger = bool(p and pr and p.get("rc_gerado_em") and p["rc_gerado_em"] >= pr["em"])
+        feitos = [proc, bool(meses), vinc, ger]
+        atual = feitos.index(False) if False in feitos else None
+        for i, lb in enumerate(self.passos2):
+            if feitos[i]:
+                lb.setText(f"✔  {PASSOS_M2[i]}"); lb.setStyleSheet(f"padding: 4px 10px; border-radius: 10px; background: #E3F1E9; color: {VERDE}; font-weight: 700;")
+            elif i == atual:
+                lb.setText(f"{i + 1}  {PASSOS_M2[i]}"); lb.setStyleSheet(f"padding: 4px 10px; border-radius: 10px; background: {NAVY}; color: white; font-weight: 700;")
+            else:
+                lb.setText(f"{i + 1}  {PASSOS_M2[i]}"); lb.setStyleSheet(f"padding: 4px 10px; border-radius: 10px; background: #E9EDF3; color: {TEXTO2};")
+
+    def _log_rc(self, txt):
+        self.log_rc.appendPlainText(txt.rstrip("\n"))
+        self._log(txt)
+
     # ---------------- módulo 2: resultado completo (despesas e outras receitas da ECD)
     def _aba_resultado_completo(self):
         w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 14, 18, 14)
@@ -2454,6 +2545,11 @@ class Painel(QMainWindow):
                      "revisão: escolha o tratamento na coluna e a revisão é gravada no projeto. O resultado soma a operação (módulo 1) às despesas "
                      "e outras receitas ajustadas ano a ano, até o lucro líquido. Premissas: fornecedor mantém o preço líquido; preço ao cliente mantido.")
         lay.addWidget(f)
+        lg = QFrame(); lg.setObjectName("cartao"); gl = QHBoxLayout(lg); gl.setContentsMargins(16, 10, 16, 10)
+        self.lbl_lig = QLabel(""); self.lbl_lig.setWordWrap(True); gl.addWidget(self.lbl_lig, 1)
+        bb = QPushButton("Balancete contábil (ECD)…"); bb.clicked.connect(self.balancete); gl.addWidget(bb)
+        bm = QPushButton("Ir ao módulo 1"); bm.clicked.connect(lambda: self._troca_modulo(0)); gl.addWidget(bm)
+        lay.addWidget(lg)
         bar = QHBoxLayout()
         b1 = QPushButton("↻  Vincular contas da ECD"); b1.clicked.connect(lambda: self._rc_carrega(True)); bar.addWidget(b1)
         self.ck_rc_rev = QCheckBox("Só as contas a revisar"); self.ck_rc_rev.setChecked(True); self.ck_rc_rev.toggled.connect(lambda *_: self._rc_tabela())
@@ -2473,13 +2569,11 @@ class Painel(QMainWindow):
         self.tab_rc.verticalHeader().setVisible(False); self.tab_rc.setAlternatingRowColors(True)
         self.tab_rc.setEditTriggers(QAbstractItemView.NoEditTriggers); self.tab_rc.horizontalHeader().setStretchLastSection(True)
         self.tab_rc.setWordWrap(False); self.tab_rc.verticalHeader().setDefaultSectionSize(30)
-        lay.addWidget(self.tab_rc, 1)
+        lay.addWidget(self.tab_rc, 3)
+        self.log_rc = QPlainTextEdit(); self.log_rc.setReadOnly(True); self.log_rc.setMaximumBlockCount(2000)
+        lay.addWidget(self.log_rc, 1)
         self._rc_cl, self._rc_proj, self._rc_trat = None, None, None
         return w
-
-    def _rc_ao_abrir(self, i):
-        if self.abas.widget(i) is self.aba_rc and self.proj and self._rc_proj != self.proj["id"]:
-            self._rc_carrega()
 
     def _rc_carrega(self, avisar=False):
         if not self.proj:
@@ -2496,12 +2590,13 @@ class Painel(QMainWindow):
         QApplication.restoreOverrideCursor()
         self._rc_proj = self.proj["id"]
         if self._rc_cl is None or self._rc_cl.empty:
-            self.lbl_rc.setText("Este projeto ainda não tem o balancete contábil (ECD). Importe-o na aba Documentos › Balancete contábil (ECD)…")
+            self.lbl_rc.setText("Este projeto ainda não tem o balancete contábil (ECD). Importe-o no botão “Balancete contábil (ECD)…” acima.")
             self.tab_rc.setRowCount(0)
+            self._atualiza_m2()
             if avisar:
                 QMessageBox.information(self, "Resultado completo", "Importe antes o balancete contábil (ECD) do ano-base.")
             return
-        self._rc_resumo(); self._rc_tabela()
+        self._rc_resumo(); self._rc_tabela(); self._atualiza_m2()
 
     def _rc_resumo(self):
         from simulador import despesas
@@ -2539,9 +2634,9 @@ class Painel(QMainWindow):
     def _rc_revisa(self, conta, trat):
         from simulador import despesas
         despesas.salvar_revisao(pasta_projeto(self.proj), {conta: (trat, "")})
-        self._log(f"Resultado completo: conta {conta} revisada para “{trat}”.")
+        self._log_rc(f"Resultado completo: conta {conta} revisada para “{trat}”.")
         self._rc_cl = despesas.vinculo(pasta_projeto(self.proj))
-        self._rc_resumo()
+        self._rc_resumo(); self._atualiza_m2()
 
     def rc_importar(self):
         if not self.proj:
@@ -2558,7 +2653,7 @@ class Painel(QMainWindow):
         txt = f"{fmt_int(r['revisadas'])} contas revisadas."
         if r["invalidos"]:
             txt += "\n\nTratamentos não reconhecidos (ignorados):\n" + "\n".join(r["invalidos"][:15])
-        self._log("Resultado completo: revisão importada – " + txt.split("\n")[0])
+        self._log_rc("Resultado completo: revisão importada – " + txt.split("\n")[0])
         QMessageBox.information(self, "Importar revisão", txt)
         self._rc_carrega()
 
@@ -2567,7 +2662,7 @@ class Painel(QMainWindow):
             return
         pasta = pasta_projeto(self.proj)
         if not os.path.exists(os.path.join(pasta, "simulador.db")):
-            QMessageBox.information(self, "Resultado completo", "Processe o projeto antes: o resultado completo parte das vendas e compras (módulo 1).")
+            QMessageBox.information(self, "Resultado completo", "Processe o projeto no módulo 1 antes: o resultado completo parte das vendas e compras.")
             return
         dest = self.ed_pasta.text().strip() or PASTA
         sug = os.path.join(dest if os.path.isdir(dest) else PASTA, f"Resultado completo (ECD) – {self.proj['nome']}.xlsx")
@@ -2589,7 +2684,8 @@ class Painel(QMainWindow):
         QApplication.restoreOverrideCursor()
         ll = r["lucro_liquido"]
         anos = sorted(ll)
-        self._log(f"Resultado completo gerado: {arq}")
+        self._log_rc(f"Resultado completo gerado: {arq}")
+        self.proj["rc_gerado_em"] = _agora(); self._salva()
         self._rc_carrega()
         if QMessageBox.question(self, "Resultado completo", f"Gerado em:\n{arq}\n\nLucro líquido: " + " · ".join(
                 f"{a}: {fmt_rs(ll[a])}" for a in anos if a in (anos[0], 2027, anos[-1])) + "\n\nAbrir agora?") == QMessageBox.Yes:
