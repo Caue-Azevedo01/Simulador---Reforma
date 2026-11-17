@@ -353,7 +353,7 @@ def icone(glifo: str, cor: str = NAVY, tam: int = 16) -> QIcon:
 def segmento(botoes) -> QFrame:
     """Grupo segmentado: botões colados num só bloco, separados por traços finos.
     botoes = [(texto, glifo do ícone ou "", função, dica, perigo)]."""
-    f = QFrame(); f.setObjectName("segmento")
+    f = QFrame(); f.setObjectName("segmento"); f.botoes = []     # f.botoes: os QPushButton, na ordem (para quem precisa da referência)
     h = QHBoxLayout(f); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
     for i, (txt, glifo, fn, dica, perigo) in enumerate(botoes):
         if i:
@@ -361,7 +361,7 @@ def segmento(botoes) -> QFrame:
         b = QPushButton(f" {txt}" if glifo else txt)       # espaço = respiro entre o ícone e o texto
         b.setObjectName("seg_perigo" if perigo else "seg"); b.setCursor(Qt.PointingHandCursor)
         b.setIcon(icone(glifo, VERMELHO if perigo else NAVY)); b.setToolTip(dica); b.clicked.connect(fn)
-        h.addWidget(b)
+        h.addWidget(b); f.botoes.append(b)
     return f
 
 
@@ -1191,7 +1191,8 @@ class Painel(QMainWindow):
         self.tab_docs.cellDoubleClicked.connect(self._duplo_clique)
         lay.addWidget(self.tab_docs, 5)
         acoes = QHBoxLayout(); acoes.setSpacing(8)
-        self.btn_processar = QPushButton("▶  Processar"); self.btn_processar.setObjectName("primario"); self.btn_processar.clicked.connect(self.processar)
+        self.btn_processar = QPushButton(" Processar"); self.btn_processar.setObjectName("primario"); self.btn_processar.clicked.connect(self.processar)
+        self.btn_processar.setIcon(icone("", "#FFFFFF")); self.btn_processar.setToolTip("Escolher os meses de vendas e processar a simulação")
         acoes.addWidget(self.btn_processar)
         acoes.addSpacing(8)
         acoes.addWidget(QLabel("Política do cClassTrib:"))
@@ -1212,15 +1213,19 @@ class Painel(QMainWindow):
         f = QFrame(); f.setObjectName("cartao"); lay = QGridLayout(f); lay.setContentsMargins(18, 10, 18, 10)
         lay.addWidget(QLabel("<b>Exportar para:</b>"), 0, 0)
         self.ed_pasta = QLineEdit(self.cfg.get("pasta_saida", PASTA)); lay.addWidget(self.ed_pasta, 0, 1)
-        b = QPushButton("Escolher…"); b.clicked.connect(self.escolhe_pasta); lay.addWidget(b, 0, 2)
-        bp = QPushButton("Abrir pasta"); bp.clicked.connect(lambda: self._abrir(self.ed_pasta.text())); lay.addWidget(bp, 0, 3)
+        lay.addWidget(segmento([("Escolher", "", self.escolhe_pasta, "Escolher a pasta onde os arquivos serão gravados", False),
+                                ("Abrir pasta", "", lambda: self._abrir(self.ed_pasta.text()), "Abrir a pasta de destino no Explorer", False)]),
+                      0, 2, Qt.AlignLeft)
         lay.addWidget(QLabel("<b>Arquivo:</b>"), 1, 0)
         self.ed_nome = QLineEdit(nome_relatorio("Cliente")); lay.addWidget(self.ed_nome, 1, 1)
-        self.btn_abrir = QPushButton("Abrir relatório"); self.btn_abrir.clicked.connect(lambda: self._abrir((self.proj or {}).get("ultimo_relatorio")))
-        lay.addWidget(self.btn_abrir, 1, 2, 1, 2)
+        sg = segmento([("Abrir relatório", "", lambda: self._abrir((self.proj or {}).get("ultimo_relatorio")),
+                        "Abrir o último relatório exportado deste projeto", False)])
+        self.btn_abrir = sg.botoes[0]
+        lay.addWidget(sg, 1, 2, Qt.AlignLeft)
         # linha de ação: exportar (principal) + o que gerar junto | à direita, status e pendências
         acoes = QHBoxLayout(); acoes.setSpacing(8)
-        self.btn_exportar = QPushButton("⤓  Exportar Excel"); self.btn_exportar.setObjectName("primario"); self.btn_exportar.clicked.connect(self.exportar)
+        self.btn_exportar = QPushButton(" Exportar Excel"); self.btn_exportar.setObjectName("primario"); self.btn_exportar.clicked.connect(self.exportar)
+        self.btn_exportar.setIcon(icone("", "#FFFFFF"))
         acoes.addWidget(self.btn_exportar)
         acoes.addSpacing(6); acoes.addWidget(divisor()); acoes.addSpacing(6)
         jt = QLabel("Gerar também:"); jt.setObjectName("subtitulo"); acoes.addWidget(jt)
@@ -1233,10 +1238,9 @@ class Painel(QMainWindow):
         self.ck_csv = QCheckBox("CSVs"); self.ck_csv.setToolTip("Também gerar os CSVs da simulação"); acoes.addWidget(self.ck_csv)
         acoes.addStretch(1)
         self.status_exp = QLabel(""); self.status_exp.setObjectName("subtitulo"); self.status_exp.setMaximumWidth(420); acoes.addWidget(self.status_exp)
-        bx = QPushButton("Extrair pendências (Excel)…"); bx.clicked.connect(self.extrair_pendencias)
-        bx.setToolTip("Itens com custo e sem classificação na árvore do cliente, e itens sem custo localizado (com o motivo)")
-        acoes.addWidget(bx)
-        lay.addLayout(acoes, 2, 0, 1, 4)
+        acoes.addWidget(segmento([("Extrair pendências (Excel)", "", self.extrair_pendencias,
+                                   "Itens com custo e sem classificação na árvore do cliente, e itens sem custo localizado (com o motivo)", False)]))
+        lay.addLayout(acoes, 2, 0, 1, 3)
         lay.setColumnStretch(1, 1); lay.setVerticalSpacing(8); lay.setHorizontalSpacing(8)
         return f
 
@@ -2691,17 +2695,21 @@ class Painel(QMainWindow):
         lay.addWidget(f)
         lg = QFrame(); lg.setObjectName("cartao"); gl = QHBoxLayout(lg); gl.setContentsMargins(16, 10, 16, 10)
         self.lbl_lig = QLabel(""); self.lbl_lig.setWordWrap(True); gl.addWidget(self.lbl_lig, 1)
-        bb = QPushButton("Balancete contábil (ECD)…"); bb.clicked.connect(self.balancete); gl.addWidget(bb)
-        bm = QPushButton("Ir ao módulo 1"); bm.clicked.connect(lambda: self._troca_modulo(0)); gl.addWidget(bm)
+        gl.addWidget(segmento([("Balancete (ECD)", "", self.balancete, "Importar ou trocar o balancete contábil (ECD) do ano-base", False),
+                               ("Ir ao módulo 1", "", lambda: self._troca_modulo(0), "Voltar ao módulo 1 (Operação)", False)]), 0, Qt.AlignVCenter)
         lay.addWidget(lg)
-        bar = QHBoxLayout()
-        b1 = QPushButton("↻  Vincular contas da ECD"); b1.clicked.connect(lambda: self._rc_carrega(True)); bar.addWidget(b1)
+        bar = QHBoxLayout(); bar.setSpacing(8)
+        bar.addWidget(segmento([("Vincular contas da ECD", "", lambda: self._rc_carrega(True),
+                                 "Refaz o vínculo de cada conta de resultado com um tratamento de IBS/CBS", False)]))
+        bar.addSpacing(4)
         self.ck_rc_rev = QCheckBox("Só as contas a revisar"); self.ck_rc_rev.setChecked(True); self.ck_rc_rev.toggled.connect(lambda *_: self._rc_tabela())
         bar.addWidget(self.ck_rc_rev)
         self.ed_rc_busca = QLineEdit(); self.ed_rc_busca.setPlaceholderText("Buscar conta, descrição ou tratamento…")
         self.ed_rc_busca.textChanged.connect(lambda *_: self._rc_tabela()); bar.addWidget(self.ed_rc_busca, 1)
-        b3 = QPushButton("Importar revisão (Excel)…"); b3.clicked.connect(self.rc_importar); bar.addWidget(b3)
-        b2 = QPushButton("⤓  Gerar resultado completo (Excel)…"); b2.setObjectName("primario"); b2.clicked.connect(self.rc_gerar); bar.addWidget(b2)
+        bar.addWidget(segmento([("Importar revisão (Excel)", "", self.rc_importar,
+                                 "Importar uma planilha com o tratamento revisado das contas", False)]))
+        b2 = QPushButton(" Gerar resultado completo (Excel)"); b2.setObjectName("primario"); b2.setIcon(icone("", "#FFFFFF"))
+        b2.setToolTip("Gerar o Excel com o resultado completo até o lucro líquido"); b2.clicked.connect(self.rc_gerar); bar.addWidget(b2)
         lay.addLayout(bar)
         self.lbl_rc = QLabel("Abra um projeto com o balancete contábil (ECD) importado."); self.lbl_rc.setObjectName("subtitulo"); self.lbl_rc.setWordWrap(True)
         lay.addWidget(self.lbl_rc)
