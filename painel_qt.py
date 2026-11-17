@@ -97,6 +97,13 @@ QPushButton#primario {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop
                         font-weight: 700; padding: 6px 20px; border-radius: 6px; }}
 QPushButton#primario:pressed {{ background: {NAVY}; padding-top: 7px; padding-bottom: 5px; }}QPushButton#primario:hover {{ background: {NAVY_2}; }}
 QPushButton#primario:disabled {{ background: #9AA6BD; }}
+#segmento {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 6px; }}
+#seg_div {{ background: {BORDA}; border: none; margin: 6px 0; }}
+QPushButton#seg, QPushButton#seg_perigo {{ background: transparent; border: none; border-radius: 0; padding: 6px 12px; color: {TEXTO}; }}
+QPushButton#seg:hover {{ background: {AZUL_CLARO}; color: {NAVY}; }}
+QPushButton#seg_perigo {{ color: {VERMELHO}; }}
+QPushButton#seg_perigo:hover {{ background: #F6E3E3; }}
+QPushButton#seg:pressed, QPushButton#seg_perigo:pressed {{ background: #D5E2F4; }}
 QPushButton#na_celula {{ padding: 2px 10px; min-height: 0; }}
 QPushButton#perigo {{ background: #F8ECEC; color: {VERMELHO}; border: 1px solid #E3C4C3; font-weight: 600; }}
 QPushButton#perigo:hover {{ background: #F1DADA; border-color: {VERMELHO}; }}
@@ -321,6 +328,41 @@ def divisor() -> QFrame:
     """Traço vertical fino que separa grupos de botões numa barra."""
     d = QFrame(); d.setFixedSize(1, 22); d.setStyleSheet(f"background: {BORDA}; border: none;")
     return d
+
+
+_FONTE_ICONES = None
+
+
+def icone(glifo: str, cor: str = NAVY, tam: int = 16) -> QIcon:
+    """Ícone monocromático a partir da fonte de ícones do Windows (Segoe Fluent Icons; no Windows 10, Segoe MDL2 Assets).
+    Sem a fonte, devolve um ícone vazio e o botão fica só com o texto."""
+    global _FONTE_ICONES
+    if _FONTE_ICONES is None:
+        from PySide6.QtGui import QFontDatabase
+        fam = set(QFontDatabase.families())
+        _FONTE_ICONES = next((f for f in ("Segoe Fluent Icons", "Segoe MDL2 Assets") if f in fam), "")
+    if not glifo or not _FONTE_ICONES:
+        return QIcon()
+    px = QPixmap(tam * 2, tam * 2); px.setDevicePixelRatio(2); px.fill(Qt.transparent)
+    p = QPainter(px); p.setRenderHint(QPainter.Antialiasing); p.setRenderHint(QPainter.TextAntialiasing)
+    f = QFont(_FONTE_ICONES); f.setPixelSize(int(tam * 0.85)); p.setFont(f); p.setPen(QColor(cor))
+    p.drawText(0, 0, tam, tam, Qt.AlignCenter, glifo); p.end()
+    return QIcon(px)
+
+
+def segmento(botoes) -> QFrame:
+    """Grupo segmentado: botões colados num só bloco, separados por traços finos.
+    botoes = [(texto, glifo do ícone ou "", função, dica, perigo)]."""
+    f = QFrame(); f.setObjectName("segmento")
+    h = QHBoxLayout(f); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
+    for i, (txt, glifo, fn, dica, perigo) in enumerate(botoes):
+        if i:
+            d = QFrame(); d.setObjectName("seg_div"); d.setFixedWidth(1); h.addWidget(d)
+        b = QPushButton(f" {txt}" if glifo else txt)       # espaço = respiro entre o ícone e o texto
+        b.setObjectName("seg_perigo" if perigo else "seg"); b.setCursor(Qt.PointingHandCursor)
+        b.setIcon(icone(glifo, VERMELHO if perigo else NAVY)); b.setToolTip(dica); b.clicked.connect(fn)
+        h.addWidget(b)
+    return f
 
 
 def monta_etapas(nomes) -> tuple[QWidget, list[QLabel]]:
@@ -1100,31 +1142,27 @@ class Painel(QMainWindow):
 
     def _aba_documentos(self):
         w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 14, 18, 14)
-        # primeira linha, em grupos: adicionar (ação principal) | gerenciar os documentos | planilhas modelo
+        # primeira linha, em grupos segmentados: adicionar (principal + pasta) | gerenciar os documentos | planilhas modelo (à direita)
         bar = QHBoxLayout(); bar.setSpacing(8)
-        grupos = ((("+  Adicionar arquivos…", self.add_arquivos, True), ("+  Adicionar pasta…", self.add_pasta, False)),
-                  (("Conferir colunas…", self.conferir, False), ("Importar pendentes", self.importar_pendentes, False),
-                   ("Remover selecionados", self.remover, False)),
-                  (("Planilhas modelo…", self.gerar_modelos, False),))
-        for k, grupo in enumerate(grupos):
-            if k:
-                bar.addWidget(divisor())
-            for txt, fn, prim in grupo:
-                b = QPushButton(txt); b.clicked.connect(fn)
-                if prim:
-                    b.setObjectName("primario")
-                bar.addWidget(b)
+        b = QPushButton(" Adicionar arquivos"); b.setObjectName("primario"); b.setIcon(icone("", "#FFFFFF"))
+        b.setToolTip("Adicionar planilhas do cliente ao projeto"); b.clicked.connect(self.add_arquivos); bar.addWidget(b)
+        bar.addWidget(segmento([("Pasta", "", self.add_pasta, "Adicionar uma pasta inteira (todas as planilhas dela)", False)]))
+        bar.addSpacing(4); bar.addWidget(divisor()); bar.addSpacing(4)
+        bar.addWidget(segmento([("Conferir colunas", "", self.conferir, "Conferir o tipo e as colunas dos documentos selecionados", False),
+                                ("Importar pendentes", "", self.importar_pendentes, "Importar para o banco os documentos ainda não importados", False),
+                                ("Remover", "", self.remover, "Remover do projeto os documentos selecionados", True)]))
         bar.addStretch(1)
+        bar.addWidget(segmento([("Planilhas modelo", "", self.gerar_modelos, "Gerar as planilhas modelo para o cliente preencher", False)]))
         lay.addLayout(bar)
-        lay.addSpacing(2)
-        # segunda linha: complementos do projeto (cabem em telas menores e mostram a situação de cada um)
+        lay.addSpacing(4)
+        # segunda linha: complementos do projeto num único grupo; a situação de cada um fica na linha de baixo
         bar = QHBoxLayout(); bar.setSpacing(8)
-        rot = QLabel("Complementos do projeto:"); rot.setObjectName("rotulo_faixa")
+        rot = QLabel("Complementos"); rot.setObjectName("rotulo_faixa")
         bar.addWidget(rot)
-        for txt, fn in (("UF das lojas…", self.uf_lojas), ("Árvore de produtos…", self.arvore_produtos),
-                        ("Itens importados (IS)…", self.itens_importados), ("Balancete contábil (ECD)…", self.balancete)):
-            b = QPushButton(txt); b.clicked.connect(fn)
-            bar.addWidget(b)
+        bar.addWidget(segmento([("UF das lojas", "", self.uf_lojas, "UF de cada loja (estabelecimento que vendeu)", False),
+                                ("Árvore de produtos", "", self.arvore_produtos, "Árvore de grupos e subgrupos de produtos do cliente", False),
+                                ("Itens importados (IS)", "", self.itens_importados, "Itens importados sujeitos ao Imposto Seletivo", False),
+                                ("Balancete (ECD)", "", self.balancete, "Balancete contábil (ECD) do ano-base", False)]))
         self.lbl_compl = QLabel(""); self.lbl_compl.setObjectName("subtitulo")
         self.lbl_compl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)     # não alarga a janela; texto completo na dica
         bar.addStretch(1)
