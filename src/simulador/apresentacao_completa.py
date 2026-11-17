@@ -14,7 +14,7 @@ from pptx.dml.color import RGBColor
 from pptx.enum.chart import XL_CHART_TYPE, XL_TICK_LABEL_POSITION
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 
-from .apresentacao import (CAPA, GOLD, GREEN, INK, LIGHT, MESES, MUTED, NAVY, NAVY_L, RED, WHITE, Deck, br, curto, mi, pp)
+from .apresentacao import (CAPA, GOLD, LOGO_COR, GREEN, INK, LIGHT, MESES, MUTED, NAVY, NAVY_L, RED, WHITE, Deck, br, curto, mi, pp)
 from .config import Configuracao
 from .despesas import A_IDENTIFICAR, GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, resumo_vinculo, tratamentos
 from .resultado_completo import contas_a_identificar, montar
@@ -26,7 +26,7 @@ def _capa(d: Deck, cliente: str, base: str) -> None:
     s.background.fill.solid(); s.background.fill.fore_color.rgb = CAPA
     d.box(s, 0, 0, 13.333, 0.1, GOLD, radius=False); d.box(s, 0, 7.4, 13.333, 0.1, GOLD, radius=False)
     d.box(s, 5.1, 0.95, 3.13, 1.85, WHITE)
-    d.logo(s, "logo_bms_colorido.png", 5.36, 1.12, 2.6)
+    d.logo(s, LOGO_COR, 5.365, 1.54, 2.6)
     d.box(s, 5.92, 3.3, 1.5, 0.03, GOLD, radius=False)
     d.tb(s, 0.8, 3.6, 11.73, 0.5, "SIMULAÇÃO DA REFORMA TRIBUTÁRIA DO CONSUMO:", size=22, bold=True, color=GOLD, align=PP_ALIGN.CENTER)
     d.tb(s, 0.8, 4.15, 11.73, 0.7, "Resultado consolidado até o lucro líquido", size=32, bold=True, color=WHITE, align=PP_ALIGN.CENTER)

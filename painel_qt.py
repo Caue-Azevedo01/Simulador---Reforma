@@ -44,12 +44,12 @@ FUNDO, CARTAO, CARTAO_2, AZUL_CLARO, AZUL_LINHA = "#E9EEF5", "#F5F8FC", "#EEF3FA
 VERDE, VERMELHO, AMBAR = "#2E7D5B", "#BF4F4D", "#B7791F"
 # logo atualizado (2026) só no painel; os relatórios (apresentacao.py) continuam com logo_bms_branco/colorido.png
 LOGO_BRANCO = os.path.join(PASTA, "assets", "logo_bms_2026_branco.png")
-ICONE = os.path.join(PASTA, "icone_simulador_bms.ico")
+ICONE = os.path.join(PASTA, "icone_simulador_bms_2026.ico")
 CHECK_IMG = os.path.join(PASTA, "assets", "check_branco.png").replace("\\", "/")   # visto da caixa de seleção marcada
 SETA_IMG = os.path.join(PASTA, "assets", "seta_baixo.png").replace("\\", "/")      # seta das listas suspensas
 # O Windows guarda o ícone em cache pelo caminho do arquivo e pelo APP_ID: ao trocar o ícone, use um nome de arquivo
 # novo e mude o sufixo do APP_ID, senão a barra de tarefas e o atalho continuam mostrando o antigo.
-APP_ID = "BMS.SimuladorReformaTributaria.qt1"
+APP_ID = "BMS.SimuladorReformaTributaria.qt2"
 CONFIG_QT = os.path.join(PASTA, "painel_qt.json")
 ROTULO_ORIGEM = {"nome": "✔ nome", "sugestão": "≈ sugestão", "conteúdo": "≈ conteúdo", "usuário": "✎ escolhida"}
 MESES = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")

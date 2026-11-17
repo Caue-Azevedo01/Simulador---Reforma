@@ -28,6 +28,8 @@ from .beneficios import SITUACOES_OK
 from .config import Configuracao
 
 ASSETS = Path(__file__).resolve().parents[2] / "assets"
+# logo BMS 2026 (largura ~3,9x a altura): branco (marinho -> branco, faixas laranja) para fundo escuro; colorido para fundo claro
+LOGO_BRANCO, LOGO_COR = "logo_bms_2026_branco.png", "logo_bms_2026_colorido.png"
 NAVY, CAPA, GOLD = RGBColor(0x00, 0x23, 0x66), RGBColor(0x04, 0x19, 0x3A), RGBColor(0xE5, 0x9A, 0x19)
 INK, MUTED, WHITE = RGBColor(0x40, 0x40, 0x40), RGBColor(0x6B, 0x72, 0x80), RGBColor(0xFF, 0xFF, 0xFF)
 LIGHT, NAVY_L, GOLD_L = RGBColor(0xF6, 0xF8, 0xFB), RGBColor(0xEA, 0xF0, 0xF8), RGBColor(0xFD, 0xEB, 0xD8)
@@ -134,7 +136,7 @@ class Deck:
         s.background.fill.solid(); s.background.fill.fore_color.rgb = WHITE
         self.box(s, 0, 0, 13.333, 0.82, NAVY, radius=False)
         self.box(s, 0, 0.82, 13.333, 0.04, GOLD, radius=False)
-        self.logo(s, "logo_bms_branco.png", 0.45, 0.14, 1.1)
+        self.logo(s, LOGO_BRANCO, 0.45, 0.2, 1.65)
         self.tb(s, 2.3, 0.16, 10.4, 0.5, secao.upper(), size=20, bold=True, color=GOLD, font=HEAD, anchor=MSO_ANCHOR.MIDDLE)
         self.tb(s, 0.6, 0.97, 12.1, 0.48, titulo, size=26, bold=True, color=NAVY, font=HEAD)
         if sub:
@@ -151,7 +153,7 @@ class Deck:
         s.background.fill.solid(); s.background.fill.fore_color.rgb = CAPA
         self.box(s, 0, 0, 13.333, 0.1, GOLD, radius=False); self.box(s, 0, 7.4, 13.333, 0.1, GOLD, radius=False)
         self.box(s, 5.1, 0.95, 3.13, 1.85, WHITE)
-        self.logo(s, "logo_bms_colorido.png", 5.36, 1.12, 2.6)
+        self.logo(s, LOGO_COR, 5.365, 1.54, 2.6)
         self.box(s, 5.92, 3.3, 1.5, 0.03, GOLD, radius=False)
         self.tb(s, 0.8, 3.6, 11.73, 0.5, "SIMULAÇÃO DA REFORMA TRIBUTÁRIA DO CONSUMO:", size=22, bold=True, color=GOLD, align=PP_ALIGN.CENTER)
         self.tb(s, 0.8, 4.15, 11.73, 0.7, "IBS/CBS por cClassTrib e Imposto Seletivo", size=32, bold=True, color=WHITE, align=PP_ALIGN.CENTER)
@@ -166,7 +168,7 @@ class Deck:
         s = self.prs.slides.add_slide(self.layout); self.n += 1
         self.registro.append((s, "encerramento", None))
         s.background.fill.solid(); s.background.fill.fore_color.rgb = NAVY
-        self.logo(s, "logo_bms_branco.png", 4.67, 2.6, 4.0)
+        self.logo(s, LOGO_BRANCO, 4.37, 2.99, 4.6)
 
     def ordenar(self, ordem: list[str]) -> None:
         """Reordena os slides pela lista de chaves (na ordem de criação dentro da mesma chave), exclui os que não estão na lista
