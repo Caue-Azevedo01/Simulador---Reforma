@@ -431,7 +431,8 @@ class ConferenciaColunas(QDialog):
         self.cb_tipo = QComboBox(); self.cb_tipo.addItems([TIPOS_DOC[t] for t in TIPOS_DOC] + ["Não usar"])
         self.cb_tipo.activated.connect(self._troca_tipo)
         cab.addWidget(self.cb_tipo)
-        b = QPushButton("Sugerir de novo"); b.clicked.connect(self._sugere_de_novo); cab.addWidget(b)
+        cab.addWidget(segmento([("Sugerir de novo", "", self._sugere_de_novo,
+                                 "Refaz a sugestão automática das colunas para este documento", False)]))
         self.lbl_aba = QLabel(""); self.lbl_aba.setObjectName("subtitulo"); cab.addWidget(self.lbl_aba, 1)
         dl.addLayout(cab)
         self.grade = QTableWidget(0, 4)
@@ -445,9 +446,9 @@ class ConferenciaColunas(QDialog):
         lay.addWidget(corpo, 1)
         rod = QHBoxLayout()
         self.lbl_resumo = QLabel(""); rod.addWidget(self.lbl_resumo, 1)
-        self.btn_ok = QPushButton("✔  Confirmar e importar"); self.btn_ok.setObjectName("primario"); self.btn_ok.clicked.connect(self.accept)
-        bc = QPushButton("Cancelar"); bc.clicked.connect(self.reject)
-        rod.addWidget(self.btn_ok); rod.addWidget(bc)
+        self.btn_ok = QPushButton(" Confirmar e importar"); self.btn_ok.setObjectName("primario"); self.btn_ok.clicked.connect(self.accept)
+        self.btn_ok.setIcon(icone("", "#FFFFFF"))
+        rod.setSpacing(8); rod.addWidget(self.btn_ok); rod.addWidget(segmento([("Cancelar", "", self.reject, "Fechar sem importar", False)]))
         lay.addLayout(rod)
         self.atual = None
         self.show()
@@ -767,15 +768,14 @@ class SelecaoMeses(QDialog):
             tb.setWordWrap(False)
         # ---- rodapé
         rod = QHBoxLayout()
-        b1 = QPushButton("Marcar todos os meses"); b1.clicked.connect(lambda: self._todos(True))
-        b2 = QPushButton("Desmarcar todos"); b2.clicked.connect(lambda: self._todos(False))
-        b3 = QPushButton("Exportar resumo (Excel)…"); b3.clicked.connect(self._exportar)
+        rod.setSpacing(8)
+        rod.addWidget(segmento([("Marcar todos os meses", "", lambda: self._todos(True), "Marcar todos os meses da lista", False),
+                                ("Desmarcar todos", "", lambda: self._todos(False), "Desmarcar todos os meses", False)]))
+        rod.addWidget(segmento([("Exportar resumo (Excel)", "", self._exportar, "Gravar em Excel o resumo de vendas por mês e CFOP", False)]))
         self.lbl = QLabel("")
-        self.btn = QPushButton("▶  Processar meses marcados"); self.btn.setObjectName("primario"); self.btn.clicked.connect(self._aceitar)
-        bc = QPushButton("Cancelar"); bc.clicked.connect(self.reject)
-        for w in (b1, b2, b3):
-            rod.addWidget(w)
-        rod.addWidget(self.lbl, 1); rod.addWidget(self.btn); rod.addWidget(bc)
+        self.btn = QPushButton(" Processar meses marcados"); self.btn.setObjectName("primario"); self.btn.clicked.connect(self._aceitar)
+        self.btn.setIcon(icone("", "#FFFFFF"))
+        rod.addWidget(self.lbl, 1); rod.addWidget(self.btn); rod.addWidget(segmento([("Cancelar", "", self.reject, "Fechar sem processar", False)]))
         lay.addLayout(rod)
         self._resumo()
 
@@ -948,13 +948,15 @@ class UFLojas(QDialog):
         lay.addWidget(self.tab, 1)
         rod = QHBoxLayout()
         self.cb_todas = QComboBox(); self.cb_todas.addItems(UFS[1:]); self.cb_todas.setCurrentText("BA")
-        b_sem = QPushButton("Aplicar às lojas sem UF"); b_sem.clicked.connect(self._preenche_sem)
+        b_sem = segmento([("Aplicar às lojas sem UF", "", self._preenche_sem, "Usa a UF escolhida ao lado em todas as lojas ainda sem UF", False)])
         sem = int((self.d["uf"] == "").sum())
         self.lbl = QLabel(f"{sem} loja(s) sem UF · {fmt_rs(float(self.d.loc[self.d['uf'] == '', 'receita'].sum() or 0))}" if sem else "Todas as lojas com UF")
         self.lbl.setStyleSheet(f"color: {VERMELHO if sem else VERDE}; font-weight: 700;")
-        bs = QPushButton("Salvar"); bs.setObjectName("primario"); bs.clicked.connect(self.accept)
-        bc = QPushButton("Cancelar"); bc.clicked.connect(self.reject)
-        rod.addWidget(self.lbl); rod.addStretch(1); rod.addWidget(self.cb_todas); rod.addWidget(b_sem); rod.addWidget(bs); rod.addWidget(bc)
+        bs = QPushButton(" Salvar"); bs.setObjectName("primario"); bs.setIcon(icone("", "#FFFFFF")); bs.clicked.connect(self.accept)
+        bc = segmento([("Cancelar", "", self.reject, "Fechar sem salvar", False)])
+        rod.setSpacing(8)
+        rod.addWidget(self.lbl); rod.addStretch(1); rod.addWidget(self.cb_todas); rod.addWidget(b_sem)
+        rod.addSpacing(4); rod.addWidget(divisor()); rod.addSpacing(4); rod.addWidget(bs); rod.addWidget(bc)
         lay.addLayout(rod)
 
     def _preenche_sem(self):
@@ -1023,9 +1025,11 @@ class RevisaoItem(QDialog):
         self.cb.setCurrentIndex(max(0, self.cb.findData(atual)))
         lay.addWidget(self.cb)
         rap = QHBoxLayout()
-        b1 = QPushButton("Confirmar o do sistema"); b1.clicked.connect(lambda: self.cb.setCurrentIndex(self.cb.findData(self.sistema)))
-        b2 = QPushButton("Alíquota padrão (000001)"); b2.clicked.connect(lambda: self.cb.setCurrentIndex(self.cb.findData("000001")))
-        rap.addWidget(b1); rap.addWidget(b2); rap.addStretch(1)
+        rap.addWidget(segmento([("Confirmar o do sistema", "", lambda: self.cb.setCurrentIndex(self.cb.findData(self.sistema)),
+                                 "Seleciona na lista o cClassTrib que o sistema usou", False),
+                                ("Alíquota padrão (000001)", "", lambda: self.cb.setCurrentIndex(self.cb.findData("000001")),
+                                 "Seleciona na lista o cClassTrib 000001 (tributação integral)", False)]))
+        rap.addStretch(1)
         lay.addLayout(rap)
         lay.addWidget(QLabel("Fundamento da revisão (vai para o Excel, coluna 'Revisão do usuário')"))
         self.obs = QLineEdit((revisao or {}).get("observacao") or "")
@@ -1034,11 +1038,12 @@ class RevisaoItem(QDialog):
         lay.addStretch(1)
         rod = QHBoxLayout()
         if revisao and revisao.get("cclasstrib"):
-            bd = QPushButton("Desfazer revisão"); bd.clicked.connect(lambda: self._fecha("desfazer")); rod.addWidget(bd)
-        rod.addStretch(1)
-        bs = QPushButton("Salvar revisão"); bs.setObjectName("primario"); bs.clicked.connect(lambda: self._fecha("salvar"))
-        bc = QPushButton("Cancelar"); bc.clicked.connect(self.reject)
-        rod.addWidget(bs); rod.addWidget(bc)
+            rod.addWidget(segmento([("Desfazer revisão", "", lambda: self._fecha("desfazer"),
+                                     "Apaga a revisão deste item (volta ao cClassTrib do sistema)", True)]))
+        rod.addStretch(1); rod.setSpacing(8)
+        bs = QPushButton(" Salvar revisão"); bs.setObjectName("primario"); bs.setIcon(icone("", "#FFFFFF"))
+        bs.clicked.connect(lambda: self._fecha("salvar"))
+        rod.addWidget(bs); rod.addWidget(segmento([("Cancelar", "", self.reject, "Fechar sem salvar", False)]))
         lay.addLayout(rod)
 
     def _fecha(self, acao):
