@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from collections import deque
 
@@ -26,7 +27,7 @@ from PySide6.QtGui import QAction, QBrush, QColor, QFont, QIcon, QPainter, QPen,
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,  # noqa: E402
                                QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-                               QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QButtonGroup, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser,
+                               QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QButtonGroup, QTabBar, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser,
                                QVBoxLayout, QWidget)
 
 import painel_reforma as base  # noqa: E402  – funções de projeto, formatação e textos do manual (sem abrir janela Tk)
@@ -53,6 +54,7 @@ ROTULO_ORIGEM = {"nome": "✔ nome", "sugestão": "≈ sugestão", "conteúdo": 
 MESES = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
 
 PASSOS_M2 = ("Operação (módulo 1)", "Balancete (ECD)", "Vínculo revisado", "Resultado")
+VISTAS_RC = ("Contas vinculadas", "A revisar", "A identificar / fora", "Resultado")
 
 # Textos do Manual próprios deste painel (os de painel_reforma.py descrevem o painel antigo em Tk: cópia das planilhas,
 # duplo clique para renomear, tecla Delete, "Limpar todos" e modo escuro não existem aqui).
@@ -2706,12 +2708,88 @@ class Painel(QMainWindow):
         etapas, self.passos2 = monta_etapas(PASSOS_M2)
         cl.addWidget(etapas, 0, Qt.AlignVCenter)
         dl.addWidget(cab)
-        self.abas2 = QTabWidget()
+        bt = QWidget(); bl = QHBoxLayout(bt); bl.setContentsMargins(14, 2, 14, 0)
+        self.vista_rc = QTabBar(); self.vista_rc.setDrawBase(False); self.vista_rc.setExpanding(False)
+        for i, n in enumerate(VISTAS_RC):
+            self.vista_rc.addTab(f"{i + 1} · {n}")
+        self.vista_rc.setTabToolTip(0, "Contas que o sistema (ou a sua revisão) já vinculou a um tratamento de IBS/CBS")
+        self.vista_rc.setTabToolTip(1, "Contas com confiança abaixo da mínima: escolha o tratamento")
+        self.vista_rc.setTabToolTip(2, "Contas marcadas como “a_identificar” (o cliente indica do que se trata) e de compensação. "
+                                       "Saem na aba “Contas a identificar” do Excel do resultado completo")
+        self.vista_rc.setTabToolTip(3, "DRE completa ano a ano: operação (módulo 1, sem alteração) + despesas e outras receitas da ECD")
+        self.vista_rc.currentChanged.connect(self._rc_vista)
+        bl.addWidget(self.vista_rc); bl.addStretch(1)
+        dl.addWidget(bt)
+        self.pilha_rc = QStackedWidget()
         self.aba_rc = self._aba_resultado_completo()
-        self.abas2.addTab(self.aba_rc, "Vínculo das contas e resultado")
-        self.abas2.tabBar().hide()                  # aba única: o título fica no cartão da tela
-        dl.addWidget(self.abas2, 1)
+        self.pilha_rc.addWidget(self.aba_rc)
+        self.aba_rc_res = QScrollArea(); self.aba_rc_res.setWidgetResizable(True)
+        self.pilha_rc.addWidget(self.aba_rc_res)
+        dl.addWidget(self.pilha_rc, 1)
+        self._rc_res_chave = None
         return w
+
+    def _rc_vista(self, i):
+        if i == 3:
+            self.pilha_rc.setCurrentIndex(1); self._rc_resultado()
+        else:
+            self.pilha_rc.setCurrentIndex(0); self._rc_tabela()
+
+    def _rc_resultado(self, forcar=False):
+        """Aba Resultado do módulo 2: DRE completa por ano (relatório separado; o resultado da operação do módulo 1 não muda)."""
+        if not self.proj or self._rc_cl is None or self._rc_cl.empty:
+            w = QWidget(); l_ = QVBoxLayout(w); l_.setContentsMargins(18, 14, 18, 14)
+            l_.addWidget(QLabel("Importe o balancete (ECD) e vincule as contas para ver o resultado completo.")); l_.addStretch(1)
+            self.aba_rc_res.setWidget(w); self._rc_res_chave = None
+            return
+        chave = (self.proj["id"], id(self._rc_cl), (self.proj.get("processado") or {}).get("em"))
+        if chave == self._rc_res_chave and not forcar:
+            return
+        from simulador.resultado_completo import montar
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            r = montar(pasta_projeto(self.proj), cl=self._rc_cl)
+            erro = None
+        except Exception as e:  # noqa: BLE001
+            r, erro = None, str(e)
+        QApplication.restoreOverrideCursor()
+        w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 14, 18, 14); lay.setSpacing(12)
+        if erro:
+            f, l_ = secao("Resultado completo", f"Não foi possível montar o resultado: {erro}")
+            lay.addWidget(f); lay.addStretch(1); self.aba_rc_res.setWidget(w); self._rc_res_chave = None
+            return
+        dre, anos = r["dre"], r["anos"]
+        a0 = anos[0]
+        a_cmp = [a for a in dict.fromkeys((a0, 2027, anos[-1])) if a in anos]
+        ll = dre.loc[dre["linha"] == "(=) Lucro líquido"].iloc[0]
+        ml = dre.loc[dre["linha"].str.startswith("Margem líquida")].iloc[0]
+        f, l_ = secao("Resultado completo – relatório do módulo 2",
+                      "Operação (módulo 1, sem alteração) + despesas e outras receitas da ECD ajustadas ano a ano, até o lucro líquido. "
+                      "É um relatório à parte: o Resultado e a exportação do módulo 1 continuam iguais.")
+        resumo = QHBoxLayout()
+        for a in a_cmp:
+            c = QLabel(f"<span style='color:{TEXTO2}'>Lucro líquido {a}</span><br><b style='font-size:14pt; color:{NAVY}'>"
+                       f"{fmt_rs(float(ll[str(a)]))}</b><br><span style='color:{TEXTO2}'>margem líquida {fmt_pct(float(ml[str(a)]))}"
+                       + (f" · {fmt_rs(float(ll[str(a)]) - float(ll[str(a0)]))} x {a0}" if a != a0 else "") + "</span>")
+            c.setObjectName("cartao"); c.setStyleSheet("padding: 10px 14px;"); c.setWordWrap(True)
+            c.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred); resumo.addWidget(c, 1)
+        l_.addLayout(resumo)
+        lb = QHBoxLayout(); lb.addStretch(1)
+        bg = QPushButton(" Gerar resultado completo (Excel)"); bg.setObjectName("primario"); bg.clicked.connect(self.rc_gerar)
+        lb.addWidget(bg); l_.addLayout(lb)
+        lay.addWidget(f)
+        f, l_ = secao("DRE completa por ano (R$)", "Positivo = receita ou lucro; negativo = despesa. Linhas de memória não somam no resultado.")
+        linhas, negrito = [], []
+        for _, x in dre.iterrows():
+            pct = x["tipo"] == "pct"
+            linhas.append([("    " * max(int(x["nivel"]) - 1, 0)) + x["linha"]] +
+                          ["" if x[str(a)] is None or x[str(a)] != x[str(a)] else (fmt_pct(float(x[str(a)])) if pct else fmt_num(float(x[str(a)]), 0))
+                           for a in anos])
+            negrito.append(x["tipo"] == "subtotal")
+        l_.addWidget(tabela([("Linha", 420)] + [(str(a), 120) for a in anos], linhas, direita=set(range(1, len(anos) + 1)), negrito=negrito))
+        lay.addWidget(f); lay.addStretch(1)
+        self.aba_rc_res.setWidget(w)
+        self._rc_res_chave = chave
 
     def _atualiza_m2(self):
         if not hasattr(self, "passos2"):
@@ -2771,8 +2849,10 @@ class Painel(QMainWindow):
         bar.addWidget(segmento([("Vincular contas da ECD", "", lambda: self._rc_carrega(True),
                                  "Refaz o vínculo de cada conta de resultado com um tratamento de IBS/CBS", False)]))
         bar.addSpacing(4)
-        self.ck_rc_rev = QCheckBox("Só as contas a revisar"); self.ck_rc_rev.setChecked(True); self.ck_rc_rev.toggled.connect(lambda *_: self._rc_tabela())
-        bar.addWidget(self.ck_rc_rev)
+        self.ed_rc_digito = QLineEdit(); self.ed_rc_digito.setPlaceholderText("Conta começa com…"); self.ed_rc_digito.setFixedWidth(160)
+        self.ed_rc_digito.setToolTip("Filtra pelos primeiros dígitos da conta (ex.: 3 = todas as contas 3…, 311 = só as 311…). "
+                                     "Pontos e espaços são ignorados.")
+        self.ed_rc_digito.textChanged.connect(lambda *_: self._rc_tabela()); bar.addWidget(self.ed_rc_digito)
         self.ed_rc_busca = QLineEdit(); self.ed_rc_busca.setPlaceholderText("Buscar conta, descrição ou tratamento…")
         self.ed_rc_busca.textChanged.connect(lambda *_: self._rc_tabela()); bar.addWidget(self.ed_rc_busca, 1)
         bar.addWidget(segmento([("Importar revisão (Excel)", "", self.rc_importar,
@@ -2814,14 +2894,32 @@ class Painel(QMainWindow):
         if self._rc_cl is None or self._rc_cl.empty:
             self.lbl_rc.setText("Este projeto ainda não tem o balancete contábil (ECD). Importe-o no botão “Balancete contábil (ECD)…” acima.")
             self.tab_rc.setRowCount(0)
-            self._atualiza_m2()
+            self._rc_contagens(); self._atualiza_m2()
+            if self.vista_rc.currentIndex() == 3:
+                self._rc_resultado()
             if avisar:
                 QMessageBox.information(self, "Resultado completo", "Importe antes o balancete contábil (ECD) do ano-base.")
             return
         self._rc_resumo(); self._rc_tabela(); self._atualiza_m2()
+        if self.vista_rc.currentIndex() == 3:
+            self._rc_resultado()
+
+    def _rc_contagens(self):
+        cl = self._rc_cl
+        if not hasattr(self, "vista_rc"):
+            return
+        if cl is None or cl.empty:
+            n = [None] * 3
+        else:
+            from simulador.despesas import A_IDENTIFICAR
+            ai = (cl["tratamento"] == A_IDENTIFICAR) | (cl["tipo"] == "fora")
+            n = [int((~ai & ~cl["revisar"]).sum()), int((~ai & cl["revisar"]).sum()), int(ai.sum())]
+        for i in range(3):
+            self.vista_rc.setTabText(i, f"{i + 1} · {VISTAS_RC[i]}" + (f" ({fmt_int(n[i])})" if n[i] is not None else ""))
 
     def _rc_resumo(self):
         from simulador import despesas
+        self._rc_contagens()
         r = despesas.resumo_vinculo(self._rc_cl)
         ano = int(self._rc_cl["ano"].iloc[0])
         self.lbl_rc.setText(f"ECD {ano}: {fmt_int(r['contas'])} contas de resultado · confiança média {fmt_pct(r['confianca_media'])} (ponderada pelo valor) · "
@@ -2832,9 +2930,13 @@ class Painel(QMainWindow):
         cl = self._rc_cl
         if cl is None or cl.empty:
             return
-        v = cl[cl["tipo"] != "fora"]
-        if self.ck_rc_rev.isChecked():
-            v = v[v["revisar"] | (v["origem"] == "revisão manual")]
+        from simulador.despesas import A_IDENTIFICAR
+        ai = (cl["tratamento"] == A_IDENTIFICAR) | (cl["tipo"] == "fora")
+        vista = self.vista_rc.currentIndex() if hasattr(self, "vista_rc") else 1
+        v = cl[~ai & ~cl["revisar"]] if vista == 0 else (cl[~ai & cl["revisar"]] if vista == 1 else cl[ai])
+        dig = re.sub(r"\D", "", self.ed_rc_digito.text())
+        if dig:
+            v = v[v["conta"].astype(str).str.startswith(dig)]
         q = self.ed_rc_busca.text().strip().upper()
         if q:
             v = v[(v["conta"] + " " + v["descricao"].str.upper() + " " + v["tratamento"].str.upper() + " " + v["grupo_dre"].str.upper()).str.contains(q, regex=False)]
@@ -2910,7 +3012,9 @@ class Painel(QMainWindow):
         self.proj["rc_gerado_em"] = _agora(); self._salva()
         self._rc_carrega()
         if QMessageBox.question(self, "Resultado completo", f"Gerado em:\n{arq}\n\nLucro líquido: " + " · ".join(
-                f"{a}: {fmt_rs(ll[a])}" for a in anos if a in (anos[0], 2027, anos[-1])) + "\n\nAbrir agora?") == QMessageBox.Yes:
+                f"{a}: {fmt_rs(ll[a])}" for a in anos if a in (anos[0], 2027, anos[-1])) +
+                (f"\n\n{r['a_identificar']} conta(s) a identificar na aba “Contas a identificar”." if r.get("a_identificar") else "") +
+                "\n\nAbrir agora?") == QMessageBox.Yes:
             self._abrir(arq)
 
     # ---------------- utilidades

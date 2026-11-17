@@ -235,9 +235,12 @@ def python_console():
 
 
 def assinatura_parametros():
-    """Muda quando qualquer arquivo da pasta config/ muda (o resultado processado fica desatualizado)."""
+    """Muda quando qualquer arquivo da pasta config/ muda (o resultado processado fica desatualizado). Os despesas_*.csv são do
+    módulo 2 (resultado completo) e não mudam o processamento de vendas e compras: ficam fora."""
     h = hashlib.sha1()
     for nome in sorted(os.listdir(PASTA_CONFIG)):
+        if nome.startswith("despesas_"):
+            continue
         try:
             with open(os.path.join(PASTA_CONFIG, nome), "rb") as f:
                 h.update(nome.encode() + f.read())
