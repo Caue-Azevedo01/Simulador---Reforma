@@ -8,7 +8,7 @@ import xlsxwriter
 
 from . import banco
 from .config import Configuracao
-from .despesas import (GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, calcular, dre_completa, multiplicadores, resultado_modulo1,
+from .despesas import (A_IDENTIFICAR, GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, calcular, dre_completa, multiplicadores, resultado_modulo1,
                        resumo_vinculo, salvar_revisao, tratamentos, vinculo)
 
 NAVY, GOLD = "#002366", "#E59A19"
@@ -49,21 +49,38 @@ def _tabela(ws, df: pd.DataFrame, lin: int, fmt: dict, formatos: dict | None = N
     return lin + len(df) + 2
 
 
-def gerar(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = None, cliente: str = "") -> dict:
-    cfg = cfg or Configuracao(); pasta = Path(pasta); destino = Path(destino)
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    cl = vinculo(pasta, cfg)
+def montar(pasta: Path | str, cfg: Configuracao | None = None, cl: pd.DataFrame | None = None) -> dict:
+    """Vínculo + operação (módulo 1) → cálculo por conta e DRE completa. Usado pelo Excel e pela aba Resultado do painel."""
+    cfg = cfg or Configuracao(); pasta = Path(pasta)
+    cl = vinculo(pasta, cfg) if cl is None else cl
     if cl.empty:
         raise ValueError("o projeto não tem o balancete contábil (ECD) importado – use “Balancete contábil (ECD)…” no painel")
+    if not (pasta / "simulador.db").exists():
+        raise ValueError("processe o projeto no módulo 1 antes: o resultado completo parte das vendas e compras")
     con = banco.conectar(pasta / "simulador.db", base=False)
     try:
         m1 = resultado_modulo1(con)
     finally:
         con.close()
     anos = [int(a) for a in m1.index]
-    a0 = anos[0]
     calc = calcular(cl, cfg, anos)
-    dre = dre_completa(cl, calc, m1, cfg)
+    return dict(cl=cl, m1=m1, anos=anos, calc=calc, dre=dre_completa(cl, calc, m1, cfg))
+
+
+def contas_a_identificar(cl: pd.DataFrame) -> pd.DataFrame:
+    """Contas marcadas como “a identificar” (o cliente indica do que se tratam) e as de compensação (fora do resultado)."""
+    m = (cl["tratamento"] == A_IDENTIFICAR) | (cl["tipo"] == "fora")
+    v = cl[m].copy()
+    v["ordem"] = (v["tratamento"] != A_IDENTIFICAR).astype(int)
+    return v.sort_values(["ordem", "valor"], key=lambda s: s if s.name == "ordem" else -s.abs()).drop(columns="ordem")
+
+
+def gerar(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = None, cliente: str = "") -> dict:
+    cfg = cfg or Configuracao(); pasta = Path(pasta); destino = Path(destino)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    r_ = montar(pasta, cfg)
+    cl, m1, anos, calc, dre = r_["cl"], r_["m1"], r_["anos"], r_["calc"], r_["dre"]
+    a0 = anos[0]
     trat = tratamentos(cfg)
     rv = resumo_vinculo(cl)
 
@@ -103,6 +120,25 @@ def gerar(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = Non
     ch.set_title({"name": "Lucro líquido por ano (R$)"}); ch.set_legend({"none": True}); ch.set_y_axis({"num_format": '#,##0,,"mi"'})
     ch.set_size({"width": 900, "height": 320})
     ws.insert_chart(lin + 3, 0, ch)
+
+    # ---- contas a identificar (para o cliente indicar do que se trata)
+    ai = contas_a_identificar(cl)
+    ws = wb.add_worksheet("Contas a identificar")
+    ws.write(0, 0, "Contas a identificar – pedimos que indiquem do que se trata cada conta", fmt["tit"])
+    ws.write(1, 0, f"{len(ai)} conta(s). “A identificar”: mantidas no resultado pelo valor contábil de {a0}, sem efeito de IBS/CBS, até a "
+                   "indicação. “Compensação”: fora do resultado. Preencha a coluna amarela.", fmt["sub"])
+    tab = pd.DataFrame({"Conta": ai["conta"], "Descrição": ai["descricao"], "Contas superiores": ai["superiores"], "Meses": ai["meses"],
+                        f"Valor {a0} (resultado)": ai["valor"],
+                        "Situação": ai["tratamento"].map(lambda x: "A identificar" if x == A_IDENTIFICAR else "Compensação (fora do resultado)"),
+                        "Do que se trata? (cliente)": ""})
+    _tabela(ws, tab, 3, fmt, {"Meses": "mult"}, {"Conta": 13, "Descrição": 42, "Contas superiores": 56, "Meses": 7,
+                                                 f"Valor {a0} (resultado)": 17, "Situação": 30, "Do que se trata? (cliente)": 60})
+    ws.set_column(3, 3, 7, wb.add_format({"num_format": "0"}))
+    for i in range(len(tab)):
+        ws.write_blank(4 + i, len(tab.columns) - 1, None, fmt["edit"])
+    if len(tab):
+        ws.autofilter(3, 0, 3 + len(tab), len(tab.columns) - 1)
+    ws.freeze_panes(4, 2)
 
     # ---- efeito por grupo (variação frente ao ano-base)
     ws = wb.add_worksheet("Efeito por grupo")
@@ -209,7 +245,7 @@ def gerar(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = Non
     fm.update({f"Mult. {a}": "mult" for a in anos})
     _tabela(ws, pr, 3 + len(formulas), fmt, fm, {"Tratamento": 24, "Descrição": 60, "Base legal": 40, "Grupo padrão": 26})
     wb.close()
-    return dict(destino=str(destino), **rv, lucro_liquido={a: float(dre.loc[dre["linha"] == "(=) Lucro líquido", str(a)].iloc[0]) for a in anos})
+    return dict(destino=str(destino), **rv, a_identificar=int((cl["tratamento"] == A_IDENTIFICAR).sum()), lucro_liquido={a: float(dre.loc[dre["linha"] == "(=) Lucro líquido", str(a)].iloc[0]) for a in anos})
 
 
 def importar_revisao(pasta: Path | str, arquivo: Path | str) -> dict:

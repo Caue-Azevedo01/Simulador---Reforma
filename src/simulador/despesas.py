@@ -27,6 +27,7 @@ ORDEM_GRUPOS = ["Outras receitas operacionais", "Despesas com pessoal", "Ocupaç
                 "Manutenção e materiais", "Marketing", "Despesas comerciais", "Depreciação e amortização", "Tributos e taxas",
                 "Outras despesas", "Provisões e contingências", "Resultado financeiro", "Não operacional"]
 GRUPO_OPERACAO, GRUPO_IR, GRUPO_FORA = "Lucro bruto (operação)", "IR e CSLL", "Fora do resultado"
+A_IDENTIFICAR = "a_identificar"          # conta que o cliente precisa indicar do que se trata (fora do cálculo do IBS/CBS)
 
 
 def normaliza(s) -> str:

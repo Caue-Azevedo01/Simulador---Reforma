@@ -40,3 +40,4 @@ receita_verbas;receita;Outras receitas operacionais;0;0;0,0925;0;0;Verbas comerc
 receita_venda_imobilizado;receita;Não operacional;0;0;0;0;0;Venda de ativo imobilizado: hoje sem PIS/COFINS – na reforma, CBS/IBS normal com preço mantido;LC 214/2025, art. 4º
 recuperacao_tributos;sem_efeito;Outras receitas operacionais;0;0;0;0;0;Recuperação de tributos e ganho na venda de créditos: sem efeito;—
 fora;fora;Fora do resultado;0;0;0;0;0;Contas de compensação (transferências): fora do resultado;—
+a_identificar;sem_efeito;Outras despesas;0;0;0;0;0;Fora – conta a identificar com o cliente: fica no resultado pelo valor contábil e fora do cálculo do IBS/CBS até o cliente indicar do que se trata (sai na aba Contas a identificar do Excel);—
