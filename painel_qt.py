@@ -2156,27 +2156,30 @@ class Painel(QMainWindow):
         self.cb_sit_rev.setCurrentIndex(max(0, self.cb_sit_rev.findData(sit_ant)))
         self.ed_busca_rev = QLineEdit(busca_ant); self.ed_busca_rev.setPlaceholderText("Buscar por código, descrição, NCM ou condição…")
         self.ck_so_pend = QCheckBox("Esconder os já revisados"); self.ck_so_pend.setChecked(getattr(self, "_esconde_rev", True))
-        b_todos = QPushButton("Marcar todos os visíveis"); b_todos.clicked.connect(lambda: self._marca_visiveis(True))
-        b_nenhum = QPushButton("Desmarcar"); b_nenhum.clicked.connect(lambda: self._marca_visiveis(False))
-        fl.addWidget(self.cb_sit_rev, 2); fl.addWidget(self.ed_busca_rev, 3); fl.addWidget(self.ck_so_pend); fl.addWidget(b_todos); fl.addWidget(b_nenhum)
+        marcar = segmento([("Marcar visíveis", "", lambda: self._marca_visiveis(True), "Marcar todos os itens visíveis na lista", False),
+                           ("Desmarcar", "", lambda: self._marca_visiveis(False), "Desmarcar todos os itens visíveis", False)])
+        fl.setSpacing(8)
+        fl.addWidget(self.cb_sit_rev, 2); fl.addWidget(self.ed_busca_rev, 3); fl.addWidget(self.ck_so_pend); fl.addSpacing(4); fl.addWidget(marcar)
         l.addLayout(fl)
         # ações em lote
         al = QHBoxLayout()
         self.lbl_marc = QLabel("")
         self.lbl_marc.setStyleSheet(f"color: {NAVY}; font-weight: 700;")
         self.ed_fund = QLineEdit(); self.ed_fund.setPlaceholderText("Fundamento (opcional, vale para os marcados)"); self.ed_fund.setMinimumWidth(260)
-        b_ok = QPushButton("✔  Aprovar como está"); b_ok.setObjectName("primario"); b_ok.clicked.connect(lambda: self._aprovar("atual"))
+        b_ok = QPushButton(" Aprovar como está"); b_ok.setObjectName("primario"); b_ok.setIcon(icone("", "#FFFFFF"))
+        b_ok.clicked.connect(lambda: self._aprovar("atual"))
         b_ok.setToolTip("Confirma o cClassTrib usado hoje na simulação: o item sai da lista de pendências")
-        b_sis = QPushButton("Usar o previsto p/ NCM"); b_sis.clicked.connect(lambda: self._aprovar("sistema"))
-        b_pad = QPushButton("Alíquota padrão"); b_pad.clicked.connect(lambda: self._aprovar("padrao"))
-        b_pad.setToolTip("cClassTrib 000001 – tributação integral (ex.: a condição do Anexo não é atendida)")
+        alternativas = segmento([("Usar o previsto p/ NCM", "", lambda: self._aprovar("sistema"),
+                                  "Usa o cClassTrib previsto para a NCM nos Anexos", False),
+                                 ("Alíquota padrão", "", lambda: self._aprovar("padrao"),
+                                  "cClassTrib 000001 – tributação integral (ex.: a condição do Anexo não é atendida)", False)])
         self.cb_outro = QComboBox()
         g = self._grupos()
         for ct in g:
             self.cb_outro.addItem(rotulo_cclasstrib(ct, g), ct)
-        b_outro = QPushButton("Aplicar"); b_outro.clicked.connect(lambda: self._aprovar("outro"))
-        b_exc = QPushButton("Excluir da simulação"); b_exc.setObjectName("perigo"); b_exc.clicked.connect(self._excluir_marcados)
-        b_exc.setToolTip("Tira os itens marcados da simulação (linhas indevidas, ex.: 'ISENTO'). Não apaga o banco: dá para restaurar.")
+        b_outro = segmento([("Aplicar", "", lambda: self._aprovar("outro"), "Aplica aos marcados o cClassTrib escolhido na lista", False)])
+        b_exc = segmento([("Excluir da simulação", "", self._excluir_marcados,
+                           "Tira os itens marcados da simulação (linhas indevidas, ex.: 'ISENTO'). Não apaga o banco: dá para restaurar.", True)])
         # faixa de ações em lote, em duas linhas (nada fica cortado em telas menores):
         #   1) quais itens estão marcados + fundamento   2) como aprovar (e excluir, separado à direita)
         lote = QFrame(); lote.setObjectName("faixa"); fl2 = QVBoxLayout(lote); fl2.setContentsMargins(12, 10, 12, 10); fl2.setSpacing(8)
@@ -2187,9 +2190,8 @@ class Painel(QMainWindow):
         fl2.addLayout(al)
         al2 = QHBoxLayout(); al2.setSpacing(8)
         rot = QLabel("Aprovar:"); rot.setObjectName("rotulo_faixa"); al2.addWidget(rot)
-        for b in (b_ok, b_sis, b_pad):
-            al2.addWidget(b)
-        al2.addSpacing(8)
+        al2.addWidget(b_ok); al2.addWidget(alternativas)
+        al2.addSpacing(4); al2.addWidget(divisor()); al2.addSpacing(4)
         ou = QLabel("ou outro cClassTrib:"); ou.setObjectName("subtitulo"); al2.addWidget(ou)
         self.cb_outro.setMinimumWidth(180); al2.addWidget(self.cb_outro, 1)
         al2.addWidget(b_outro)
@@ -2203,14 +2205,18 @@ class Painel(QMainWindow):
         partes = ([f"{len(pend)} revisão(ões)"] if pend else []) + ([f"{len(self._excl_pend)} exclusão(ões)"] if self._excl_pend else [])
         self.lbl_pend = QLabel(" e ".join(partes) + " ainda não aplicada(s)" if n_pend else "Nenhuma revisão pendente")
         self.lbl_pend.setStyleSheet(f"color: {AMBAR if n_pend else TEXTO2}; font-weight: {700 if n_pend else 400};")
-        b_cod = QPushButton("Revisar outro item (código)…"); b_cod.clicked.connect(lambda: self.revisar_item(pedir_codigo=True))
-        b_atu = QPushButton("⟳  Atualizar análises"); b_atu.setObjectName("primario"); b_atu.clicked.connect(self.atualizar_revisoes)
+        b_cod = segmento([("Revisar outro item (código)", "", lambda: self.revisar_item(pedir_codigo=True),
+                           "Abre a revisão de um item pelo código, mesmo que ele não esteja na lista", False)])
+        b_atu = QPushButton(" Atualizar análises"); b_atu.setObjectName("primario"); b_atu.setIcon(icone("", "#FFFFFF"))
+        b_atu.setToolTip("Reprocessa as análises com as revisões e exclusões ainda não aplicadas")
+        b_atu.clicked.connect(self.atualizar_revisoes)
         b_atu.setEnabled(bool(n_pend) and self._processado_atual() and not self._ocupado())
         if self._fonte_ben == "triagem":            # etapa 1: as revisões entram no Processar (não há resultado a atualizar)
             self.ck_auto.setVisible(False); b_atu.setVisible(False)
             if n_pend:
                 self.lbl_pend.setText(" e ".join(partes) + " – aplicadas ao clicar em Processar")
-        barra.addWidget(self.ck_auto); barra.addWidget(b_cod); barra.addStretch(1); barra.addWidget(self.lbl_pend); barra.addWidget(b_atu)
+        barra.setSpacing(8)
+        barra.addWidget(self.ck_auto); barra.addSpacing(4); barra.addWidget(b_cod); barra.addStretch(1); barra.addWidget(self.lbl_pend); barra.addWidget(b_atu)
         l.addLayout(barra)
         # tabela
         self.tab_rev = QTableWidget(0, 10)
