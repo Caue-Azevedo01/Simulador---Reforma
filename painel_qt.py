@@ -2782,57 +2782,103 @@ class Painel(QMainWindow):
             self.pilha_rc.setCurrentIndex(0); self._rc_tabela()
 
     def _rc_resultado(self, forcar=False):
-        """Aba Resultado do módulo 2: DRE completa por ano (relatório separado; o resultado da operação do módulo 1 não muda)."""
+        """Aba Resultado do módulo 2: DRE consolidada (ECD do ano-base + evolução com a reforma) no cenário escolhido, com o que gera
+        cada impacto, a apuração do IBS/CBS (crédito sobre despesas, débito sobre outras receitas) e os indicadores."""
         if not self.proj or self._rc_cl is None or self._rc_cl.empty:
             w = QWidget(); l_ = QVBoxLayout(w); l_.setContentsMargins(18, 14, 18, 14)
-            l_.addWidget(QLabel("Importe o balancete (ECD) e vincule as contas para ver o resultado completo.")); l_.addStretch(1)
+            l_.addWidget(QLabel("Importe o balancete (ECD) e vincule as contas para ver o resultado consolidado.")); l_.addStretch(1)
             self.aba_rc_res.setWidget(w); self._rc_res_chave = None
             return
         chave = (self.proj["id"], id(self._rc_cl), (self.proj.get("processado") or {}).get("em"))
-        if chave == self._rc_res_chave and not forcar:
-            return
-        from simulador.resultado_completo import montar
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            r = montar(pasta_projeto(self.proj), cl=self._rc_cl)
-            erro = None
-        except Exception as e:  # noqa: BLE001
-            r, erro = None, str(e)
-        QApplication.restoreOverrideCursor()
+        if chave != self._rc_res_chave or forcar or getattr(self, "_rc_R", None) is None:
+            from simulador.resultado_completo import montar
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                self._rc_R, erro = montar(pasta_projeto(self.proj), cl=self._rc_cl), None
+            except Exception as e:  # noqa: BLE001
+                self._rc_R, erro = None, str(e)
+            QApplication.restoreOverrideCursor()
+            if erro:
+                w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 14, 18, 14)
+                f, l_ = secao("Resultado consolidado", f"Não foi possível montar o resultado: {erro}")
+                lay.addWidget(f); lay.addStretch(1); self.aba_rc_res.setWidget(w); self._rc_res_chave = None
+                return
+            self._rc_res_chave = chave
+        self._rc_desenha_resultado()
+
+    def _rc_desenha_resultado(self):
+        from simulador.dre_consolidada import CENARIOS
+        R = self._rc_R
+        cen = getattr(self, "_rc_cen", "A")
+        anos = R["anos"]; a0, a1 = anos[0], anos[-1]
+        a_cmp = [a for a in dict.fromkeys((a0, 2027, a1)) if a in anos]
+        dre, ind, ap = R[cen]["dre"], R[cen]["indicadores"].set_index("indicador"), R[cen]["apuracao"]
         w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 14, 18, 14); lay.setSpacing(12)
-        if erro:
-            f, l_ = secao("Resultado completo", f"Não foi possível montar o resultado: {erro}")
-            lay.addWidget(f); lay.addStretch(1); self.aba_rc_res.setWidget(w); self._rc_res_chave = None
-            return
-        dre, anos = r["dre"], r["anos"]
-        a0 = anos[0]
-        a_cmp = [a for a in dict.fromkeys((a0, 2027, anos[-1])) if a in anos]
-        ll = dre.loc[dre["linha"] == "(=) Lucro líquido"].iloc[0]
-        ml = dre.loc[dre["linha"].str.startswith("Margem líquida")].iloc[0]
-        f, l_ = secao("Resultado completo – relatório do módulo 2",
-                      "Operação (módulo 1, sem alteração) + despesas e outras receitas da ECD ajustadas ano a ano, até o lucro líquido. "
-                      "É um relatório à parte: o Resultado e a exportação do módulo 1 continuam iguais.")
-        resumo = QHBoxLayout()
+        # cenário
+        f, l_ = secao("DRE consolidada do cliente com a reforma tributária",
+                      f"ECD de {a0} (cenário atual) e evolução ano a ano: operação (módulo 1) + outras despesas e receitas (módulo 2). "
+                      "Escolha o cenário de receita:")
+        h = QHBoxLayout()
+        for c, txt in CENARIOS.items():
+            b = QPushButton(f"{c} · {txt}"); b.setCheckable(True); b.setChecked(c == cen); b.setObjectName("primario" if c == cen else "")
+            b.clicked.connect(lambda _=False, c=c: self._rc_troca_cenario(c)); h.addWidget(b)
+        h.addStretch(1); l_.addLayout(h)
+        expl = {"A": "O preço ao consumidor é mantido: a receita líquida passa a variar com a troca de ICMS e PIS/COFINS por CBS e IBS. "
+                     "Mostra o efeito da reforma se a empresa não repassar nada ao preço.",
+                "B": "A receita bruta é ajustada para manter a receita líquida do ano-base: mostra quanto o preço precisa mudar e o resultado "
+                     "que sobra das outras despesas e receitas (crédito de IBS/CBS sobre despesas e débito sobre outras receitas)."}[cen]
+        e = QLabel(expl); e.setObjectName("subtitulo"); e.setWordWrap(True); l_.addWidget(e)
+        # cartões: lucro líquido e crédito adicional
+        cards = QHBoxLayout()
         for a in a_cmp:
-            c = QLabel(f"<span style='color:{TEXTO2}'>Lucro líquido {a}</span><br><b style='font-size:14pt; color:{NAVY}'>"
-                       f"{fmt_rs(float(ll[str(a)]))}</b><br><span style='color:{TEXTO2}'>margem líquida {fmt_pct(float(ml[str(a)]))}"
-                       + (f" · {fmt_rs(float(ll[str(a)]) - float(ll[str(a0)]))} x {a0}" if a != a0 else "") + "</span>")
+            vll, vml = ind.at["Lucro líquido", a], ind.at["Margem líquida (% da receita líquida)", a]
+            dv = vll - ind.at["Lucro líquido", a0]
+            c = QLabel(f"<span style='color:{TEXTO2}'>Lucro líquido {a}</span><br><b style='font-size:14pt; color:{NAVY}'>{fmt_rs(vll)}</b>"
+                       f"<br><span style='color:{TEXTO2}'>margem líquida {fmt_pct(vml)}" + (f" · {fmt_rs(dv)} x {a0}" if a != a0 else "") + "</span>")
             c.setObjectName("cartao"); c.setStyleSheet("padding: 10px 14px;"); c.setWordWrap(True)
-            c.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred); resumo.addWidget(c, 1)
-        l_.addLayout(resumo)
+            c.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred); cards.addWidget(c, 1)
+        c = QLabel(f"<span style='color:{TEXTO2}'>Crédito adicional sobre despesas {a1}</span><br><b style='font-size:14pt; color:{VERDE}'>"
+                   f"{fmt_rs(ap.at[a1, 'credito_adicional'])}</b><br><span style='color:{TEXTO2}'>IBS/CBS {fmt_rs(ap.at[a1, 'cred_ibs_cbs_despesas'])} − "
+                   f"PIS/COFINS de hoje {fmt_rs(ap.at[a1, 'cred_pc_despesas_hoje'])}</span>")
+        c.setObjectName("cartao"); c.setStyleSheet("padding: 10px 14px;"); c.setWordWrap(True)
+        c.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred); cards.addWidget(c, 1)
+        l_.addLayout(cards)
         lay.addWidget(f)
-        f, l_ = secao("DRE completa por ano (R$)", "Positivo = receita ou lucro; negativo = despesa. Linhas de memória não somam no resultado.")
+        # DRE
+        f, l_ = secao(f"DRE – cenário {cen}: {CENARIOS[cen]} (R$)", "Passe o mouse na linha para ver o que gera o impacto (também na última coluna).")
         linhas, negrito = [], []
-        for _, x in dre.iterrows():
-            pct = x["tipo"] == "pct"
-            linhas.append([("    " * max(int(x["nivel"]) - 1, 0)) + x["linha"]] +
-                          ["" if x[str(a)] is None or x[str(a)] != x[str(a)] else (fmt_pct(float(x[str(a)])) if pct else fmt_num(float(x[str(a)]), 0))
-                           for a in anos])
-            negrito.append(x["tipo"] == "subtotal")
-        l_.addWidget(tabela([("Linha", 420)] + [(str(a), 120) for a in anos], linhas, direita=set(range(1, len(anos) + 1)), negrito=negrito))
+        for x in dre.itertuples():
+            linhas.append([("    " if x.nivel == 2 else "") + x.linha] + [fmt_num(float(dre.at[x.Index, a]), 0) for a in anos] + [x.explicacao or ""])
+            negrito.append(x.tipo == "subtotal")
+        tb = tabela([("Linha", 330)] + [(str(a), 115) for a in anos] + [("O que gera o impacto", 600)], linhas,
+                    direita=set(range(1, len(anos) + 1)), negrito=negrito)
+        for i, x in enumerate(dre.itertuples()):
+            if x.explicacao:
+                tb.item(i, 0).setToolTip(f"<p style='white-space: normal; width: 420px;'>{x.explicacao}</p>")
+        l_.addWidget(tb); lay.addWidget(f)
+        # apuração
+        f, l_ = secao("Apuração dos tributos sobre o consumo (R$)",
+                      "Crédito de IBS/CBS sobre outras despesas e débito sobre outras receitas, somados à operação. Positivo = a recolher.")
+        rot = [("Débitos de CBS + IBS sobre vendas", "deb_ibs_cbs_vendas", 1), ("(+) Débitos de CBS + IBS sobre outras receitas", "deb_ibs_cbs_outras", 1),
+               ("(−) Créditos de CBS + IBS nas compras", "cred_ibs_cbs_compras", -1), ("(−) Créditos de CBS + IBS sobre outras despesas", "cred_ibs_cbs_despesas", -1),
+               ("(=) CBS + IBS a recolher", "ibs_cbs_recolher", 1), ("(=) ICMS + PIS/COFINS a recolher", "atual_recolher", 1),
+               ("(=) Total a recolher", "total_recolher", 1), ("Crédito adicional líquido sobre despesas (IBS/CBS − PIS/COFINS de hoje)", "credito_adicional", 1)]
+        l_.addWidget(tabela([("Linha", 420)] + [(str(a), 115) for a in anos],
+                            [[r_] + [fmt_num(s * float(ap.at[a, k]), 0) for a in anos] for r_, k, s in rot],
+                            direita=set(range(1, len(anos) + 1)), negrito=[r_.startswith("(=)") for r_, _, _ in rot]))
+        lay.addWidget(f)
+        # indicadores
+        f, l_ = secao("Indicadores do impacto", "Margens sobre a receita líquida de vendas; carga sobre a receita bruta.")
+        ind_l = []
+        for nome, x in ind.iterrows():
+            ind_l.append([nome] + [(fmt_pct(x[a]) if x["formato"] == "pct" else fmt_num(x[a], 0)) for a in anos])
+        l_.addWidget(tabela([("Indicador", 420)] + [(str(a), 115) for a in anos], ind_l, direita=set(range(1, len(anos) + 1))))
         lay.addWidget(f); lay.addStretch(1)
         self.aba_rc_res.setWidget(w)
-        self._rc_res_chave = chave
+
+    def _rc_troca_cenario(self, c):
+        self._rc_cen = c
+        self._rc_desenha_resultado()
 
     def _atualiza_m2(self):
         if not hasattr(self, "passos2"):

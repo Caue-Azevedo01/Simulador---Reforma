@@ -1,8 +1,9 @@
-"""Apresentação do resultado consolidado (módulo 1 + módulo 2) em PowerPoint, na identidade visual BMS.
+"""Apresentação do módulo 2 em PowerPoint (identidade visual BMS): DRE consolidada do cliente com a reforma tributária.
 
-Capa, resumo executivo, trajetória do lucro líquido, de onde vem a variação (operação x despesas), DRE consolidada,
-efeito por grupo de despesa, principais tratamentos, contas a identificar com o cliente e premissas. Os números vêm de
-`resultado_completo.montar` (o mesmo cálculo do Excel do resultado completo); o deck do módulo 1 não muda.
+Foco: categorizar as contas da ECD, mostrar o crédito adicional de IBS/CBS sobre as outras despesas e o débito sobre as outras
+receitas, e levar tudo a uma DRE única (operação + outras despesas e receitas) ano a ano, nos dois cenários de receita
+(A · receita bruta estática; B · receita líquida estática), com indicadores e a explicação do que gera cada impacto.
+Os números vêm de `resultado_completo.montar` – os mesmos do Excel (que traz o cálculo em fórmulas).
 """
 from __future__ import annotations
 
@@ -14,10 +15,21 @@ from pptx.dml.color import RGBColor
 from pptx.enum.chart import XL_CHART_TYPE, XL_TICK_LABEL_POSITION
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 
-from .apresentacao import (CAPA, GOLD, LOGO_COR, GREEN, INK, LIGHT, MESES, MUTED, NAVY, NAVY_L, RED, WHITE, Deck, br, curto, mi, pp)
+from .apresentacao import CAPA, GOLD, GREEN, LIGHT, LOGO_COR, MESES, MUTED, NAVY, NAVY_L, RED, WHITE, Deck, br, curto, pp
 from .config import Configuracao
 from .despesas import A_IDENTIFICAR, GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, resumo_vinculo, tratamentos
+from .dre_consolidada import CENARIOS
 from .resultado_completo import contas_a_identificar, montar
+
+
+def _corta(texto, n: int) -> str:
+    t = str(texto or "").strip()
+    return t if len(t) <= n else t[:n - 1].rsplit(" ", 1)[0].rstrip(" –-,;(") + "…"
+
+
+def _m(v: float) -> str:
+    """R$ milhões com 1 casa, sinal de menos tipográfico."""
+    return ("−" if v < -0.05e6 else "") + br(abs(v) / 1e6, 1)
 
 
 def _capa(d: Deck, cliente: str, base: str) -> None:
@@ -29,7 +41,8 @@ def _capa(d: Deck, cliente: str, base: str) -> None:
     d.logo(s, LOGO_COR, 5.365, 1.54, 2.6)
     d.box(s, 5.92, 3.3, 1.5, 0.03, GOLD, radius=False)
     d.tb(s, 0.8, 3.6, 11.73, 0.5, "SIMULAÇÃO DA REFORMA TRIBUTÁRIA DO CONSUMO:", size=22, bold=True, color=GOLD, align=PP_ALIGN.CENTER)
-    d.tb(s, 0.8, 4.15, 11.73, 0.7, "Resultado consolidado até o lucro líquido", size=32, bold=True, color=WHITE, align=PP_ALIGN.CENTER)
+    d.tb(s, 0.8, 4.15, 11.73, 0.7, "DRE consolidada: crédito e débito de IBS/CBS até o lucro líquido", size=30, bold=True, color=WHITE,
+         align=PP_ALIGN.CENTER)
     d.tb(s, 0.8, 4.95, 11.73, 0.45, cliente.upper(), size=17, bold=True, color=NAVY_L, align=PP_ALIGN.CENTER)
     pill = d.box(s, 3.67, 5.55, 6.0, 0.45, CAPA, line=GOLD); pill.adjustments[0] = 0.5
     d.tb(s, 3.67, 5.55, 6.0, 0.45, "SIMULAÇÃO SUJEITA À VALIDAÇÃO DE PREMISSAS", size=13, bold=True, color=GOLD, align=PP_ALIGN.CENTER,
@@ -38,184 +51,243 @@ def _capa(d: Deck, cliente: str, base: str) -> None:
          color=RGBColor(0xC9, 0xD3, 0xE3), align=PP_ALIGN.CENTER)
 
 
-def _corta(texto, n: int) -> str:
-    t = str(texto or "").strip()
-    return t if len(t) <= n else t[:n - 1].rsplit(" ", 1)[0].rstrip(" –-,;(") + "…"
+def _esquerda(tb_, col: int, n: int) -> None:
+    for i in range(n):
+        tb_.cell(i, col).text_frame.paragraphs[0].alignment = PP_ALIGN.LEFT
 
 
-def _linha(dre: pd.DataFrame, inicio: str) -> pd.Series:
-    return dre.loc[dre["linha"].str.startswith(inicio)].iloc[0]
+def _slide_dre(d: Deck, R: dict, cen: str, anos_mostra: list[int], titulo: str, com_expl: bool = True) -> None:
+    dre = R[cen]["dre"]
+    s = d.slide("DRE consolidada", titulo, f"Cenário {cen} – {CENARIOS[cen]}. R$ milhões. ECD de {R['anos'][0]} = cenário atual.")
+    linhas, dest = [], []
+    for x in dre.itertuples():
+        rot = ("   " if x.nivel == 2 else "") + _corta(x.linha.replace("(=) ", "= ").replace("(−) ", "− "), 44)
+        lin = [rot] + [_m(float(dre.at[x.Index, a])) for a in anos_mostra]
+        if com_expl:
+            lin.append(_corta(x.explicacao, 100) or " ")
+        linhas.append(lin); dest.append(x.tipo == "subtotal")
+    n = len(linhas)
+    wn = 1.05 if com_expl else 1.45
+    larg = [3.2] + [wn] * len(anos_mostra)
+    if com_expl:
+        larg.append(12.1 - sum(larg))
+    else:
+        larg[0] = 12.1 - wn * len(anos_mostra)
+    cab = ["Linha"] + [str(a) for a in anos_mostra] + (["O que gera o impacto"] if com_expl else [])
+    tb_ = d.tabela(s, 0.6, 1.74, 12.1, min(0.172 * (n + 1), 5.2), cab, linhas, larg, size=8, destaque=lambda i: dest[i],
+                   cores=lambda i, j: MUTED if com_expl and j == len(cab) - 1 else None)
+    if com_expl:
+        _esquerda(tb_, len(cab) - 1, n + 1)
+    from pptx.util import Inches
+    for i, row in enumerate(tb_.rows):            # linhas finas: a DRE inteira cabe no slide
+        row.height = Inches(0.172)
+        for c in row.cells:
+            c.margin_top = c.margin_bottom = Inches(0.01)
 
 
 def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = None, cliente: str = "",
                         modelo: str = "resumido") -> Path:
-    """modelo = "resumido" (anos-chave: ano-base, 2027 e regime pleno) ou "completo" (acrescenta a DRE e o efeito por grupo em
-    todos os anos, todos os tratamentos e a lista inteira de contas a identificar)."""
+    """modelo = "resumido" (anos-chave: ano-base, 2027 e regime pleno) ou "completo" (acrescenta a DRE e os indicadores de todos os
+    anos nos dois cenários e a lista inteira de contas a identificar)."""
     cfg = cfg or Configuracao(); destino = Path(destino)
     COMPLETO = modelo == "completo"
-    r = montar(pasta, cfg)
-    cl, calc, dre, anos = r["cl"], r["calc"], r["dre"], r["anos"]
+    R = montar(pasta, cfg)
+    cl, calc, anos = R["cl"], R["calc"], R["anos"]
     a0, a1 = anos[0], anos[-1]
     F = int(cfg.gerais_num("ano_comparacao", 2027))
     F = F if F in anos else anos[min(2, len(anos) - 1)]
     A3 = list(dict.fromkeys([a0, F, a1]))
     trat = tratamentos(cfg)
     rv = resumo_vinculo(cl)
-    ll, ml = _linha(dre, "(=) Lucro líquido"), _linha(dre, "Margem líquida")
-    lb, rai = _linha(dre, "(=) Lucro bruto"), _linha(dre, "(=) Resultado antes")
-    v_op, v_dp = _linha(dre, "   da qual: operação"), _linha(dre, "   da qual: despesas")
-    cred = _linha(dre, "Memória: créditos")
-    v = lambda lin, a: float(lin[str(a)])
-    d = Deck(f"{cliente} · Resultado consolidado da reforma tributária (operação + despesas) · BMS Consultoria Tributária".strip(" ·"))
-
+    IA, IB = R["A"]["indicadores"].set_index("indicador"), R["B"]["indicadores"].set_index("indicador")
+    APA, APB = R["A"]["apuracao"], R["B"]["apuracao"]
+    d = Deck(f"{cliente} · DRE consolidada com a reforma tributária (operação + outras despesas e receitas) · BMS Consultoria Tributária".strip(" ·"))
     _capa(d, cliente, f"ECD {a0} e simulação da operação")
 
-    # ---- resumo executivo
-    s = d.slide("Resumo executivo", f"Lucro líquido de {a0} a {a1}: operação e despesas com a reforma",
-                "Valores anuais em R$. Operação = vendas e compras simuladas (módulo 1); despesas e outras receitas = contas da ECD (módulo 2).")
-    w = 12.1 / len(A3)
-    for k, a in enumerate(A3):
-        txt = f"Lucro líquido {a} · margem líquida {pp(v(ml, a))}"
-        if a != a0:
-            dv = v(ll, a) - v(ll, a0)
-            txt += f"\n{'+' if dv >= 0 else '−'}{mi(abs(dv))} frente a {a0}"
-        d.cartao(s, 0.6 + k * w, 1.95, w - 0.2, 1.5, mi(v(ll, a)), txt, cor=NAVY if a == a0 else (GREEN if v(ll, a) >= v(ll, a0) else RED))
-    linhas = []
-    for a in [x for x in A3 if x != a0]:
-        linhas.append([str(a), mi(v(v_op, a)), mi(v(v_dp, a)), mi(v(ll, a) - v(ll, a0)), mi(v(cred, a))])
-    d.tabela(s, 0.6, 3.75, 12.1, 0.4 * (len(linhas) + 1),
-             ["Ano", "Variação – operação (após IR/CSLL)", "Variação – despesas e outras receitas (após IR/CSLL)", f"Variação do lucro líquido x {a0}",
-              "Créditos de CBS/IBS sobre despesas"], linhas, [1.4, 2.7, 3.2, 2.5, 2.3], size=12)
-    pior = min((a for a in anos if a != a0), key=lambda a: v(ll, a)) if len(anos) > 1 else a0
-    d.leitura(s, 3.95 + 0.4 * (len(linhas) + 1),
-              f"o lucro líquido parte de {mi(v(ll, a0))} em {a0}; o menor valor da transição é em {pior} ({mi(v(ll, pior))}) e, no regime pleno "
-              f"({a1}), fica em {mi(v(ll, a1))}. Nas despesas, o crédito amplo de CBS/IBS (energia, serviços, materiais, aluguel) "
-              f"{'compensa parte' if v(v_dp, a1) > 0 else 'não compensa'} do efeito da operação.")
+    # ---- 1. como lemos
+    s = d.slide("Metodologia", "Como chegamos à DRE com a reforma",
+                "Três passos sobre a contabilidade do cliente (ECD) e a simulação das vendas e compras (módulo 1).")
+    passos = [("1", "Categorizar as contas da ECD",
+               f"Cada uma das {rv['contas']} contas de resultado de {a0} recebe um tratamento de IBS/CBS: operação (vendas e CMV), despesa que "
+               "gera crédito, despesa sem crédito, outra receita que gera débito, ICMS que acaba ou sem efeito."),
+              ("2", "Calcular o crédito e o débito adicional",
+               "Despesas: o fornecedor mantém o preço líquido e passa a cobrar IBS/CBS, que a empresa credita conforme a regra da LC 214/2025 "
+               "(hoje, só parte das despesas gera crédito de PIS/COFINS). Outras receitas: débito de IBS/CBS por fora."),
+              ("3", "Montar a DRE ano a ano, em dois cenários",
+               f"Operação (módulo 1) + outras despesas e receitas até o lucro líquido, de {a0} a {a1}. A · receita bruta estática "
+               "(preço ao consumidor mantido). B · receita líquida estática (a receita bruta se ajusta para manter a líquida).")]
+    for k, (n_, t_, x_) in enumerate(passos):
+        y = 1.9 + k * 1.6
+        d.circ(s, 0.7, y + 0.1, 0.7, NAVY, n_, 20)
+        d.tb(s, 1.6, y, 10.8, 0.4, t_, size=17, bold=True, color=NAVY)
+        d.tb(s, 1.6, y + 0.42, 10.8, 1.1, x_, size=13)
 
-    # ---- trajetória
-    s = d.slide("Trajetória", f"Lucro líquido e margem líquida por ano ({a0}–{a1})", "R$ milhões por ano.")
-    ch = d.grafico(s, XL_CHART_TYPE.COLUMN_CLUSTERED, 0.6, 1.85, 12.1, 3.6, [str(a) for a in anos],
-                   {"Lucro líquido (R$ mi)": [v(ll, a) / 1e6 for a in anos]}, fmt="#,##0.0", legenda=False)
-    linhas = [[str(a), mi(v(lb, a)), mi(v(rai, a)), mi(v(ll, a)), pp(v(ml, a))] for a in anos]
-    d.tabela(s, 0.6, 5.55, 12.1, 1.3, ["Ano", "Lucro bruto", "Resultado antes do IR/CSLL", "Lucro líquido", "Margem líquida"],
-             [l_ for l_ in linhas if int(l_[0]) in A3], [1.6, 2.6, 3.3, 2.6, 2.0], size=11)
+    # ---- 2. categorização
+    s = d.slide("Categorização", f"Contas de resultado da ECD de {a0} por efeito de IBS/CBS",
+                "Valor contábil do ano-base (R$ milhões). Despesas em negativo, receitas em positivo.")
+    cr = trat["creditavel"]
+    cat = pd.Series("Sem efeito de IBS/CBS", index=cl.index)
+    cat[cl["tipo"] == "operacao"] = "Operação – vendas, tributos e CMV (módulo 1)"
+    cat[(cl["tipo"] == "despesa") & (cl["tratamento"].map(cr) > 0)] = "Despesa que gera crédito de IBS/CBS"
+    cat[(cl["tipo"] == "despesa") & (cl["tratamento"].map(cr) <= 0)] = "Despesa sem crédito (uso e consumo pessoal)"
+    cat[cl["tipo"] == "receita"] = "Outra receita que gera débito de IBS/CBS"
+    cat[cl["tipo"] == "icms_custo"] = "ICMS não recuperável (acaba com o ICMS)"
+    cat[cl["tratamento"] == A_IDENTIFICAR] = "A identificar com a empresa"
+    cat[cl["tipo"] == "fora"] = "Compensação (fora do resultado)"
+    cat[cl["grupo_dre"] == GRUPO_IR] = "IR e CSLL"
+    ordem = ["Operação – vendas, tributos e CMV (módulo 1)", "Despesa que gera crédito de IBS/CBS", "Despesa sem crédito (uso e consumo pessoal)",
+             "Outra receita que gera débito de IBS/CBS", "ICMS não recuperável (acaba com o ICMS)", "Sem efeito de IBS/CBS", "IR e CSLL",
+             "A identificar com a empresa", "Compensação (fora do resultado)"]
+    g = cl.groupby(cat)["valor"].agg(["count", "sum"]).reindex(ordem).dropna()
+    linhas = [[k, str(int(r_["count"])), _m(r_["sum"])] for k, r_ in g.iterrows()]
+    d.tabela(s, 0.6, 1.8, 7.4, 0.36 * (len(linhas) + 1), ["Categoria", "Contas", "Valor (R$ mi)"], linhas, [5.0, 0.9, 1.5], size=11,
+             destaque=lambda i: linhas[i][0].startswith("Despesa que gera") or linhas[i][0].startswith("Outra receita"))
+    cred_base = float(-cl.loc[cat == "Despesa que gera crédito de IBS/CBS", "valor"].sum())
+    d.box(s, 8.3, 1.8, 4.4, 4.6, LIGHT)
+    d.tb(s, 8.5, 1.9, 4.0, 4.4, [[("O que olhar", {"bold": True, "color": NAVY, "size": 15})],
+                                 [(f"R$ {_m(cred_base)} mi", {"bold": True, "color": GREEN, "size": 22})],
+                                 [("de despesas passam a gerar crédito de IBS/CBS – energia, serviços de terceiros, materiais, fretes, "
+                                   "aluguel de PJ, tarifas e depreciação dos bens.", {})],
+                                 [("Folha, tributos, provisões e resultado financeiro não são aquisição de bem ou serviço: ficam sem efeito.", {})],
+                                 [(f"Vínculo automático com confiança média de {pp(rv['confianca_media'], 0)}; {rv['revisadas']} contas revisadas "
+                                   "manualmente.", {"color": MUTED, "size": 11})]], size=12)
 
-    # ---- de onde vem a variação
-    s = d.slide("Composição", f"De onde vem a variação do lucro líquido frente a {a0}",
-                "Após IR/CSLL. Operação = margem de vendas e compras (módulo 1); despesas = contas da ECD ajustadas (módulo 2).")
-    an = [a for a in anos if a != a0]
-    ch = d.grafico(s, XL_CHART_TYPE.COLUMN_CLUSTERED, 0.6, 1.85, 12.1, 4.3, [str(a) for a in an],
-              {"Operação (vendas e compras)": [v(v_op, a) / 1e6 for a in an], "Despesas e outras receitas": [v(v_dp, a) / 1e6 for a in an]},
-              fmt="#,##0.0", cores=[NAVY, GOLD])
-    ch.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW       # anos embaixo, fora das barras negativas
-    d.leitura(s, 6.3, f"em {F}, a operação responde por {mi(v(v_op, F))} e as despesas por {mi(v(v_dp, F))}; em {a1}, "
-                      f"{mi(v(v_op, a1))} e {mi(v(v_dp, a1))}. Valores em R$ milhões no gráfico.")
-
-    # ---- DRE consolidada
-    s = d.slide("DRE consolidada", f"Do lucro bruto ao lucro líquido – {', '.join(str(a) for a in A3)}", "R$ por ano.")
-    sel = dre[~dre["tipo"].isin(["memoria"])]
-    sel = sel[~sel["linha"].str.startswith(("Variação", "   da qual"))]
-    linhas, dest = [], []
-    for _, x in sel.iterrows():
-        rot = curto(x["linha"].replace("(+/−) ", "").replace("(=) ", "= ").replace("(−) ", "− "), 62)
-        linhas.append([("   " if x["nivel"] == 2 else "") + rot] +
-                      [pp(float(x[str(a)])) if x["tipo"] == "pct" else mi(float(x[str(a)])) for a in A3])
-        dest.append(x["tipo"] == "subtotal")
-    n = len(linhas)
-    d.tabela(s, 0.6, 1.8, 12.1, min(0.25 * (n + 1), 5.1), ["Linha"] + [str(a) for a in A3], linhas,
-             [12.1 - 2.2 * len(A3)] + [2.2] * len(A3), size=9 if n > 18 else 10, destaque=lambda i: dest[i])
-    if COMPLETO:
-        for bloco in [anos[i:i + 5] for i in range(0, len(anos), 5)]:
-            s = d.slide("DRE consolidada", f"DRE consolidada ano a ano – {bloco[0]} a {bloco[-1]}", "R$ por ano.")
-            lin_ = [[l_[0]] + [pp(float(x[str(a)])) if x["tipo"] == "pct" else mi(float(x[str(a)])) for a in bloco]
-                    for l_, (_, x) in zip(linhas, sel.iterrows())]
-            d.tabela(s, 0.6, 1.8, 12.1, min(0.25 * (n + 1), 5.1), ["Linha"] + [str(a) for a in bloco], lin_,
-                     [12.1 - 1.55 * len(bloco)] + [1.55] * len(bloco), size=9 if n > 18 else 10, destaque=lambda i: dest[i])
-
-    # ---- efeito por grupo
-    s = d.slide("Despesas", f"Efeito da reforma por grupo de despesa – {F} e {a1} frente a {a0}",
-                "Positivo = melhora o resultado (crédito de CBS/IBS, fim do ICMS não recuperável); negativo = piora.")
+    # ---- 3. crédito sobre despesas
     fora = [GRUPO_IR, GRUPO_FORA, GRUPO_OPERACAO]
-    ef = calc[~calc["grupo_dre"].isin(fora)].pivot_table(index="grupo_dre", columns="ano", values="efeito", aggfunc="sum").fillna(0.0)
-    base = cl[~cl["grupo_dre"].isin(fora)].groupby("grupo_dre")["valor"].sum()
-    ordem = [g for g in ORDEM_GRUPOS if g in ef.index] + [g for g in ef.index if g not in ORDEM_GRUPOS]
-    linhas = [[g, mi(float(base.get(g, 0))), mi(float(ef.loc[g, F])), mi(float(ef.loc[g, a1]))] for g in ordem]
-    linhas.append(["Total", mi(float(base.reindex(ordem).sum())), mi(float(ef[F].sum())), mi(float(ef[a1].sum()))])
-    cor = lambda i, j: (RED if linhas[i][j].startswith("−") else GREEN) if j >= 2 else None
-    d.tabela(s, 0.6, 1.8, 12.1, 0.3 * (len(linhas) + 1), ["Grupo da DRE", f"Valor contábil {a0}", f"Efeito {F}", f"Efeito {a1}"], linhas,
-             [5.5, 2.2, 2.2, 2.2], size=11, destaque=lambda i: i == len(linhas) - 1, cores=cor)
-    if COMPLETO:
-        an_ = [a for a in anos if a != a0]
-        for bloco in [an_[i:i + 4] for i in range(0, len(an_), 4)]:
-            s = d.slide("Despesas", f"Efeito por grupo de despesa ano a ano – {bloco[0]} a {bloco[-1]}", f"Variação frente a {a0}, em R$.")
-            lin_ = [[g, mi(float(base.get(g, 0)))] + [mi(float(ef.loc[g, a])) for a in bloco] for g in ordem]
-            lin_.append(["Total", mi(float(base.reindex(ordem).sum()))] + [mi(float(ef[a].sum())) for a in bloco])
-            d.tabela(s, 0.6, 1.8, 12.1, 0.3 * (len(lin_) + 1), ["Grupo da DRE", f"Valor contábil {a0}"] + [f"Efeito {a}" for a in bloco], lin_,
-                     [4.1, 2.0] + [6.0 / len(bloco)] * len(bloco), size=11, destaque=lambda i, k=len(lin_): i == k - 1,
-                     cores=lambda i, j, L=lin_: (RED if L[i][j].startswith("−") else GREEN) if j >= 2 else None)
+    de = calc[(calc["tipo"] == "despesa") & ~calc["grupo_dre"].isin(fora)]
+    pv = de.pivot_table(index="grupo_dre", columns="ano", values="cred_ibs_cbs", aggfunc="sum").fillna(0.0)
+    hoje = de[de["ano"] == a0].groupby("grupo_dre")["cred_pc_hoje"].sum()
+    base_g = de[de["ano"] == a0].groupby("grupo_dre")["valor"].sum()
+    grupos = [x for x in ORDEM_GRUPOS if x in pv.index] + [x for x in pv.index if x not in ORDEM_GRUPOS]
+    s = d.slide("Crédito sobre despesas", "Crédito adicional de IBS/CBS sobre as outras despesas",
+                "R$ milhões. Crédito adicional = IBS/CBS creditado − crédito de PIS/COFINS que a despesa já gera hoje (acaba em 2027).")
+    linhas = [[x, _m(float(base_g.get(x, 0))), _m(float(hoje.get(x, 0))), _m(float(pv.at[x, F])), _m(float(pv.at[x, a1])),
+               _m(float(pv.at[x, a1]) - float(hoje.get(x, 0)))] for x in grupos]
+    linhas.append(["Total", _m(float(base_g.sum())), _m(float(hoje.sum())), _m(float(pv[F].sum())), _m(float(pv[a1].sum())),
+                   _m(float(pv[a1].sum() - hoje.sum()))])
+    d.tabela(s, 0.6, 1.8, 12.1, 0.31 * (len(linhas) + 1),
+             ["Grupo da DRE", f"Despesa {a0}", "Crédito PIS/COFINS hoje", f"Crédito IBS/CBS {F}", f"Crédito IBS/CBS {a1}", f"Adicional {a1}"],
+             linhas, [4.1, 1.6, 1.6, 1.6, 1.6, 1.6], size=11, destaque=lambda i: i == len(linhas) - 1,
+             cores=lambda i, j: (GREEN if not linhas[i][j].startswith("−") else RED) if j == 5 else None)
+    top = de[de["ano"] == a1].groupby("tratamento")["cred_ibs_cbs"].sum().sort_values(ascending=False).head(3)
+    d.leitura(s, 2.0 + 0.31 * (len(linhas) + 1),
+              "o crédito vem da regra de crédito amplo da LC 214/2025 (art. 47): o que é adquirido de contribuinte e usado na atividade "
+              f"gera crédito, exceto uso e consumo pessoal. Maiores fontes em {a1}: " +
+              ", ".join(f"{_corta(trat.loc[k, 'descricao'].split(':')[0], 40).lower()} (R$ {_m(v)} mi)" for k, v in top.items()) +
+              f". Em {F} o crédito é só da CBS (IBS de 0,1%); cresce com o IBS de 2029 a 2033.", rotulo="O que gera: ")
 
-    # ---- principais tratamentos
-    s = d.slide("Despesas", f"Principais tratamentos de IBS/CBS – efeito em {a1}", "Os 12 tratamentos de maior efeito (em valor absoluto).")
-    tt = calc[~calc["grupo_dre"].isin(fora)].pivot_table(index="tratamento", columns="ano", values="efeito", aggfunc="sum").fillna(0.0)
-    bt = cl[~cl["grupo_dre"].isin(fora)].groupby("tratamento")["valor"].sum()
-    top = tt[a1].abs().sort_values(ascending=False).index[:12]
-    linhas = [[x, _corta(trat.loc[x, "descricao"].split(":")[0], 80), mi(float(bt.get(x, 0))), mi(float(tt.loc[x, a1]))] for x in top]
-    tb_ = d.tabela(s, 0.6, 1.8, 12.1, 0.36 * (len(linhas) + 1), ["Tratamento", "O que é", f"Valor contábil {a0}", f"Efeito {a1}"], linhas,
-                   [2.2, 6.3, 1.8, 1.8], size=10,
-                   cores=lambda i, j: (RED if linhas[i][j].startswith("−") else GREEN) if j == 3 else None)
-    for i in range(len(linhas) + 1):
-        tb_.cell(i, 1).text_frame.paragraphs[0].alignment = PP_ALIGN.LEFT
-    if COMPLETO:
-        todos = list(tt[a1].abs().sort_values(ascending=False).index)
-        for k in range(0, len(todos), 13):
-            pg = todos[k:k + 13]
-            s = d.slide("Despesas", f"Todos os tratamentos de IBS/CBS ({k // 13 + 1}/{(len(todos) - 1) // 13 + 1})",
-                        f"Efeito em {F} e {a1} frente a {a0}.")
-            lin_ = [[x, _corta(trat.loc[x, "descricao"].split(":")[0], 62), mi(float(bt.get(x, 0))), mi(float(tt.loc[x, F])),
-                     mi(float(tt.loc[x, a1]))] for x in pg]
-            tb_ = d.tabela(s, 0.6, 1.8, 12.1, 0.36 * (len(lin_) + 1), ["Tratamento", "O que é", f"Valor contábil {a0}", f"Efeito {F}", f"Efeito {a1}"],
-                           lin_, [2.2, 4.9, 1.7, 1.65, 1.65], size=10,
-                           cores=lambda i, j, L=lin_: (RED if L[i][j].startswith("−") else GREEN) if j >= 3 else None)
-            for i in range(len(lin_) + 1):
-                tb_.cell(i, 1).text_frame.paragraphs[0].alignment = PP_ALIGN.LEFT
+    # ---- 4. débito sobre outras receitas
+    rc = calc[calc["tipo"] == "receita"]
+    s = d.slide("Débito sobre outras receitas", "Débito de IBS/CBS sobre as outras receitas",
+                "R$ milhões. A · o cliente paga o mesmo valor (a receita líquida cai); B · a receita líquida é mantida (o cliente paga o IBS/CBS).")
+    if rc.empty:
+        d.tb(s, 0.6, 2.0, 12.1, 1.0, "Não há outras receitas tributáveis no ano-base.", size=16, color=MUTED)
+    else:
+        pr = rc.pivot_table(index="tratamento", columns="ano", values=["valor", "deb_A", "deb_B", "efeito_A"], aggfunc="sum").fillna(0.0)
+        linhas = [[_corta(trat.loc[k, "descricao"].split(":")[0], 48), _m(pr.at[k, ("valor", a0)]), _m(pr.at[k, ("deb_A", a1)]),
+                   _m(pr.at[k, ("efeito_A", a1)]), _m(pr.at[k, ("deb_B", a1)])] for k in pr.index]
+        linhas.append(["Total", _m(rc[rc["ano"] == a0]["valor"].sum()), _m(APA.at[a1, "deb_ibs_cbs_outras"]),
+                       _m(rc[rc["ano"] == a1]["efeito_A"].sum()), _m(APB.at[a1, "deb_ibs_cbs_outras"])])
+        tb_ = d.tabela(s, 0.6, 1.8, 12.1, 0.36 * (len(linhas) + 1),
+                       ["Receita", f"Valor {a0}", f"A · débito {a1}", f"A · efeito no resultado {a1}", f"B · débito {a1}"], linhas,
+                       [5.3, 1.6, 1.7, 1.8, 1.7], size=11, destaque=lambda i: i == len(linhas) - 1)
+        _esquerda(tb_, 0, len(linhas) + 1)
+        d.leitura(s, 2.0 + 0.36 * (len(linhas) + 1),
+                  "receitas de serviços, aluguéis, verbas e vendas de sucata e de imobilizado passam a ter IBS/CBS por fora. Hoje elas já "
+                  "pagam PIS/COFINS (e ISS); a diferença de alíquota é o efeito no resultado do cenário A. No B, o valor cobrado sobe e o "
+                  "resultado não muda.", rotulo="O que gera: ")
 
-    # ---- contas a identificar
+    # ---- 5. apuração
+    s = d.slide("Apuração", "Tributos sobre o consumo a recolher, ano a ano (cenário A)",
+                "R$ milhões. Operação na escala contábil + crédito sobre outras despesas e débito sobre outras receitas.")
+    rot = [("Débitos de CBS + IBS sobre vendas", "deb_ibs_cbs_vendas", 1), ("+ Débitos de CBS + IBS sobre outras receitas", "deb_ibs_cbs_outras", 1),
+           ("− Créditos de CBS + IBS nas compras", "cred_ibs_cbs_compras", -1), ("− Créditos de CBS + IBS sobre outras despesas", "cred_ibs_cbs_despesas", -1),
+           ("= CBS + IBS a recolher", "ibs_cbs_recolher", 1), ("= ICMS + PIS/COFINS a recolher", "atual_recolher", 1),
+           ("= Total a recolher", "total_recolher", 1)]
+    linhas = [[r_] + [_m(sg * float(APA.at[a, k])) for a in anos] for r_, k, sg in rot]
+    linhas.append(["Carga sobre o consumo (% da receita bruta)"] + [pp(IA.at["Carga sobre o consumo (% da receita bruta)", a]) for a in anos])
+    d.tabela(s, 0.6, 1.8, 12.1, 0.36 * (len(linhas) + 1), ["Linha"] + [str(a) for a in anos], linhas,
+             [3.95] + [8.15 / len(anos)] * len(anos), size=10, destaque=lambda i: linhas[i][0].startswith("="))
+    d.leitura(s, 2.0 + 0.36 * (len(linhas) + 1),
+              f"o crédito de IBS/CBS sobre outras despesas reduz o tributo a recolher em R$ {_m(APA.at[F, 'cred_ibs_cbs_despesas'])} mi em {F} e "
+              f"R$ {_m(APA.at[a1, 'cred_ibs_cbs_despesas'])} mi em {a1} – efeito que hoje não existe, salvo o crédito de PIS/COFINS de "
+              f"R$ {_m(APA.at[a0, 'cred_pc_despesas_hoje'])} mi/ano em energia, aluguel e locações.", rotulo="O que gera: ")
+
+    # ---- 6/7. DRE nos dois cenários
+    for cen in ("A", "B"):
+        _slide_dre(d, R, cen, A3, f"DRE do cliente com a reforma – cenário {cen}")
+        if COMPLETO:
+            for bloco in [anos[i:i + 5] for i in range(0, len(anos), 5)]:
+                _slide_dre(d, R, cen, bloco, f"DRE ano a ano – cenário {cen} ({bloco[0]} a {bloco[-1]})", com_expl=False)
+
+    # ---- 8. indicadores A x B
+    s = d.slide("Indicadores", f"Indicadores do impacto – cenário A x cenário B ({', '.join(map(str, A3))})",
+                "Margens sobre a receita líquida de vendas; carga sobre a receita bruta. Valores em R$ milhões.")
+    sel = ["Reajuste da receita bruta frente ao ano-base", "Margem bruta (% da receita líquida)", "EBITDA", "Margem EBITDA (% da receita líquida)",
+           "Margem operacional – EBIT (% da receita líquida)", "Lucro líquido", "Margem líquida (% da receita líquida)",
+           "Variação do lucro líquido frente ao ano-base", "Crédito adicional líquido sobre despesas (IBS/CBS − PIS/COFINS de hoje)",
+           "Carga sobre o consumo (% da receita bruta)"]
+    fmt_ = lambda I, n_, a: pp(I.at[n_, a]) if I.at[n_, "formato"] == "pct" else _m(I.at[n_, a])
+    a_ = [a for a in A3 if a != a0]
+    linhas = [[_corta(n_, 52), fmt_(IA, n_, a0)] + [fmt_(IA, n_, a) for a in a_] + [fmt_(IB, n_, a) for a in a_] for n_ in sel]
+    d.tabela(s, 0.6, 1.8, 12.1, 0.38 * (len(linhas) + 1),
+             ["Indicador", f"{a0} (atual)"] + [f"A · {a}" for a in a_] + [f"B · {a}" for a in a_], linhas,
+             [4.5] + [7.6 / (1 + 2 * len(a_))] * (1 + 2 * len(a_)), size=11)
+    rj = IB.at["Reajuste da receita bruta frente ao ano-base", a1]
+    d.leitura(s, 2.0 + 0.38 * (len(linhas) + 1),
+              f"sem repasse (A), o lucro líquido vai de R$ {_m(IA.at['Lucro líquido', a0])} mi para R$ {_m(IA.at['Lucro líquido', F])} mi em {F} e "
+              f"R$ {_m(IA.at['Lucro líquido', a1])} mi em {a1}. Mantendo a receita líquida (B), a receita bruta varia "
+              f"{('+' if rj >= 0 else '−') + pp(abs(rj))} em {a1} e o lucro líquido fica em R$ {_m(IB.at['Lucro líquido', a1])} mi – a diferença "
+              f"frente a {a0} vem das outras despesas e receitas (crédito de IBS/CBS).", rotulo="Leitura: ")
+    if COMPLETO:
+        for cen, I in (("A", IA), ("B", IB)):
+            s = d.slide("Indicadores", f"Indicadores ano a ano – cenário {cen}", CENARIOS[cen] + ". Valores em R$ milhões.")
+            linhas = [[_corta(n_, 60)] + [fmt_(I, n_, a) for a in anos] for n_ in I.index]
+            d.tabela(s, 0.6, 1.8, 12.1, 0.3 * (len(linhas) + 1), ["Indicador"] + [str(a) for a in anos], linhas,
+                     [3.95] + [8.15 / len(anos)] * len(anos), size=9)
+
+    # ---- 9. trajetória
+    s = d.slide("Trajetória", f"Lucro líquido por ano nos dois cenários ({a0}–{a1})", "R$ milhões.")
+    ch = d.grafico(s, XL_CHART_TYPE.COLUMN_CLUSTERED, 0.6, 1.85, 12.1, 4.3, [str(a) for a in anos],
+                   {"A · receita bruta estática": [IA.at["Lucro líquido", a] / 1e6 for a in anos],
+                    "B · receita líquida estática": [IB.at["Lucro líquido", a] / 1e6 for a in anos]}, fmt="#,##0.0", cores=[NAVY, GOLD])
+    ch.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW
+    d.leitura(s, 6.3, "a distância entre as barras é o efeito da troca de tributos sobre as vendas (módulo 1), que o preço absorve (A) ou "
+                      f"repassa (B); no B, o que fica acima de {a0} é o ganho das outras despesas e receitas.", rotulo="Leitura: ")
+
+    # ---- 10. contas a identificar
     ai = contas_a_identificar(cl)
     so_ai = ai[ai["tratamento"] == A_IDENTIFICAR]
     s = d.slide("Pendências", "Contas a identificar com a empresa",
-                "Mantidas no resultado pelo valor contábil, sem efeito de CBS/IBS, até a indicação da natureza (lista completa no Excel).")
+                "Mantidas no resultado pelo valor contábil, sem efeito de IBS/CBS, até a indicação da natureza (lista completa no Excel).")
     if so_ai.empty:
         d.tb(s, 0.6, 2.0, 12.1, 1.0, "Nenhuma conta marcada como “a identificar” nesta versão.", size=16, color=MUTED)
     else:
-        top = so_ai.head(14)
-        linhas = [[str(x.conta), curto(x.descricao, 48), curto(x.superiores, 50), mi(float(x.valor), 2)] for x in top.itertuples()]
-        d.tabela(s, 0.6, 1.8, 12.1, 0.33 * (len(linhas) + 1), ["Conta", "Descrição", "Contas superiores", f"Valor {a0}"], linhas,
-                 [1.6, 4.3, 4.4, 1.8], size=10)
-        d.leitura(s, 2.0 + 0.33 * (len(linhas) + 1),
-                  f"{len(so_ai)} conta(s), {mi(float(so_ai['valor'].abs().sum()))} em valor absoluto. Pedimos que indiquem do que se trata cada uma "
-                  "(coluna “Do que se trata?” da aba Contas a identificar do Excel) para concluir o tratamento.", rotulo="Próximo passo: ")
-        if COMPLETO and len(so_ai) > 14:
-            resto = so_ai.iloc[14:]
-            for k in range(0, len(resto), 16):
-                pg = resto.iloc[k:k + 16]
-                s = d.slide("Pendências", f"Contas a identificar – continuação ({k // 16 + 1}/{(len(resto) - 1) // 16 + 1})")
-                lin_ = [[str(x.conta), curto(x.descricao, 48), curto(x.superiores, 50), mi(float(x.valor), 2)] for x in pg.itertuples()]
-                d.tabela(s, 0.6, 1.6, 12.1, 0.31 * (len(lin_) + 1), ["Conta", "Descrição", "Contas superiores", f"Valor {a0}"], lin_,
-                         [1.6, 4.3, 4.4, 1.8], size=10)
+        n_pg = len(so_ai) if COMPLETO else 16
+        for k in range(0, min(len(so_ai), n_pg), 16):
+            if k:
+                s = d.slide("Pendências", "Contas a identificar – continuação")
+            pg = so_ai.iloc[k:k + 16]
+            linhas = [[str(x.conta), curto(x.descricao, 48), curto(x.superiores, 50), _m(float(x.valor))] for x in pg.itertuples()]
+            d.tabela(s, 0.6, 1.8, 12.1, 0.31 * (len(linhas) + 1), ["Conta", "Descrição", "Contas superiores", f"R$ mi {a0}"], linhas,
+                     [1.6, 4.3, 4.4, 1.8], size=10)
 
-    # ---- premissas
+    # ---- 11. premissas
     s = d.slide("Premissas", "Premissas do resultado consolidado")
     itens = [
-        f"Lucro bruto: contábil da ECD de {a0} + variação do lucro bruto simulada na operação (módulo 1), estendida proporcionalmente às vendas sem custo.",
-        "Despesas: o fornecedor mantém o preço líquido de tributos; o IBS/CBS cobrado gera crédito conforme o tratamento (crédito amplo, "
-        "uso e consumo pessoal sem crédito, regimes específicos).",
-        "Outras receitas e vendas: preço ao cliente mantido; volume e estrutura de despesas do ano-base constantes.",
+        f"DRE de {a0}: contas de resultado da ECD (cenário atual). Vendas, tributos sobre vendas e CMV de cada ano = valor contábil de {a0} × "
+        "variação da simulação das vendas e compras (módulo 1).",
+        f"Cenário A – receita bruta estática: preço ao consumidor mantido. Cenário B – receita líquida estática: receita bruta e tributos "
+        f"ajustados para manter a receita líquida de {a0}.",
+        "Despesas: o fornecedor mantém o preço líquido de tributos; o IBS/CBS cobrado gera crédito conforme o tratamento (crédito amplo, uso e "
+        "consumo pessoal sem crédito, regimes específicos). O crédito de PIS/COFINS de hoje acaba em 2027.",
+        "Outras receitas: débito de IBS/CBS por fora (A – valor cobrado mantido; B – receita líquida mantida).",
         f"IR e CSLL: contábil de {a0}; nos demais anos, {pp(cfg.gerais_num('aliquota_ir_csll', 0.34), 0)} sobre a variação do resultado.",
-        f"Vínculo das contas: {rv['contas']} contas de resultado, confiança média {pp(rv['confianca_media'], 0)} ponderada pelo valor; "
-        f"{rv['a_revisar']} ainda a revisar ({pp(rv['pct_a_revisar'])} do valor) e {rv['revisadas']} revisadas manualmente.",
-        "Alíquotas: cronograma da transição da LC 214/2025 (teste em 2026, CBS em 2027, IBS gradual de 2029 a 2032 e regime pleno em 2033).",
+        "Alíquotas: cronograma da LC 214/2025 (teste em 2026, CBS em 2027, IBS gradual de 2029 a 2032, regime pleno em 2033); volume e "
+        "estrutura de despesas do ano-base constantes.",
+        "O Excel que acompanha traz o cálculo conta a conta e ano a ano em fórmulas (abas Cálculo, Operação, DRE, Apuração e Indicadores).",
     ]
-    d.tb(s, 0.6, 1.8, 12.1, 5.0, [[("•  ", {"color": GOLD, "bold": True}), (t_, {})] for t_ in itens], size=14)
+    d.tb(s, 0.6, 1.8, 12.1, 5.0, [[("•  ", {"color": GOLD, "bold": True}), (t_, {})] for t_ in itens], size=13)
     d.encerramento()
     destino.parent.mkdir(parents=True, exist_ok=True)
     d.prs.save(str(destino))
