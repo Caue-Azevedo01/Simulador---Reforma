@@ -43,6 +43,7 @@ FUNDO, CARTAO, CARTAO_2, AZUL_CLARO, AZUL_LINHA = "#E9EEF5", "#F5F8FC", "#EEF3FA
 VERDE, VERMELHO, AMBAR = "#2E7D5B", "#BF4F4D", "#B7791F"
 LOGO_BRANCO = os.path.join(PASTA, "assets", "logo_bms_branco.png")
 ICONE = os.path.join(PASTA, "icone_simulador_bms.ico")
+CHECK_IMG = os.path.join(PASTA, "assets", "check_branco.png").replace("\\", "/")   # visto da caixa de seleção marcada
 # O Windows guarda o ícone em cache pelo caminho do arquivo e pelo APP_ID: ao trocar o ícone, use um nome de arquivo
 # novo e mude o sufixo do APP_ID, senão a barra de tarefas e o atalho continuam mostrando o antigo.
 APP_ID = "BMS.SimuladorReformaTributaria.qt1"
@@ -54,7 +55,7 @@ PASSOS_M2 = ("Operação (módulo 1)", "Balancete (ECD)", "Vínculo revisado", "
 
 QSS = f"""
 QMainWindow, QDialog {{ background: {FUNDO}; }}
-QWidget {{ font-family: 'Segoe UI'; font-size: 10pt; color: {TEXTO}; }}
+QWidget {{ font-family: 'Segoe UI', 'Segoe UI Symbol'; font-size: 10pt; color: {TEXTO}; }}
 QScrollArea {{ background: {FUNDO}; border: none; }}
 QScrollArea > QWidget > QWidget {{ background: {FUNDO}; }}
 QTabWidget > QStackedWidget > QWidget {{ background: {FUNDO}; }}
@@ -86,6 +87,7 @@ QPushButton#primario {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop
                         font-weight: 700; padding: 8px 20px; border-radius: 6px; }}
 QPushButton#primario:hover {{ background: {NAVY_2}; }}
 QPushButton#primario:disabled {{ background: #9AA6BD; }}
+QPushButton#na_celula {{ padding: 2px 10px; min-height: 0; }}
 QPushButton#perigo {{ background: #F8ECEC; color: {VERMELHO}; border: 1px solid #E3C4C3; font-weight: 600; }}
 QPushButton#perigo:hover {{ background: #F1DADA; border-color: {VERMELHO}; }}
 QTableWidget {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 8px; gridline-color: {AZUL_LINHA};
@@ -100,6 +102,9 @@ QLineEdit {{ background: #FAFCFF; border: 1px solid {BORDA}; border-radius: 6px;
 QLineEdit:focus {{ border-color: {NAVY_2}; }}
 QListWidget {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 8px; }}
 #cartao {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 10px; }}
+#faixa {{ background: {CARTAO_2}; border: 1px solid {BORDA}; border-radius: 8px; }}
+#faixa QLabel {{ background: transparent; }}
+#rotulo_faixa {{ font-weight: 700; color: {NAVY}; }}
 #secao {{ font-size: 12pt; font-weight: 700; color: {NAVY}; background: transparent; }}
 #kpi {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {CARTAO}, stop:1 {AZUL_CLARO}); border: 1px solid {BORDA};
         border-left: 4px solid {NAVY}; border-radius: 10px; }}
@@ -114,7 +119,10 @@ QComboBox {{ background: #FAFCFF; border: 1px solid {BORDA}; border-radius: 6px;
 QComboBox QAbstractItemView {{ background: {CARTAO}; selection-background-color: {AZUL_CLARO}; selection-color: {TEXTO}; }}
 QCheckBox {{ background: transparent; }}
 QTableWidget::indicator, QCheckBox::indicator {{ width: 15px; height: 15px; border: 1px solid #8A94A6; border-radius: 4px; background: #FAFCFF; }}
-QTableWidget::indicator:checked, QCheckBox::indicator:checked {{ background: {NAVY}; border-color: {NAVY}; }}
+QTableWidget::indicator:checked, QCheckBox::indicator:checked {{ background: {NAVY}; border-color: {NAVY}; image: url({CHECK_IMG}); }}
+QTableWidget::indicator:hover, QCheckBox::indicator:hover {{ border-color: {NAVY_2}; }}
+QCheckBox::indicator:disabled {{ background: {AZUL_LINHA}; border-color: {BORDA}; }}
+QCheckBox:disabled {{ color: #A0A7B4; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
 QScrollBar::handle:vertical {{ background: #C3CFE0; border-radius: 4px; min-height: 30px; }}
 QScrollBar::handle:vertical:hover {{ background: #9FB2CE; }}
@@ -1121,15 +1129,20 @@ class Painel(QMainWindow):
         s = QLabel("Abra no Excel, altere e salve (separador ;). O painel avisa que o resultado ficou desatualizado; processe de novo.")
         s.setObjectName("subtitulo"); lay.addWidget(s)
         tab = QTableWidget(len(PARAMETROS), 3)
-        tab.setHorizontalHeaderLabels(["Arquivo", "O que define", ""])
-        tab.verticalHeader().setVisible(False)
-        tab.setColumnWidth(0, 260); tab.setColumnWidth(1, 700)
+        tab.setHorizontalHeaderLabels(["Arquivo", "O que define", "Ação"])
+        tab.verticalHeader().setVisible(False); tab.verticalHeader().setDefaultSectionSize(40)
+        tab.setAlternatingRowColors(True); tab.setSelectionMode(QAbstractItemView.NoSelection)
+        hd = tab.horizontalHeader()
+        hd.setSectionResizeMode(0, QHeaderView.Interactive); tab.setColumnWidth(0, 260)
+        hd.setSectionResizeMode(1, QHeaderView.Stretch)
+        hd.setSectionResizeMode(2, QHeaderView.Fixed); tab.setColumnWidth(2, 110)
         for i, (arq, nome, desc) in enumerate(PARAMETROS):
             tab.setItem(i, 0, item_tab(nome, negrito=True)); tab.setItem(i, 1, item_tab(desc))
-            b = QPushButton("Abrir"); b.clicked.connect(lambda _=None, a=arq: self._abrir(os.path.join(PASTA, "config", a)))
-            tab.setCellWidget(i, 2, b)
-        tab.resizeRowsToContents()
-        lay.addWidget(tab); lay.addStretch(1)
+            b = QPushButton("Abrir"); b.setObjectName("na_celula"); b.clicked.connect(lambda _=None, a=arq: self._abrir(os.path.join(PASTA, "config", a)))
+            cx = QWidget(); cxl = QHBoxLayout(cx); cxl.setContentsMargins(10, 4, 10, 4); cxl.addWidget(b)
+            tab.setCellWidget(i, 2, cx)
+        lay.addSpacing(6)
+        lay.addWidget(tab, 1)
         return w
 
     def _aba_manual(self):
@@ -2050,11 +2063,25 @@ class Painel(QMainWindow):
         for ct in g:
             self.cb_outro.addItem(rotulo_cclasstrib(ct, g), ct)
         b_outro = QPushButton("Aplicar"); b_outro.clicked.connect(lambda: self._aprovar("outro"))
-        b_exc = QPushButton("🗑  Excluir da simulação"); b_exc.setObjectName("perigo"); b_exc.clicked.connect(self._excluir_marcados)
+        b_exc = QPushButton("Excluir da simulação"); b_exc.setObjectName("perigo"); b_exc.clicked.connect(self._excluir_marcados)
         b_exc.setToolTip("Tira os itens marcados da simulação (linhas indevidas, ex.: 'ISENTO'). Não apaga o banco: dá para restaurar.")
-        al.addWidget(self.lbl_marc); al.addWidget(self.ed_fund, 2); al.addWidget(b_ok); al.addWidget(b_sis); al.addWidget(b_pad)
-        al.addWidget(QLabel("ou")); al.addWidget(self.cb_outro, 1); al.addWidget(b_outro); al.addWidget(b_exc)
-        l.addLayout(al)
+        # faixa de ações em lote, em duas linhas (nada fica cortado em telas menores):
+        #   1) quais itens estão marcados + fundamento   2) como aprovar (e excluir, separado à direita)
+        lote = QFrame(); lote.setObjectName("faixa"); fl2 = QVBoxLayout(lote); fl2.setContentsMargins(12, 10, 12, 10); fl2.setSpacing(8)
+        self.lbl_marc.setMinimumWidth(170)
+        al.addWidget(self.lbl_marc); al.addWidget(self.ed_fund, 1)
+        fl2.addLayout(al)
+        al2 = QHBoxLayout(); al2.setSpacing(8)
+        rot = QLabel("Aprovar:"); rot.setObjectName("rotulo_faixa"); al2.addWidget(rot)
+        for b in (b_ok, b_sis, b_pad):
+            b.setMinimumWidth(b.sizeHint().width()); al2.addWidget(b)
+        ou = QLabel("ou outro cClassTrib:"); ou.setObjectName("subtitulo"); al2.addWidget(ou)
+        self.cb_outro.setMinimumWidth(220); al2.addWidget(self.cb_outro, 1)
+        b_outro.setMinimumWidth(b_outro.sizeHint().width()); al2.addWidget(b_outro)
+        al2.addSpacing(16)
+        b_exc.setMinimumWidth(b_exc.sizeHint().width()); al2.addWidget(b_exc)
+        fl2.addLayout(al2)
+        l.addWidget(lote)
         # pendentes / atualizar
         barra = QHBoxLayout()
         self.ck_auto = QCheckBox("Atualizar as análises logo depois de aprovar"); self.ck_auto.setChecked(getattr(self, "_auto_rev", True))
@@ -2564,7 +2591,7 @@ class Painel(QMainWindow):
         self.tab_rc = QTableWidget(0, 9)
         self.tab_rc.setHorizontalHeaderLabels(["Conta", "Descrição", "Contas superiores", "Valor ano-base (R$)", "Tratamento", "Grupo da DRE",
                                                "Confiança", "Origem", "Regra / observação"])
-        for j, wd in enumerate((105, 230, 260, 120, 190, 170, 75, 95, 360)):
+        for j, wd in enumerate((110, 230, 210, 160, 180, 180, 95, 110, 360)):
             self.tab_rc.setColumnWidth(j, wd)
         self.tab_rc.verticalHeader().setVisible(False); self.tab_rc.setAlternatingRowColors(True)
         self.tab_rc.setEditTriggers(QAbstractItemView.NoEditTriggers); self.tab_rc.horizontalHeader().setStretchLastSection(True)
