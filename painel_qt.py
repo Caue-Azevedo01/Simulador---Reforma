@@ -44,6 +44,7 @@ VERDE, VERMELHO, AMBAR = "#2E7D5B", "#BF4F4D", "#B7791F"
 LOGO_BRANCO = os.path.join(PASTA, "assets", "logo_bms_branco.png")
 ICONE = os.path.join(PASTA, "icone_simulador_bms.ico")
 CHECK_IMG = os.path.join(PASTA, "assets", "check_branco.png").replace("\\", "/")   # visto da caixa de seleção marcada
+SETA_IMG = os.path.join(PASTA, "assets", "seta_baixo.png").replace("\\", "/")      # seta das listas suspensas
 # O Windows guarda o ícone em cache pelo caminho do arquivo e pelo APP_ID: ao trocar o ícone, use um nome de arquivo
 # novo e mude o sufixo do APP_ID, senão a barra de tarefas e o atalho continuam mostrando o antigo.
 APP_ID = "BMS.SimuladorReformaTributaria.qt1"
@@ -68,7 +69,7 @@ QTabWidget > QStackedWidget > QWidget {{ background: {FUNDO}; }}
 #lateral QPushButton {{ background: rgba(255, 255, 255, 0.06); color: white; border: 1px solid #3B5BA0; padding: 6px; border-radius: 6px; }}
 #lateral QPushButton:hover {{ background: {NAVY_2}; }}
 #lateral QPushButton#modulo {{ text-align: left; padding: 0; border: none; border-left: 3px solid transparent; background: transparent;
-                              border-radius: 6px; margin-bottom: 2px; }}
+                              border-radius: 6px; margin-bottom: 2px; min-height: 52px; }}
 #lateral QPushButton#modulo:hover {{ background: rgba(255, 255, 255, 0.08); }}
 #lateral QPushButton#modulo:checked {{ background: {NAVY_2}; border-left: 3px solid {GOLD}; }}
 #lateral QLabel#mod_tit {{ font-weight: 700; font-size: 10pt; background: transparent; }}
@@ -88,13 +89,13 @@ QTabBar::tab {{ background: transparent; padding: 8px 18px; margin: 6px 2px 4px 
                border-radius: 14px; }}
 QTabBar::tab:hover {{ background: {AZUL_CLARO}; color: {NAVY}; }}
 QTabBar::tab:selected {{ background: {NAVY}; color: white; }}
-QPushButton {{ background: {CARTAO_2}; border: 1px solid {BORDA}; border-radius: 6px; padding: 6px 14px; }}
+QPushButton {{ background: {CARTAO_2}; border: 1px solid {BORDA}; border-radius: 6px; padding: 6px 14px; min-height: 18px; }}
 QPushButton:hover {{ background: {AZUL_CLARO}; border-color: {NAVY_2}; }}
 QPushButton:pressed {{ background: #D5E2F4; }}
 QPushButton:disabled {{ color: #A0A7B4; background: {AZUL_LINHA}; }}
 QPushButton#primario {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {NAVY_2}, stop:1 {NAVY}); color: white; border: none;
-                        font-weight: 700; padding: 8px 20px; border-radius: 6px; }}
-QPushButton#primario:hover {{ background: {NAVY_2}; }}
+                        font-weight: 700; padding: 6px 20px; border-radius: 6px; }}
+QPushButton#primario:pressed {{ background: {NAVY}; padding-top: 7px; padding-bottom: 5px; }}QPushButton#primario:hover {{ background: {NAVY_2}; }}
 QPushButton#primario:disabled {{ background: #9AA6BD; }}
 QPushButton#na_celula {{ padding: 2px 10px; min-height: 0; }}
 QPushButton#perigo {{ background: #F8ECEC; color: {VERMELHO}; border: 1px solid #E3C4C3; font-weight: 600; }}
@@ -107,7 +108,7 @@ QProgressBar {{ border: 1px solid {BORDA}; border-radius: 7px; background: {AZUL
 QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {GOLD}, stop:1 #F2B655); border-radius: 6px; }}
 QPlainTextEdit {{ background: {CARTAO_2}; border: 1px solid {BORDA}; border-radius: 8px; font-family: Consolas; font-size: 9pt; }}
 QTextBrowser {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 8px; }}
-QLineEdit {{ background: #FAFCFF; border: 1px solid {BORDA}; border-radius: 6px; padding: 5px 8px; }}
+QLineEdit {{ background: #FAFCFF; border: 1px solid {BORDA}; border-radius: 6px; padding: 6px 8px; min-height: 18px; }}
 QLineEdit:focus {{ border-color: {NAVY_2}; }}
 QListWidget {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 8px; }}
 #cartao {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 10px; }}
@@ -124,7 +125,11 @@ QListWidget {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 8
 #kpi_rotulo {{ font-size: 8pt; font-weight: 700; color: {TEXTO2}; letter-spacing: 1px; }}
 #aviso {{ background: #FBF1DD; border: 1px solid #E9C98B; border-radius: 8px; color: #8A5A00; padding: 10px; }}
 #info {{ background: {AZUL_CLARO}; border: 1px solid #BFD1EC; border-left: 4px solid {NAVY}; border-radius: 8px; color: {NAVY}; padding: 10px; }}
-QComboBox {{ background: #FAFCFF; border: 1px solid {BORDA}; border-radius: 6px; padding: 4px 8px; }}
+QComboBox {{ background: #FAFCFF; border: 1px solid {BORDA}; border-radius: 6px; padding: 4px 8px; min-height: 18px; }}
+QComboBox:hover, QComboBox:focus {{ border-color: {NAVY_2}; }}
+QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right; width: 22px; border: none; background: transparent; }}
+QComboBox::down-arrow {{ image: url({SETA_IMG}); width: 12px; height: 8px; }}
+QComboBox::down-arrow:disabled {{ image: none; }}
 QComboBox QAbstractItemView {{ background: {CARTAO}; selection-background-color: {AZUL_CLARO}; selection-color: {TEXTO}; }}
 QCheckBox {{ background: transparent; }}
 QTableWidget::indicator, QCheckBox::indicator {{ width: 15px; height: 15px; border: 1px solid #8A94A6; border-radius: 4px; background: #FAFCFF; }}
@@ -246,15 +251,27 @@ class GraficoAnos(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
-        esq, dir_, topo, base_ = 60, 20, 20, 40
+        esq, dir_, topo, base_ = 60, 20, 30, 40
         lucros = [d[1] or 0 for d in self.dados]
         mx, mn = max(lucros + [0]), min(lucros + [0])
         faixa = (mx - mn) or 1
         y0 = topo + (h - topo - base_) * mx / faixa
         n = len(self.dados)
         largura = (w - esq - dir_) / n
+        # grade horizontal suave (quartos da escala positiva) e legenda no canto superior direito
+        grade = QPen(QColor("#DCE4EF")); grade.setStyle(Qt.DashLine); p.setPen(grade)
+        for k in (1, 2, 3, 4):
+            yg = y0 - (y0 - topo) * k / 4
+            if yg >= topo - 1:
+                p.drawLine(esq, int(yg), w - dir_, int(yg))
         p.setPen(QPen(QColor(BORDA)))
         p.drawLine(esq, int(y0), w - dir_, int(y0))
+        lx = w - dir_ - 250
+        p.fillRect(lx, 4, 12, 12, QColor(NAVY))
+        p.setPen(QPen(QColor(TEXTO2))); p.drawText(lx + 18, 2, 100, 16, Qt.AlignLeft | Qt.AlignVCenter, "Lucro bruto")
+        p.setPen(QPen(QColor(GOLD), 3)); p.drawLine(lx + 120, 10, lx + 140, 10)
+        p.setBrush(QColor(GOLD)); p.drawEllipse(lx + 127, 7, 6, 6); p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(TEXTO2))); p.drawText(lx + 148, 2, 110, 16, Qt.AlignLeft | Qt.AlignVCenter, "Margem bruta")
         margens = [d[2] or 0 for d in self.dados]
         mmax = max(abs(m) for m in margens) or 1
         pontos = []
@@ -1158,27 +1175,31 @@ class Painel(QMainWindow):
         lay.addWidget(QLabel("<b>Exportar para:</b>"), 0, 0)
         self.ed_pasta = QLineEdit(self.cfg.get("pasta_saida", PASTA)); lay.addWidget(self.ed_pasta, 0, 1)
         b = QPushButton("Escolher…"); b.clicked.connect(self.escolhe_pasta); lay.addWidget(b, 0, 2)
+        bp = QPushButton("Abrir pasta"); bp.clicked.connect(lambda: self._abrir(self.ed_pasta.text())); lay.addWidget(bp, 0, 3)
         lay.addWidget(QLabel("<b>Arquivo:</b>"), 1, 0)
         self.ed_nome = QLineEdit(nome_relatorio("Cliente")); lay.addWidget(self.ed_nome, 1, 1)
-        acoes = QHBoxLayout()
+        self.btn_abrir = QPushButton("Abrir relatório"); self.btn_abrir.clicked.connect(lambda: self._abrir((self.proj or {}).get("ultimo_relatorio")))
+        lay.addWidget(self.btn_abrir, 1, 2, 1, 2)
+        # linha de ação: exportar (principal) + o que gerar junto | à direita, status e pendências
+        acoes = QHBoxLayout(); acoes.setSpacing(8)
         self.btn_exportar = QPushButton("⤓  Exportar Excel"); self.btn_exportar.setObjectName("primario"); self.btn_exportar.clicked.connect(self.exportar)
         acoes.addWidget(self.btn_exportar)
-        self.ck_pptx = QCheckBox("Também gerar a apresentação (PowerPoint)"); self.ck_pptx.setChecked(True); acoes.addWidget(self.ck_pptx)
+        acoes.addSpacing(6); acoes.addWidget(divisor()); acoes.addSpacing(6)
+        jt = QLabel("Gerar também:"); jt.setObjectName("subtitulo"); acoes.addWidget(jt)
+        self.ck_pptx = QCheckBox("Apresentação (PowerPoint)"); self.ck_pptx.setChecked(True); acoes.addWidget(self.ck_pptx)
         self.cb_modelo = QComboBox(); self.cb_modelo.addItems(["Resumida", "Completa", "Resumida e completa"])
         self.cb_modelo.setToolTip("Completa: balões por ano no gráfico da margem, todos os grupos e subgrupos nas subcategorias e o preço "
                                   "para manter a margem até o subgrupo (arquivo “… (completa).pptx”)")
         self.ck_pptx.toggled.connect(self.cb_modelo.setEnabled); acoes.addWidget(self.cb_modelo)
-        self.ck_csv = QCheckBox("Também gerar os CSVs"); acoes.addWidget(self.ck_csv)
-        self.btn_abrir = QPushButton("Abrir relatório"); self.btn_abrir.clicked.connect(lambda: self._abrir((self.proj or {}).get("ultimo_relatorio")))
-        acoes.addWidget(self.btn_abrir)
-        bp = QPushButton("Abrir pasta"); bp.clicked.connect(lambda: self._abrir(self.ed_pasta.text())); acoes.addWidget(bp)
+        acoes.addSpacing(8)
+        self.ck_csv = QCheckBox("CSVs"); self.ck_csv.setToolTip("Também gerar os CSVs da simulação"); acoes.addWidget(self.ck_csv)
+        acoes.addStretch(1)
+        self.status_exp = QLabel(""); self.status_exp.setObjectName("subtitulo"); self.status_exp.setMaximumWidth(420); acoes.addWidget(self.status_exp)
         bx = QPushButton("Extrair pendências (Excel)…"); bx.clicked.connect(self.extrair_pendencias)
         bx.setToolTip("Itens com custo e sem classificação na árvore do cliente, e itens sem custo localizado (com o motivo)")
         acoes.addWidget(bx)
-        acoes.addStretch(1)
-        self.status_exp = QLabel(""); self.status_exp.setObjectName("subtitulo"); self.status_exp.setMaximumWidth(420); acoes.addWidget(self.status_exp)
-        lay.addLayout(acoes, 2, 0, 1, 3)
-        lay.setColumnStretch(1, 1)
+        lay.addLayout(acoes, 2, 0, 1, 4)
+        lay.setColumnStretch(1, 1); lay.setVerticalSpacing(8); lay.setHorizontalSpacing(8)
         return f
 
     def _aba_parametros(self):
@@ -2122,17 +2143,18 @@ class Painel(QMainWindow):
         #   1) quais itens estão marcados + fundamento   2) como aprovar (e excluir, separado à direita)
         lote = QFrame(); lote.setObjectName("faixa"); fl2 = QVBoxLayout(lote); fl2.setContentsMargins(12, 10, 12, 10); fl2.setSpacing(8)
         self.lbl_marc.setMinimumWidth(170)
+        al.setSpacing(8)
         al.addWidget(self.lbl_marc); al.addWidget(self.ed_fund, 1)
+        al.addSpacing(8); al.addWidget(b_exc)            # ação destrutiva separada das aprovações
         fl2.addLayout(al)
         al2 = QHBoxLayout(); al2.setSpacing(8)
         rot = QLabel("Aprovar:"); rot.setObjectName("rotulo_faixa"); al2.addWidget(rot)
         for b in (b_ok, b_sis, b_pad):
-            b.setMinimumWidth(b.sizeHint().width()); al2.addWidget(b)
+            al2.addWidget(b)
+        al2.addSpacing(8)
         ou = QLabel("ou outro cClassTrib:"); ou.setObjectName("subtitulo"); al2.addWidget(ou)
-        self.cb_outro.setMinimumWidth(220); al2.addWidget(self.cb_outro, 1)
-        b_outro.setMinimumWidth(b_outro.sizeHint().width()); al2.addWidget(b_outro)
-        al2.addSpacing(16)
-        b_exc.setMinimumWidth(b_exc.sizeHint().width()); al2.addWidget(b_exc)
+        self.cb_outro.setMinimumWidth(180); al2.addWidget(self.cb_outro, 1)
+        al2.addWidget(b_outro)
         fl2.addLayout(al2)
         l.addWidget(lote)
         # pendentes / atualizar
