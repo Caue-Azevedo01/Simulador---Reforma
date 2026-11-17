@@ -1495,7 +1495,7 @@ class Painel(QMainWindow):
         a["regra_situacao_doc"] = "sem-canceladas"
         if getattr(self, "_compl_inf", None):               # itens importados do cliente e balancete contábil
             a["complementos"] = self._compl_inf
-        return a
+        return json.loads(json.dumps(a))                    # mesma forma da gravada no projeto.json (tuplas viram listas)
 
     def _le_ufs_informadas(self):
         try:
