@@ -54,6 +54,26 @@ MESES = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "
 
 PASSOS_M2 = ("Operação (módulo 1)", "Balancete (ECD)", "Vínculo revisado", "Resultado")
 
+# Textos do Manual próprios deste painel (os de painel_reforma.py descrevem o painel antigo em Tk: cópia das planilhas,
+# duplo clique para renomear, tecla Delete, "Limpar todos" e modo escuro não existem aqui).
+MANUAL_PROJETOS_QT = [
+    "Cada cliente é um projeto (lista à esquerda). Ao abrir, o painel volta no último projeto usado.",
+    "Os dois módulos usam a mesma lista de projetos: o módulo 2 (Resultado completo) parte do processamento do módulo 1.",
+    "Banco do projeto: só as colunas escolhidas na conferência vão para o banco, na pasta 'Projetos do painel', ao lado do painel. "
+    "O arquivo original não é copiado nem alterado; depois de importado, o projeto não depende mais dele.",
+    "Renomear: botão 'Renomear', abaixo da lista de projetos.",
+    "Tirar documentos: selecione as linhas na tabela da aba Documentos e use 'Remover'.",
+    "Excluir: o botão 'Excluir', abaixo da lista, apaga o projeto e o banco com os dados importados. Os arquivos originais e os "
+    "relatórios já exportados não são apagados.",
+]
+MANUAL_DICAS_QT = [
+    MANUAL_DICAS[0],
+    MANUAL_DICAS[1],
+    "Documento 'não reconhecido': dê dois cliques nele na aba Documentos para indicar o tipo e as colunas na conferência.",
+    MANUAL_DICAS[3],
+    MANUAL_DICAS[4],
+]
+
 QSS = f"""
 QMainWindow, QDialog {{ background: {FUNDO}; }}
 QWidget {{ font-family: 'Segoe UI', 'Segoe UI Symbol'; font-size: 10pt; color: {TEXTO}; }}
@@ -1327,8 +1347,8 @@ class Painel(QMainWindow):
         h.append(cartao("Documentos", docs, "O que o cliente precisa enviar."))
         h.append(cartao("Política do cClassTrib", lista(MANUAL_POLITICAS), "Escolhida na aba Documentos, ao lado do botão Processar."))
         h.append("<table width='100%' cellspacing='0' cellpadding='0'><tr>"
-                 f"<td width='50%' valign='top' style='padding-right:7px;'>{cartao('Projetos', lista(MANUAL_PROJETOS))}</td>"
-                 f"<td width='50%' valign='top' style='padding-left:7px;'>{cartao('Dicas', lista(MANUAL_DICAS))}</td>"
+                 f"<td width='50%' valign='top' style='padding-right:7px;'>{cartao('Projetos', lista(MANUAL_PROJETOS_QT))}</td>"
+                 f"<td width='50%' valign='top' style='padding-left:7px;'>{cartao('Dicas', lista(MANUAL_DICAS_QT))}</td>"
                  "</tr></table>")
         tb.setHtml(f"<div style='font-size:10pt; color:{TEXTO};'>{''.join(h)}</div>")
         w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 8, 18, 14); lay.addWidget(tb)
