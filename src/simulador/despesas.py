@@ -205,7 +205,9 @@ def classificar(contas: pd.DataFrame, cfg: Configuracao | None = None, revisao: 
             if t_ in trat.index:
                 cl.at[ix, "tratamento"] = t_
                 g_ = str(rv.at[k, "grupo_dre"] or "").strip() if "grupo_dre" in rv.columns else ""
-                cl.at[ix, "grupo_dre"] = g_ or (cl.at[ix, "grupo_dre"] if trat.loc[t_, "tipo"] not in ("operacao", "fora") else trat.loc[t_, "grupo_padrao"])
+                antes = cl.at[ix, "grupo_dre"]
+                manter = trat.loc[t_, "tipo"] not in ("operacao", "fora") and antes not in (GRUPO_OPERACAO, GRUPO_FORA)
+                cl.at[ix, "grupo_dre"] = g_ or (antes if manter else trat.loc[t_, "grupo_padrao"])   # saiu da operação: grupo do tratamento
                 cl.at[ix, "confianca"] = 1.0
                 cl.at[ix, "origem"] = "revisão manual"
     cl["tipo"] = cl["tratamento"].map(trat["tipo"])

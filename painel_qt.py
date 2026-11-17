@@ -55,6 +55,7 @@ MESES = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "
 
 PASSOS_M2 = ("Operação (módulo 1)", "Balancete (ECD)", "Vínculo revisado", "Resultado")
 VISTAS_RC = ("Contas vinculadas", "A revisar", "A identificar / fora", "Resultado")
+TODOS_TRAT = "Todos os tratamentos"
 
 # Textos do Manual próprios deste painel (os de painel_reforma.py descrevem o painel antigo em Tk: cópia das planilhas,
 # duplo clique para renomear, tecla Delete, "Limpar todos" e modo escuro não existem aqui).
@@ -413,6 +414,17 @@ def secao(titulo: str, sub: str = "") -> tuple[QFrame, QVBoxLayout]:
     if sub:
         s = QLabel(sub); s.setObjectName("subtitulo"); s.setWordWrap(True); lay.addWidget(s)
     return f, lay
+
+
+class ComboTabela(QComboBox):
+    """Caixa de seleção dentro de tabela: a roda do mouse rola a tabela e NÃO troca o valor (evita revisões acidentais)."""
+
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.setFocusPolicy(Qt.StrongFocus)
+
+    def wheelEvent(self, e):
+        e.ignore()
 
 
 # ====================================================================================================================
@@ -2853,20 +2865,35 @@ class Painel(QMainWindow):
         self.ed_rc_digito.setToolTip("Filtra pelos primeiros dígitos da conta (ex.: 3 = todas as contas 3…, 311 = só as 311…). "
                                      "Pontos e espaços são ignorados.")
         self.ed_rc_digito.textChanged.connect(lambda *_: self._rc_tabela()); bar.addWidget(self.ed_rc_digito)
+        self.cb_rc_trat = QComboBox(); self.cb_rc_trat.addItem(TODOS_TRAT); self.cb_rc_trat.setMinimumWidth(200)
+        self.cb_rc_trat.setToolTip("Mostra só as contas com este tratamento")
+        self.cb_rc_trat.activated.connect(lambda *_: self._rc_tabela()); bar.addWidget(self.cb_rc_trat)
         self.ed_rc_busca = QLineEdit(); self.ed_rc_busca.setPlaceholderText("Buscar conta, descrição ou tratamento…")
         self.ed_rc_busca.textChanged.connect(lambda *_: self._rc_tabela()); bar.addWidget(self.ed_rc_busca, 1)
+        self.seg_rc_aprovar = segmento([("Aprovar todas as listadas", "", self.rc_aprovar_todas,
+                                         "Aprova o tratamento mostrado em todas as contas listadas (com os filtros aplicados)", False)])
+        bar.addWidget(self.seg_rc_aprovar)
         bar.addWidget(segmento([("Importar revisão (Excel)", "", self.rc_importar,
                                  "Importar uma planilha com o tratamento revisado das contas", False)]))
-        b2 = QPushButton(" Gerar resultado completo (Excel)"); b2.setObjectName("primario"); b2.setIcon(icone("", "#FFFFFF"))
-        b2.setToolTip("Gerar o Excel com o resultado completo até o lucro líquido"); b2.clicked.connect(self.rc_gerar); bar.addWidget(b2)
         lay.addLayout(bar)
+        bar2 = QHBoxLayout(); bar2.setSpacing(8); bar2.addStretch(1)
+        self.ck_rc_pptx = QCheckBox("Também gerar a apresentação consolidada (PowerPoint)"); self.ck_rc_pptx.setChecked(True)
+        self.ck_rc_pptx.setToolTip("Apresentação com o resultado consolidado: operação (módulo 1) + despesas e outras receitas (módulo 2)")
+        bar2.addWidget(self.ck_rc_pptx)
+        b2 = QPushButton(" Gerar resultado completo (Excel)"); b2.setObjectName("primario"); b2.setIcon(icone("", "#FFFFFF"))
+        b2.setToolTip("Gerar o Excel com o resultado completo até o lucro líquido"); b2.clicked.connect(self.rc_gerar); bar2.addWidget(b2)
+        lay.addLayout(bar2)
         self.lbl_rc = QLabel("Abra um projeto com o balancete contábil (ECD) importado."); self.lbl_rc.setObjectName("subtitulo"); self.lbl_rc.setWordWrap(True)
         lay.addWidget(self.lbl_rc)
-        self.tab_rc = QTableWidget(0, 9)
-        self.tab_rc.setHorizontalHeaderLabels(["Conta", "Descrição", "Contas superiores", "Valor ano-base (R$)", "Tratamento", "Grupo da DRE",
-                                               "Confiança", "Origem", "Regra / observação"])
-        for j, wd in enumerate((110, 230, 210, 160, 180, 180, 95, 110, 360)):
+        self.tab_rc = QTableWidget(0, 10)
+        self.tab_rc.setHorizontalHeaderLabels(["Aprovar", "Conta", "Descrição", "Contas superiores", "Valor ano-base (R$)", "Tratamento",
+                                               "Grupo da DRE", "Confiança", "Origem", "Regra / observação"])
+        self.tab_rc.horizontalHeaderItem(0).setToolTip("Marque para aprovar o tratamento da linha (sugerido pelo sistema ou trocado por você): "
+                                                       "a conta vai para Contas vinculadas ou, se “a_identificar”, para A identificar / fora")
+        for j, wd in enumerate((70, 110, 230, 210, 160, 180, 180, 95, 110, 360)):
             self.tab_rc.setColumnWidth(j, wd)
+        self.tab_rc.itemChanged.connect(self._rc_marcou)
+        self._rc_desenhando = False
         self.tab_rc.verticalHeader().setVisible(False); self.tab_rc.setAlternatingRowColors(True)
         self.tab_rc.setEditTriggers(QAbstractItemView.NoEditTriggers); self.tab_rc.horizontalHeader().setStretchLastSection(True)
         self.tab_rc.setWordWrap(False); self.tab_rc.verticalHeader().setDefaultSectionSize(30)
@@ -2940,27 +2967,87 @@ class Painel(QMainWindow):
         q = self.ed_rc_busca.text().strip().upper()
         if q:
             v = v[(v["conta"] + " " + v["descricao"].str.upper() + " " + v["tratamento"].str.upper() + " " + v["grupo_dre"].str.upper()).str.contains(q, regex=False)]
-        v = v.reindex(v["valor"].abs().sort_values(ascending=False).index)
-        self.tab_rc.setRowCount(len(v))
         trats = list(self._rc_trat.index)
+        # filtro por tratamento: as opções acompanham a aba (só os tratamentos que aparecem nela, com a quantidade)
+        sel = self.cb_rc_trat.currentData() or ""
+        cont = v["tratamento"].value_counts()
+        self.cb_rc_trat.blockSignals(True); self.cb_rc_trat.clear(); self.cb_rc_trat.addItem(TODOS_TRAT, "")
+        for k in [x for x in trats if x in cont.index]:
+            self.cb_rc_trat.addItem(f"{k} ({fmt_int(int(cont[k]))})", k)
+        i_sel = self.cb_rc_trat.findData(sel)
+        self.cb_rc_trat.setCurrentIndex(i_sel if i_sel >= 0 else 0); self.cb_rc_trat.blockSignals(False)
+        if sel and i_sel >= 0:
+            v = v[v["tratamento"] == sel]
+        v = v.reindex(v["valor"].abs().sort_values(ascending=False).index)
+        self._rc_vis = list(v["conta"])
+        rolagem = self.tab_rc.verticalScrollBar().value()
+        self._rc_desenhando = True
+        self.tab_rc.setRowCount(0); self.tab_rc.setRowCount(len(v))
+        self.tab_rc.setColumnHidden(0, vista != 1)
+        self.seg_rc_aprovar.setVisible(vista == 1)
         for i, r in enumerate(v.itertuples()):
             cor = VERMELHO if r.revisar else (VERDE if r.origem == "revisão manual" else None)
+            ck = QTableWidgetItem(); ck.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            ck.setCheckState(Qt.Unchecked); ck.setData(Qt.UserRole, r.conta)
+            self.tab_rc.setItem(i, 0, ck)
             for j, x in enumerate((r.conta, r.descricao, r.superiores, fmt_rs(r.valor), None, r.grupo_dre, fmt_pct(r.confianca), r.origem,
-                                   f"{r.regra} – {r.observacao}" if r.observacao else r.regra)):
-                if j == 4:
+                                   f"{r.regra} – {r.observacao}" if r.observacao else r.regra), 1):
+                if j == 5:
                     continue
-                self.tab_rc.setItem(i, j, item_tab(x, Qt.AlignRight if j in (3, 6) else Qt.AlignLeft, cor if j == 6 else None))
-            cb = QComboBox(); cb.addItems(trats); cb.setCurrentText(r.tratamento)
+                self.tab_rc.setItem(i, j, item_tab(x, Qt.AlignRight if j in (4, 7) else Qt.AlignLeft, cor if j == 7 else None))
+            cb = ComboTabela(); cb.addItems(trats); cb.setCurrentText(r.tratamento)
             cb.setToolTip(str(self._rc_trat.loc[r.tratamento, "descricao"]))
-            cb.activated.connect(lambda _i, c=r.conta, w=cb: self._rc_revisa(c, w.currentText()))
-            self.tab_rc.setCellWidget(i, 4, cb)
+            cb.activated.connect(lambda _i, c=r.conta, w=cb: self._rc_trocou(c, w))
+            self.tab_rc.setCellWidget(i, 5, cb)
+        self._rc_desenhando = False
+        self.tab_rc.verticalScrollBar().setValue(rolagem)
 
-    def _rc_revisa(self, conta, trat):
+    def _rc_combo(self, conta):
+        for i in range(self.tab_rc.rowCount()):
+            it = self.tab_rc.item(i, 0)
+            if it is not None and it.data(Qt.UserRole) == conta:
+                return self.tab_rc.cellWidget(i, 5)
+        return None
+
+    def _rc_trocou(self, conta, cb):
+        """Na aba A revisar a troca fica pendente até marcar Aprovar; nas demais abas grava na hora."""
+        cb.setToolTip(str(self._rc_trat.loc[cb.currentText(), "descricao"]))
+        if self.vista_rc.currentIndex() == 1:
+            cb.setStyleSheet(f"QComboBox {{ background: #FFF8E1; border: 1px solid {GOLD}; }}")
+            return
+        self._rc_revisa({conta: cb.currentText()})
+
+    def _rc_marcou(self, it):
+        if self._rc_desenhando or it.column() != 0 or it.checkState() != Qt.Checked:
+            return
+        conta = it.data(Qt.UserRole)
+        cb = self._rc_combo(conta)
+        if cb is not None:
+            QTimer.singleShot(0, lambda: self._rc_revisa({conta: cb.currentText()}))
+
+    def rc_aprovar_todas(self):
+        contas = getattr(self, "_rc_vis", [])
+        if not contas or self.vista_rc.currentIndex() != 1:
+            return
+        if QMessageBox.question(self, "Aprovar contas", f"Aprovar o tratamento mostrado em {fmt_int(len(contas))} conta(s) listada(s)?") != QMessageBox.Yes:
+            return
+        itens = {}
+        for c in contas:
+            cb = self._rc_combo(c)
+            if cb is not None:
+                itens[c] = cb.currentText()
+        self._rc_revisa(itens)
+
+    def _rc_revisa(self, itens: dict):
         from simulador import despesas
-        despesas.salvar_revisao(pasta_projeto(self.proj), {conta: (trat, "")})
-        self._log_rc(f"Resultado completo: conta {conta} revisada para “{trat}”.")
+        despesas.salvar_revisao(pasta_projeto(self.proj), {c: (t_, "") for c, t_ in itens.items()})
+        if len(itens) == 1:
+            c, t_ = next(iter(itens.items()))
+            self._log_rc(f"Resultado completo: conta {c} aprovada como “{t_}”.")
+        else:
+            self._log_rc(f"Resultado completo: {fmt_int(len(itens))} contas aprovadas.")
         self._rc_cl = despesas.vinculo(pasta_projeto(self.proj))
-        self._rc_resumo(); self._atualiza_m2()
+        self._rc_resumo(); self._rc_tabela(); self._atualiza_m2()
 
     def rc_importar(self):
         if not self.proj:
@@ -3009,9 +3096,25 @@ class Painel(QMainWindow):
         ll = r["lucro_liquido"]
         anos = sorted(ll)
         self._log_rc(f"Resultado completo gerado: {arq}")
+        ppt = None
+        if self.ck_rc_pptx.isChecked():
+            from simulador.apresentacao_completa import gerar_pptx_completo
+            ppt = os.path.splitext(arq)[0] + ".pptx"
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                gerar_pptx_completo(pasta, ppt, cliente=self.proj["nome"])
+                self._log_rc(f"Apresentação consolidada gerada: {ppt}")
+            except PermissionError:
+                ppt = None
+                QMessageBox.warning(self, "Resultado completo", "A apresentação está aberta no PowerPoint – feche-a e gere de novo.")
+            except Exception as e:  # noqa: BLE001
+                ppt = None
+                QMessageBox.critical(self, "Resultado completo", f"Excel gerado, mas não foi possível gerar a apresentação:\n{e}")
+            finally:
+                QApplication.restoreOverrideCursor()
         self.proj["rc_gerado_em"] = _agora(); self._salva()
         self._rc_carrega()
-        if QMessageBox.question(self, "Resultado completo", f"Gerado em:\n{arq}\n\nLucro líquido: " + " · ".join(
+        if QMessageBox.question(self, "Resultado completo", f"Gerado em:\n{arq}" + (f"\n{ppt}" if ppt else "") + "\n\nLucro líquido: " + " · ".join(
                 f"{a}: {fmt_rs(ll[a])}" for a in anos if a in (anos[0], 2027, anos[-1])) +
                 (f"\n\n{r['a_identificar']} conta(s) a identificar na aba “Contas a identificar”." if r.get("a_identificar") else "") +
                 "\n\nAbrir agora?") == QMessageBox.Yes:
