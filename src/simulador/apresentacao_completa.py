@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 from pptx.dml.color import RGBColor
-from pptx.enum.chart import XL_CHART_TYPE
+from pptx.enum.chart import XL_CHART_TYPE, XL_TICK_LABEL_POSITION
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 
 from .apresentacao import (CAPA, GOLD, GREEN, INK, LIGHT, MESES, MUTED, NAVY, NAVY_L, RED, WHITE, Deck, br, curto, mi, pp)
@@ -36,6 +36,11 @@ def _capa(d: Deck, cliente: str, base: str) -> None:
          anchor=MSO_ANCHOR.MIDDLE)
     d.tb(s, 0.8, 6.2, 11.73, 0.4, f"Base: {base}  |  {MESES[date.today().month - 1].capitalize()} de {date.today().year}", size=13,
          color=RGBColor(0xC9, 0xD3, 0xE3), align=PP_ALIGN.CENTER)
+
+
+def _corta(texto, n: int) -> str:
+    t = str(texto or "").strip()
+    return t if len(t) <= n else t[:n - 1].rsplit(" ", 1)[0].rstrip(" –-,;(") + "…"
 
 
 def _linha(dre: pd.DataFrame, inicio: str) -> pd.Series:
@@ -95,9 +100,10 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
     s = d.slide("Composição", f"De onde vem a variação do lucro líquido frente a {a0}",
                 "Após IR/CSLL. Operação = margem de vendas e compras (módulo 1); despesas = contas da ECD ajustadas (módulo 2).")
     an = [a for a in anos if a != a0]
-    d.grafico(s, XL_CHART_TYPE.COLUMN_CLUSTERED, 0.6, 1.85, 12.1, 4.3, [str(a) for a in an],
+    ch = d.grafico(s, XL_CHART_TYPE.COLUMN_CLUSTERED, 0.6, 1.85, 12.1, 4.3, [str(a) for a in an],
               {"Operação (vendas e compras)": [v(v_op, a) / 1e6 for a in an], "Despesas e outras receitas": [v(v_dp, a) / 1e6 for a in an]},
               fmt="#,##0.0", cores=[NAVY, GOLD])
+    ch.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW       # anos embaixo, fora das barras negativas
     d.leitura(s, 6.3, f"em {F}, a operação responde por {mi(v(v_op, F))} e as despesas por {mi(v(v_dp, F))}; em {a1}, "
                       f"{mi(v(v_op, a1))} e {mi(v(v_dp, a1))}. Valores em R$ milhões no gráfico.")
 
@@ -133,10 +139,12 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
     tt = calc[~calc["grupo_dre"].isin(fora)].pivot_table(index="tratamento", columns="ano", values="efeito", aggfunc="sum").fillna(0.0)
     bt = cl[~cl["grupo_dre"].isin(fora)].groupby("tratamento")["valor"].sum()
     top = tt[a1].abs().sort_values(ascending=False).index[:12]
-    linhas = [[x, curto(trat.loc[x, "descricao"], 70), mi(float(bt.get(x, 0))), mi(float(tt.loc[x, a1]))] for x in top]
-    d.tabela(s, 0.6, 1.8, 12.1, 0.36 * (len(linhas) + 1), ["Tratamento", "O que muda", f"Valor contábil {a0}", f"Efeito {a1}"], linhas,
-             [2.2, 6.3, 1.8, 1.8], size=10,
-             cores=lambda i, j: (RED if linhas[i][j].startswith("−") else GREEN) if j == 3 else None)
+    linhas = [[x, _corta(trat.loc[x, "descricao"].split(":")[0], 80), mi(float(bt.get(x, 0))), mi(float(tt.loc[x, a1]))] for x in top]
+    tb_ = d.tabela(s, 0.6, 1.8, 12.1, 0.36 * (len(linhas) + 1), ["Tratamento", "O que é", f"Valor contábil {a0}", f"Efeito {a1}"], linhas,
+                   [2.2, 6.3, 1.8, 1.8], size=10,
+                   cores=lambda i, j: (RED if linhas[i][j].startswith("−") else GREEN) if j == 3 else None)
+    for i in range(len(linhas) + 1):
+        tb_.cell(i, 1).text_frame.paragraphs[0].alignment = PP_ALIGN.LEFT
 
     # ---- contas a identificar
     ai = contas_a_identificar(cl)
