@@ -42,7 +42,8 @@ TEXTO, TEXTO2, BORDA = "#1F2937", "#5F6B7D", "#D6DFEB"
 # visual moderno: fundo azul-acinzentado, cartões e tabelas em azul bem claro (sem branco puro)
 FUNDO, CARTAO, CARTAO_2, AZUL_CLARO, AZUL_LINHA = "#E9EEF5", "#F5F8FC", "#EEF3FA", "#E3ECF8", "#E8EEF7"
 VERDE, VERMELHO, AMBAR = "#2E7D5B", "#BF4F4D", "#B7791F"
-LOGO_BRANCO = os.path.join(PASTA, "assets", "logo_bms_branco.png")
+# logo atualizado (2026) só no painel; os relatórios (apresentacao.py) continuam com logo_bms_branco/colorido.png
+LOGO_BRANCO = os.path.join(PASTA, "assets", "logo_bms_2026_branco.png")
 ICONE = os.path.join(PASTA, "icone_simulador_bms.ico")
 CHECK_IMG = os.path.join(PASTA, "assets", "check_branco.png").replace("\\", "/")   # visto da caixa de seleção marcada
 SETA_IMG = os.path.join(PASTA, "assets", "seta_baixo.png").replace("\\", "/")      # seta das listas suspensas
@@ -1128,7 +1129,9 @@ class Painel(QMainWindow):
         lat = QFrame(); lat.setObjectName("lateral"); lat.setFixedWidth(250)
         ll = QVBoxLayout(lat); ll.setContentsMargins(14, 16, 14, 14)
         if os.path.exists(LOGO_BRANCO):
-            lg = QLabel(); lg.setPixmap(QPixmap(LOGO_BRANCO).scaledToWidth(150, Qt.SmoothTransformation)); ll.addWidget(lg)
+            dpr = QApplication.primaryScreen().devicePixelRatio() if QApplication.primaryScreen() else 1.0
+            pm = QPixmap(LOGO_BRANCO).scaledToWidth(int(196 * dpr), Qt.SmoothTransformation); pm.setDevicePixelRatio(dpr)
+            lg = QLabel(); lg.setPixmap(pm); lg.setContentsMargins(2, 4, 0, 6); ll.addWidget(lg)
         t = QLabel("Simulador da Reforma\nTributária"); t.setStyleSheet(f"color: {GOLD}; font-weight: 700; font-size: 11pt;"); ll.addWidget(t)
         ll.addSpacing(18)
         s = QLabel("MÓDULOS"); s.setObjectName("lat_secao"); ll.addWidget(s)
