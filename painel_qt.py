@@ -67,9 +67,18 @@ QTabWidget > QStackedWidget > QWidget {{ background: {FUNDO}; }}
 #lateral QListWidget::item:hover {{ background: rgba(255, 255, 255, 0.08); }}
 #lateral QPushButton {{ background: rgba(255, 255, 255, 0.06); color: white; border: 1px solid #3B5BA0; padding: 6px; border-radius: 6px; }}
 #lateral QPushButton:hover {{ background: {NAVY_2}; }}
-#lateral QPushButton#modulo {{ text-align: left; padding: 8px 10px; border: none; background: transparent; font-size: 10pt; }}
+#lateral QPushButton#modulo {{ text-align: left; padding: 0; border: none; border-left: 3px solid transparent; background: transparent;
+                              border-radius: 6px; margin-bottom: 2px; }}
 #lateral QPushButton#modulo:hover {{ background: rgba(255, 255, 255, 0.08); }}
-#lateral QPushButton#modulo:checked {{ background: {NAVY_2}; border-left: 3px solid {GOLD}; font-weight: 700; }}
+#lateral QPushButton#modulo:checked {{ background: {NAVY_2}; border-left: 3px solid {GOLD}; }}
+#lateral QLabel#mod_tit {{ font-weight: 700; font-size: 10pt; background: transparent; }}
+#lateral QLabel#mod_desc {{ color: rgba(255, 255, 255, 0.62); font-size: 8.5pt; background: transparent; }}
+#lateral QLabel#lat_secao {{ color: #E8B866; font-size: 8pt; font-weight: 700; letter-spacing: 1.5px; padding-left: 2px; }}
+#lateral QPushButton#lat_novo {{ background: {GOLD}; color: {NAVY}; border: none; font-weight: 700; }}
+#lateral QPushButton#lat_novo:hover {{ background: #F2B655; }}
+#lateral QPushButton#lat_perigo {{ color: #F3B7B5; border-color: #7A4A63; }}
+#lateral QPushButton#lat_perigo:hover {{ background: rgba(191, 79, 77, 0.35); color: white; border-color: {VERMELHO}; }}
+#rotulo_log {{ font-size: 8pt; font-weight: 700; color: {TEXTO2}; letter-spacing: 1px; background: transparent; padding-top: 4px; }}
 #cabecalho {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {CARTAO}, stop:1 {AZUL_CLARO}); border-bottom: 3px solid {GOLD}; }}
 #titulo {{ font-size: 17pt; font-weight: 700; color: {NAVY}; }}
 #subtitulo {{ color: {TEXTO2}; background: transparent; }}
@@ -282,6 +291,37 @@ def kpi(rotulo: str, valor: str, sub: str = "", alerta: bool = False) -> QFrame:
     if sub:
         c = QLabel(sub); c.setObjectName("subtitulo"); c.setWordWrap(True); lay.addWidget(c)
     return f
+
+
+ESTILO_PASSO = {
+    "feito": f"padding: 3px 12px; border-radius: 13px; background: #E6F2EC; color: {VERDE}; font-weight: 600; border: 1px solid #C5E1D2;",
+    "atual": f"padding: 3px 12px; border-radius: 13px; background: {NAVY}; color: white; font-weight: 700; border: 2px solid {GOLD};",
+    "futuro": f"padding: 3px 12px; border-radius: 13px; background: transparent; color: {TEXTO2}; border: 1px dashed #B8C4D6;",
+}
+
+
+def divisor() -> QFrame:
+    """Traço vertical fino que separa grupos de botões numa barra."""
+    d = QFrame(); d.setFixedSize(1, 22); d.setStyleSheet(f"background: {BORDA}; border: none;")
+    return d
+
+
+def monta_etapas(nomes) -> tuple[QWidget, list[QLabel]]:
+    """Indicador de progresso compacto: etapas em pílulas ligadas por um traço fino (centralizado no cabeçalho)."""
+    w = QWidget(); w.setStyleSheet("background: transparent;")
+    h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
+    rotulos = []
+    for i, n in enumerate(nomes):
+        if i:
+            ln = QFrame(); ln.setFixedSize(18, 2); ln.setStyleSheet("background: #B8C4D6; border: none;"); h.addWidget(ln, 0, Qt.AlignVCenter)
+        lb = QLabel(f"{i + 1}  {n}"); lb.setFixedHeight(28); lb.setStyleSheet(ESTILO_PASSO["futuro"])
+        h.addWidget(lb, 0, Qt.AlignVCenter); rotulos.append(lb)
+    return w, rotulos
+
+
+def pinta_passo(lb: QLabel, i: int, nome: str, estado: str) -> None:
+    lb.setText(f"✔  {nome}" if estado == "feito" else f"{i + 1}  {nome}")
+    lb.setStyleSheet(ESTILO_PASSO[estado])
 
 
 def secao(titulo: str, sub: str = "") -> tuple[QFrame, QVBoxLayout]:
@@ -989,18 +1029,26 @@ class Painel(QMainWindow):
         if os.path.exists(LOGO_BRANCO):
             lg = QLabel(); lg.setPixmap(QPixmap(LOGO_BRANCO).scaledToWidth(150, Qt.SmoothTransformation)); ll.addWidget(lg)
         t = QLabel("Simulador da Reforma\nTributária"); t.setStyleSheet(f"color: {GOLD}; font-weight: 700; font-size: 11pt;"); ll.addWidget(t)
-        ll.addSpacing(12)
-        ll.addWidget(QLabel("MÓDULOS"))
+        ll.addSpacing(18)
+        s = QLabel("MÓDULOS"); s.setObjectName("lat_secao"); ll.addWidget(s)
         self.grp_mod = QButtonGroup(self); self.grp_mod.setExclusive(True)
-        for i, txt in enumerate(("1 · Operação\nvendas, compras e margem", "2 · Resultado completo\ndespesas da ECD até o lucro")):
-            b = QPushButton(txt); b.setObjectName("modulo"); b.setCheckable(True); self.grp_mod.addButton(b, i); ll.addWidget(b)
+        for i, (nome, desc) in enumerate((("1 · Operação", "vendas, compras e margem"), ("2 · Resultado completo", "despesas da ECD até o lucro"))):
+            b = QPushButton(); b.setObjectName("modulo"); b.setCheckable(True); b.setMinimumHeight(54); b.setCursor(Qt.PointingHandCursor)
+            bl = QVBoxLayout(b); bl.setContentsMargins(12, 7, 10, 7); bl.setSpacing(1)
+            for txt, nm in ((nome, "mod_tit"), (desc, "mod_desc")):
+                lb = QLabel(txt); lb.setObjectName(nm); lb.setAttribute(Qt.WA_TransparentForMouseEvents); bl.addWidget(lb)
+            self.grp_mod.addButton(b, i); ll.addWidget(b)
         self.grp_mod.idClicked.connect(self._troca_modulo)
-        ll.addSpacing(10)
-        ll.addWidget(QLabel("PROJETOS"))
+        ll.addSpacing(16)
+        s = QLabel("PROJETOS"); s.setObjectName("lat_secao"); ll.addWidget(s)
         self.lst_proj = QListWidget(); self.lst_proj.itemClicked.connect(self._clique_projeto); self.lst_proj.setWordWrap(True)
         self.lst_proj.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); ll.addWidget(self.lst_proj, 1)
-        for txt, fn in (("+  Novo projeto", self.novo_projeto), ("Renomear", self.renomear_projeto), ("Excluir projeto", self.excluir_projeto)):
-            b = QPushButton(txt); b.clicked.connect(fn); ll.addWidget(b)
+        b = QPushButton("+  Novo projeto"); b.setObjectName("lat_novo"); b.clicked.connect(self.novo_projeto); ll.addWidget(b)
+        par = QHBoxLayout(); par.setSpacing(8)
+        b = QPushButton("Renomear"); b.clicked.connect(self.renomear_projeto); par.addWidget(b)
+        b = QPushButton("Excluir"); b.setObjectName("lat_perigo"); b.setToolTip("Excluir o projeto selecionado"); b.clicked.connect(self.excluir_projeto)
+        par.addWidget(b)
+        ll.addLayout(par)
         h.addWidget(lat)
 
         dir_ = QWidget(); dl = QVBoxLayout(dir_); dl.setContentsMargins(0, 0, 0, 0); dl.setSpacing(0)
@@ -1011,10 +1059,9 @@ class Painel(QMainWindow):
         self.lbl_sub.setWordWrap(True); self.lbl_cliente.setMinimumWidth(10)
         tit.addWidget(self.lbl_cliente); tit.addWidget(self.lbl_sub)
         cl.addLayout(tit, 1)
-        self.passos = []
-        for i, n in enumerate(("Documentos", "Processar", "Resultado", "Exportar")):
-            lb = QLabel(f"{i + 1}  {n}"); lb.setStyleSheet("padding: 4px 10px; border-radius: 10px;")
-            cl.addWidget(lb); self.passos.append(lb)
+        cl.addSpacing(16)
+        etapas, self.passos = monta_etapas(("Documentos", "Processar", "Resultado", "Exportar"))
+        cl.addWidget(etapas, 0, Qt.AlignVCenter)
         dl.addWidget(cab)
 
         self.abas = QTabWidget()
@@ -1036,19 +1083,26 @@ class Painel(QMainWindow):
 
     def _aba_documentos(self):
         w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 14, 18, 14)
-        bar = QHBoxLayout()
-        for txt, fn, prim in (("📄  Adicionar arquivos…", self.add_arquivos, True), ("📁  Adicionar pasta…", self.add_pasta, False),
-                              ("Conferir colunas…", self.conferir, False), ("Importar pendentes", self.importar_pendentes, False),
-                              ("Remover selecionados", self.remover, False), ("📋  Planilhas modelo…", self.gerar_modelos, False)):
-            b = QPushButton(txt); b.clicked.connect(fn)
-            if prim:
-                b.setObjectName("primario")
-            bar.addWidget(b)
+        # primeira linha, em grupos: adicionar (ação principal) | gerenciar os documentos | planilhas modelo
+        bar = QHBoxLayout(); bar.setSpacing(8)
+        grupos = ((("+  Adicionar arquivos…", self.add_arquivos, True), ("+  Adicionar pasta…", self.add_pasta, False)),
+                  (("Conferir colunas…", self.conferir, False), ("Importar pendentes", self.importar_pendentes, False),
+                   ("Remover selecionados", self.remover, False)),
+                  (("Planilhas modelo…", self.gerar_modelos, False),))
+        for k, grupo in enumerate(grupos):
+            if k:
+                bar.addWidget(divisor())
+            for txt, fn, prim in grupo:
+                b = QPushButton(txt); b.clicked.connect(fn)
+                if prim:
+                    b.setObjectName("primario")
+                bar.addWidget(b)
         bar.addStretch(1)
         lay.addLayout(bar)
+        lay.addSpacing(2)
         # segunda linha: complementos do projeto (cabem em telas menores e mostram a situação de cada um)
-        bar = QHBoxLayout()
-        rot = QLabel("Complementos do projeto:"); rot.setStyleSheet(f"font-weight: 700; color: {NAVY};")
+        bar = QHBoxLayout(); bar.setSpacing(8)
+        rot = QLabel("Complementos do projeto:"); rot.setObjectName("rotulo_faixa")
         bar.addWidget(rot)
         for txt, fn in (("UF das lojas…", self.uf_lojas), ("Árvore de produtos…", self.arvore_produtos),
                         ("Itens importados (IS)…", self.itens_importados), ("Balancete contábil (ECD)…", self.balancete)):
@@ -1080,19 +1134,23 @@ class Painel(QMainWindow):
         self.tab_docs.horizontalHeader().setStretchLastSection(True)
         self.tab_docs.itemChanged.connect(self._usar_mudou)
         self.tab_docs.cellDoubleClicked.connect(self._duplo_clique)
-        lay.addWidget(self.tab_docs, 3)
-        acoes = QHBoxLayout()
+        lay.addWidget(self.tab_docs, 5)
+        acoes = QHBoxLayout(); acoes.setSpacing(8)
         self.btn_processar = QPushButton("▶  Processar"); self.btn_processar.setObjectName("primario"); self.btn_processar.clicked.connect(self.processar)
         acoes.addWidget(self.btn_processar)
-        acoes.addWidget(QLabel("  Política do cClassTrib:"))
+        acoes.addSpacing(8)
+        acoes.addWidget(QLabel("Política do cClassTrib:"))
         self.cb_pol = QComboBox(); self.cb_pol.addItems(list(POLITICAS.values())); self.cb_pol.activated.connect(lambda *_: (self._salva(), self._atualiza()))
         acoes.addWidget(self.cb_pol)
         acoes.addStretch(1)
         self.status = QLabel(""); self.status.setObjectName("subtitulo"); self.status.setMaximumWidth(420); acoes.addWidget(self.status)
         self.barra = QProgressBar(); self.barra.setFixedWidth(220); self.barra.setRange(0, 100); acoes.addWidget(self.barra)
+        # a barra só aparece com uma tarefa em andamento (vazia ou cheia, some; o status ao lado diz o resultado)
+        self.barra.setVisible(False); self.barra.valueChanged.connect(lambda v: self.barra.setVisible(0 < v < 100))
         lay.addLayout(acoes)
+        rg = QLabel("REGISTRO"); rg.setObjectName("rotulo_log"); lay.addWidget(rg)
         self.log = QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumBlockCount(5000)
-        lay.addWidget(self.log, 2)
+        self.log.setMinimumHeight(80); lay.addWidget(self.log, 1)
         return w
 
     def _barra_exportar(self):
@@ -1655,10 +1713,10 @@ class Painel(QMainWindow):
         if self.proj:
             self.lbl_cliente.setText(self.proj["nome"])
             pr = self.proj.get("processado")
-            sub = f"{len(self.itens)} documento(s), {sum(1 for it in self.itens if it.get('usar'))} em uso   ·   política: {POLITICAS[self._politica()].lower()}"
+            sub = f"{len(self.itens)} documento(s), {sum(1 for it in self.itens if it.get('usar'))} em uso  ·  política: {POLITICAS[self._politica()].lower()}"
             if pr:
                 per = self.proj.get("periodos") or []
-                sub += f"   ·   processado em {data_iso_br(pr['em'])}" + (f" ({len(per)} mês(es))" if per else " (todos os meses)")
+                sub += f"  ·  processado em {data_iso_br(pr['em'])}" + (f" ({len(per)} mês(es))" if per else " (todos os meses)")
             self.lbl_sub.setText(sub)
         else:
             self.lbl_cliente.setText("Nenhum projeto aberto")
@@ -1687,12 +1745,7 @@ class Painel(QMainWindow):
         atual = feitos.index(False) if False in feitos else None
         for i, lb in enumerate(self.passos):
             nome = ("Documentos", "Processar", "Resultado", "Exportar")[i]
-            if feitos[i]:
-                lb.setText(f"✔  {nome}"); lb.setStyleSheet(f"padding: 4px 10px; border-radius: 10px; background: #E3F1E9; color: {VERDE}; font-weight: 700;")
-            elif i == atual:
-                lb.setText(f"{i + 1}  {nome}"); lb.setStyleSheet(f"padding: 4px 10px; border-radius: 10px; background: {NAVY}; color: white; font-weight: 700;")
-            else:
-                lb.setText(f"{i + 1}  {nome}"); lb.setStyleSheet(f"padding: 4px 10px; border-radius: 10px; background: #E9EDF3; color: {TEXTO2};")
+            pinta_passo(lb, i, nome, "feito" if feitos[i] else ("atual" if i == atual else "futuro"))
         estado = (id(self.resumo), proc, id(getattr(self, "triagem", None)), self._triagem_atual())
         if estado != getattr(self, "_mostrado", None):
             self._mostrado = estado
@@ -2510,14 +2563,14 @@ class Painel(QMainWindow):
         self.lbl_sub2.setObjectName("subtitulo"); self.lbl_sub2.setWordWrap(True)
         tit.addWidget(self.lbl_cliente2); tit.addWidget(self.lbl_sub2)
         cl.addLayout(tit, 1)
-        self.passos2 = []
-        for i, n in enumerate(PASSOS_M2):
-            lb = QLabel(f"{i + 1}  {n}"); lb.setStyleSheet("padding: 4px 10px; border-radius: 10px;")
-            cl.addWidget(lb); self.passos2.append(lb)
+        cl.addSpacing(16)
+        etapas, self.passos2 = monta_etapas(PASSOS_M2)
+        cl.addWidget(etapas, 0, Qt.AlignVCenter)
         dl.addWidget(cab)
         self.abas2 = QTabWidget()
         self.aba_rc = self._aba_resultado_completo()
         self.abas2.addTab(self.aba_rc, "Vínculo das contas e resultado")
+        self.abas2.tabBar().hide()                  # aba única: o título fica no cartão da tela
         dl.addWidget(self.abas2, 1)
         return w
 
@@ -2552,12 +2605,7 @@ class Painel(QMainWindow):
         feitos = [proc, bool(meses), vinc, ger]
         atual = feitos.index(False) if False in feitos else None
         for i, lb in enumerate(self.passos2):
-            if feitos[i]:
-                lb.setText(f"✔  {PASSOS_M2[i]}"); lb.setStyleSheet(f"padding: 4px 10px; border-radius: 10px; background: #E3F1E9; color: {VERDE}; font-weight: 700;")
-            elif i == atual:
-                lb.setText(f"{i + 1}  {PASSOS_M2[i]}"); lb.setStyleSheet(f"padding: 4px 10px; border-radius: 10px; background: {NAVY}; color: white; font-weight: 700;")
-            else:
-                lb.setText(f"{i + 1}  {PASSOS_M2[i]}"); lb.setStyleSheet(f"padding: 4px 10px; border-radius: 10px; background: #E9EDF3; color: {TEXTO2};")
+            pinta_passo(lb, i, PASSOS_M2[i], "feito" if feitos[i] else ("atual" if i == atual else "futuro"))
 
     def _log_rc(self, txt):
         self.log_rc.appendPlainText(txt.rstrip("\n"))
@@ -2566,11 +2614,14 @@ class Painel(QMainWindow):
     # ---------------- módulo 2: resultado completo (despesas e outras receitas da ECD)
     def _aba_resultado_completo(self):
         w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 14, 18, 14)
-        f, l = secao("Módulo 2 · Resultado completo: despesas e outras receitas da ECD",
-                     "Cada conta de resultado do balancete (ECD) do ano-base é vinculada a um tratamento de IBS/CBS (gera crédito, gera débito, "
-                     "ICMS que acaba ou sem efeito), com o % de confiança do vínculo. As contas abaixo da confiança mínima ficam marcadas para "
-                     "revisão: escolha o tratamento na coluna e a revisão é gravada no projeto. O resultado soma a operação (módulo 1) às despesas "
-                     "e outras receitas ajustadas ano a ano, até o lucro líquido. Premissas: fornecedor mantém o preço líquido; preço ao cliente mantido.")
+        explica = ("Cada conta de resultado do balancete (ECD) do ano-base é vinculada a um tratamento de IBS/CBS (gera crédito, gera débito, "
+                   "ICMS que acaba ou sem efeito), com o % de confiança do vínculo. As contas abaixo da confiança mínima ficam marcadas para "
+                   "revisão: escolha o tratamento na coluna e a revisão é gravada no projeto. O resultado soma a operação (módulo 1) às despesas "
+                   "e outras receitas ajustadas ano a ano, até o lucro líquido. Premissas: fornecedor mantém o preço líquido; preço ao cliente mantido.")
+        f, l = secao("Vínculo das contas da ECD e resultado completo",
+                     "Vincule cada conta de resultado a um tratamento de IBS/CBS, revise as de baixa confiança e gere o resultado até o "
+                     "lucro líquido.  ⓘ Passe o mouse aqui para ver como funciona.")
+        f.setToolTip(f"<p style='white-space: normal; width: 460px;'>{explica}</p>")
         lay.addWidget(f)
         lg = QFrame(); lg.setObjectName("cartao"); gl = QHBoxLayout(lg); gl.setContentsMargins(16, 10, 16, 10)
         self.lbl_lig = QLabel(""); self.lbl_lig.setWordWrap(True); gl.addWidget(self.lbl_lig, 1)
@@ -2596,9 +2647,10 @@ class Painel(QMainWindow):
         self.tab_rc.verticalHeader().setVisible(False); self.tab_rc.setAlternatingRowColors(True)
         self.tab_rc.setEditTriggers(QAbstractItemView.NoEditTriggers); self.tab_rc.horizontalHeader().setStretchLastSection(True)
         self.tab_rc.setWordWrap(False); self.tab_rc.verticalHeader().setDefaultSectionSize(30)
-        lay.addWidget(self.tab_rc, 3)
+        lay.addWidget(self.tab_rc, 5)
+        rg = QLabel("REGISTRO"); rg.setObjectName("rotulo_log"); lay.addWidget(rg)
         self.log_rc = QPlainTextEdit(); self.log_rc.setReadOnly(True); self.log_rc.setMaximumBlockCount(2000)
-        lay.addWidget(self.log_rc, 1)
+        self.log_rc.setMinimumHeight(70); lay.addWidget(self.log_rc, 1)
         self._rc_cl, self._rc_proj, self._rc_trat = None, None, None
         return w
 
