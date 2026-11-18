@@ -139,7 +139,7 @@ def _baloes(d: Deck, s, ch, anos, IA, IB, par, marcos, X=0.6, Y=1.85, W=12.1, H=
     n = len(anos); slot = W * pw / n
     marcos = [a for a in marcos if a in anos]
     m = len(marcos)
-    bw, bh = min(3.9, (W - 0.2 * (m - 1)) / max(m, 1)), 0.82
+    bw, bh = min(3.9, (W - 0.2 * (m - 1)) / max(m, 1)), 0.52
     a0 = anos[0]
     for k_, a in enumerate(marcos):
         i = anos.index(a)
@@ -147,16 +147,19 @@ def _baloes(d: Deck, s, ch, anos, IA, IB, par, marcos, X=0.6, Y=1.85, W=12.1, H=
         alto = max(IA.at["Lucro líquido", a], IB.at["Lucro líquido", a]) / 1e6
         py = Y + H * py0 + H * ph * (1 - (alto - base) / (topo - base))
         bx = X + (k_ * (W - bw) / (m - 1) if m > 1 else min(max(cx - bw / 2, 0), W - bw))
-        by = Y + 0.02
+        # o balão desce até logo acima das barras que ele cobre (rabicho curto)
+        ys = [Y + H * py0 + H * ph * (1 - (max(IA.at["Lucro líquido", b_], IB.at["Lucro líquido", b_]) / 1e6 - base) / (topo - base))
+              for j_, b_ in enumerate(anos) if bx - slot / 2 <= X + W * px0 + slot * (j_ + 0.5) <= bx + bw + slot / 2]
+        by = max(Y + 0.02, min(ys + [py]) - bh - 0.45)
         b = s.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGULAR_CALLOUT, Inches(bx), Inches(by), Inches(bw), Inches(bh))
         b.fill.solid(); b.fill.fore_color.rgb = LIGHT; b.line.color.rgb = NAVY; b.line.width = Pt(1); b.shadow.inherit = False
         b.adjustments[0] = (cx - (bx + bw / 2)) / bw
         b.adjustments[1] = (py - 0.25 - (by + bh / 2)) / bh
         tf = b.text_frame; tf.word_wrap = True; tf.vertical_anchor = MSO_ANCHOR.TOP
-        tf.margin_left = tf.margin_right = Inches(0.05); tf.margin_top = Inches(0.03); tf.margin_bottom = Inches(0.02)
+        tf.margin_left = tf.margin_right = Inches(0.05); tf.margin_top = Inches(0.02); tf.margin_bottom = Inches(0.01)
         anterior = anos[i - 1] if i else a
         cab = f"{a} · " + (_tributos_ano(par.loc[anterior], par.loc[a], 2) if a in par.index and anterior in par.index else "")
-        linhas = [(cab, 9, True, NAVY)]
+        linhas = [(cab, 8, True, NAVY)]
         for cen, I, cor in (("A", IA, NAVY), ("B", IB, GOLD)):
             dll = I.at["Lucro líquido", a] - I.at["Lucro líquido", a0]
             dlb = I.at["Variação do lucro bruto frente ao ano-base", a]
@@ -165,7 +168,7 @@ def _baloes(d: Deck, s, ch, anos, IA, IB, par, marcos, X=0.6, Y=1.85, W=12.1, H=
             ir = dll - (dlb + gd + nr)
             sinal = lambda v: ("+" if v >= 0 else "−") + br(abs(v) / 1e6, 2)
             linhas.append((f"{cen}: lucro {sinal(dll)} = bruto {sinal(dlb)} · desp. {sinal(gd)} · não rec. {sinal(nr)} · IR {sinal(ir)}",
-                           8, False, cor))
+                           7, False, cor))
         for k, (tx, tam, neg, c) in enumerate(linhas):
             pg = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
             pg.alignment = PP_ALIGN.LEFT
@@ -270,7 +273,8 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
     grupos = [x for x in ORDEM_GRUPOS if x in pv.index] + [x for x in pv.index if x not in ORDEM_GRUPOS]
     contas_g = cl[(cl["tipo"] == "despesa")].assign(av=lambda t: t["valor"].abs()).sort_values("av", ascending=False)
     def _principais(g_):
-        x = contas_g[contas_g["grupo_dre"] == g_]["descricao"].astype(str).str.strip()
+        x = contas_g[(contas_g["grupo_dre"] == g_) & (contas_g["valor"] < 0)]["descricao"].astype(str).str.strip()
+        x = x[~x.str.match(r"^\s*\(\s*-\s*\)|^\s*\(-")]
         x = x[~x.map(lambda v: normaliza(v).replace(" ", "")[:8]).duplicated()].head(4)
         return ", ".join(_corta(v[:1].upper() + v[1:].lower(), 30) for v in x)
     detalhe = {g_: _principais(g_) for g_ in grupos}
@@ -383,15 +387,37 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
             rb_ = bb.iloc[i]
             tot = str(r["tributo"]).startswith(("Total", "Posição"))
             nome = r["tributo"] if tot else f"{r['lado']} – {r['tributo']}"
-            linhas.append([_corta(nome, 70), _m(r["atual"]), _m(r[str(F)]), _m(r[str(a1)]), _m(rb_[str(F)]), _m(rb_[str(a1)])])
+            linhas.append([_corta(nome, 58), _m(r["atual"]), _m(r[str(F)]), _m(r[str(a1)]), _m(rb_[str(F)]), _m(rb_[str(a1)])])
             dest.append(tot)
-        tb_ = d.tabela(s, 0.6, 1.75, 12.1, 0.3 * (len(linhas) + 1),
+        tb_ = d.tabela(s, 0.6, 1.75, 8.5, 0.3 * (len(linhas) + 1),
                        ["Conta", f"ECD {per:%m/%Y}", f"A · {F}", f"A · {a1}", f"B · {F}", f"B · {a1}"], linhas,
-                       [6.1, 1.2, 1.2, 1.2, 1.2, 1.2], size=10, destaque=lambda i: dest[i])
+                       [3.9, 0.92, 0.92, 0.92, 0.92, 0.92], size=9, destaque=lambda i: dest[i])
+        # caixas: variação do total a recuperar e a recolher frente à ECD
+        tot_ = lambda c, lado: bal[(bal["cenario"] == c) & (bal["tributo"] == f"Total {lado}")].iloc[0]
+        cx_, cw_, ch_ = 9.3, 3.4, 0.8
+        for k, (lado, rot, bom_sobe) in enumerate((("ativo", "A recuperar (ativo)", True), ("passivo", "A recolher (passivo)", False))):
+            for j, (c, cor) in enumerate((("A", NAVY), ("B", GOLD))):
+                r = tot_(c, lado)
+                y_ = 1.75 + (k * 2 + j) * (ch_ + 0.1)
+                d.box(s, cx_, y_, cw_, ch_, LIGHT)
+                d.box(s, cx_, y_, 0.07, ch_, cor, radius=False)
+                partes = [[(f"{rot} – cenário {c}", {"bold": True, "color": cor})],
+                          [(f"ECD R$ {_m(r['atual'])} mi", {"color": MUTED})]]
+                lin_ = []
+                for a in (F, a1):
+                    v = float(r[str(a)]); v0 = float(r["atual"])
+                    if abs(v0) < 1:
+                        lin_.append((f"{a}: R$ {_m(v)} mi   ", {"color": MUTED})); continue
+                    var = v / v0 - 1
+                    sobe = var >= 0
+                    cor_v = GREEN if sobe == bom_sobe else RED
+                    lin_.append((f"{a}: {'▲' if sobe else '▼'} {pp(abs(var))}   ", {"bold": True, "color": cor_v}))
+                partes.append(lin_)
+                d.tb(s, cx_ + 0.15, y_ + 0.04, cw_ - 0.2, ch_ - 0.05, partes, size=10)
         for row in tb_.rows:
             row.height = Inches(0.3)
         pos = lambda c, a: float(bal[(bal["cenario"] == c) & (bal["lado"] == "Posição")][str(a)].iloc[0])
-        y = 1.95 + 0.3 * (len(linhas) + 1)
+        y = max(1.95 + 0.3 * (len(linhas) + 1), 1.75 + 4 * 0.9 + 0.1)
         _leitura_ab(d, s, y,
                     f"a posição líquida (a recuperar − a recolher) vai de R$ {_m(pos('A', a0))} mi para R$ {_m(pos('A', F))} mi em {F} – o "
                     f"PIS/COFINS a recuperar é compensado com a CBS ou ressarcido – e R$ {_m(pos('A', a1))} mi em {a1}, quando o ICMS a recuperar "

@@ -33,14 +33,14 @@ def _fmt(wb):
                 sub=wb.add_format({"italic": True, "font_color": "#667085", "text_wrap": False}),
                 hd=wb.add_format({"bold": True, "font_color": "white", "bg_color": NAVY, "border": 1, "text_wrap": True, "valign": "vcenter"}),
                 hd2=wb.add_format({"bold": True, "font_color": NAVY, "bg_color": "#FDEBD0", "border": 1, "text_wrap": True, "valign": "vcenter"}),
-                rs=wb.add_format({"num_format": "#,##0;[Red]-#,##0"}), rs2=wb.add_format({"num_format": "#,##0.00;[Red]-#,##0.00"}),
-                pct=wb.add_format({"num_format": "0.0%;[Red]-0.0%"}), pct2=wb.add_format({"num_format": "0.00%;[Red]-0.00%"}),
+                rs=wb.add_format({"num_format": "#,##0.00;[Red]-#,##0.00"}), rs2=wb.add_format({"num_format": "#,##0.00;[Red]-#,##0.00"}),
+                pct=wb.add_format({"num_format": "0.00%;[Red]-0.00%"}), pct2=wb.add_format({"num_format": "0.00%;[Red]-0.00%"}),
                 mult=wb.add_format({"num_format": "0.0000"}), int=wb.add_format({"num_format": "0"}),
-                sub_rs=wb.add_format({"num_format": "#,##0;[Red]-#,##0", "bold": True, "bg_color": "#E8EDF7", "top": 1}),
+                sub_rs=wb.add_format({"num_format": "#,##0.00;[Red]-#,##0.00", "bold": True, "bg_color": "#E8EDF7", "top": 1}),
                 sub_tx=wb.add_format({"bold": True, "bg_color": "#E8EDF7", "top": 1, "font_color": NAVY}),
-                sub_pct=wb.add_format({"num_format": "0.0%;[Red]-0.0%", "bold": True, "bg_color": "#E8EDF7", "top": 1}),
+                sub_pct=wb.add_format({"num_format": "0.00%;[Red]-0.00%", "bold": True, "bg_color": "#E8EDF7", "top": 1}),
                 sec=wb.add_format({"bold": True, "font_color": NAVY, "font_size": 12, "bottom": 2, "bottom_color": GOLD}),
-                memo=wb.add_format({"num_format": "#,##0;[Red]-#,##0", "italic": True, "font_color": "#667085"}),
+                memo=wb.add_format({"num_format": "#,##0.00;[Red]-#,##0.00", "italic": True, "font_color": "#667085"}),
                 memo_tx=wb.add_format({"italic": True, "font_color": "#667085"}),
                 expl=wb.add_format({"italic": True, "font_color": "#475467", "text_wrap": False, "font_size": 9}),
                 txt=wb.add_format({"text_wrap": True, "valign": "top"}), rev=wb.add_format({"bg_color": "#FDEBD0"}),
@@ -124,7 +124,7 @@ def _aba_parametros(wb, fmt, cfg, anos, a0) -> dict:
     ws.write(2, 0, "Crédito das despesas mantido integralmente mesmo com vendas em alíquota zero: a tabela oficial da Receita marca a cesta básica "
                    "(200003) e os hortícolas (200014) com manutenção do crédito da operação antecedente."
                    + (f" Fonte: {oficial.versao()}." if oficial.disponivel() else ""), fmt["sub"])
-    ws.set_column(0, 0, 26); ws.set_column(1, 8, 16); ws.set_column(9, 10, 60)
+    ws.set_column(0, 0, 26); ws.set_column(1, 8, 19); ws.set_column(9, 10, 60)
     ws.write(3, 0, "Constantes", fmt["sec"])
     ws.write(4, 0, "PIS/COFINS cheio (não cumulativo)"); ws.write_number(4, 1, PC_CHEIO, fmt["inp"]); wb.define_name("PC_CHEIO", f"='{ABA_PAR}'!$B$5")
     ws.write(5, 0, "Alíquota de IR + CSLL"); ws.write_number(5, 1, cfg.gerais_num("aliquota_ir_csll", 0.34), fmt["inp"])
@@ -273,7 +273,7 @@ def _aba_operacao(wb, fmt, R, anos, a0) -> dict:
     ws.write(0, 0, "Operação (vendas, tributos sobre vendas e CMV): ECD do ano-base projetada pela variação simulada no módulo 1", fmt["tit"])
     ws.write(1, 0, f"Linha do ano = valor contábil de {a0} × (linha simulada do ano ÷ linha simulada de {a0}). Cenário B: receita bruta e tributos "
                    "× (receita líquida de " + str(a0) + " ÷ receita líquida do ano), para manter a receita líquida.", fmt["sub"])
-    ws.set_column(0, 0, 58); ws.set_column(1, len(anos) + 1, 15)
+    ws.set_column(0, 0, 58); ws.set_column(1, len(anos) + 1, 18)
     ws.write(3, 0, "Linha", fmt["hd"]); ws.write(3, 1, f"Contábil {a0}", fmt["hd"])
     for j, a in enumerate(anos, 2):
         ws.write_number(3, j, a, fmt["hd"])
@@ -370,7 +370,7 @@ def _aba_dre(wb, fmt, R, cen, anos, a0, L_op, faixas) -> dict:
     ws.write(0, 0, f"DRE consolidada – cenário {cen}: {CENARIOS[cen]}", fmt["tit"])
     ws.write(1, 0, f"ECD de {a0} (cenário atual) e evolução ano a ano com a reforma: operação (módulo 1) + outras despesas e receitas (módulo 2). "
                    "Valores em R$. Clique nas células para ver a origem do cálculo.", fmt["sub"])
-    ws.set_column(0, 0, 50); ws.set_column(1, len(anos), 15); ws.set_column(len(anos) + 1, len(anos) + 1, 110)
+    ws.set_column(0, 0, 50); ws.set_column(1, len(anos), 18); ws.set_column(len(anos) + 1, len(anos) + 1, 110)
     h = 3
     ws.write(h, 0, "Linha", fmt["hd"])
     for j, a in enumerate(anos, 1):
@@ -444,7 +444,7 @@ def _aba_apuracao(wb, fmt, R, anos, a0, L_op, faixas) -> dict:
     ws.write(0, 0, "Apuração dos tributos sobre o consumo – crédito adicional sobre outras despesas e débito sobre outras receitas", fmt["tit"])
     ws.write(1, 0, "Operação na escala contábil (aba Operação) + crédito de IBS/CBS das despesas e débito das outras receitas (abas de cálculo). "
                    "Positivo = a recolher; crédito adicional = IBS/CBS das despesas + PIS/COFINS do ano − PIS/COFINS que já se credita hoje.", fmt["sub"])
-    ws.set_column(0, 0, 62); ws.set_column(1, len(anos), 15)
+    ws.set_column(0, 0, 62); ws.set_column(1, len(anos), 18)
     (d0, d1), (r0, r1) = faixas["CD"], faixas["CR"]
     out = {}
     lin = 3
@@ -500,7 +500,7 @@ def _aba_apuracao(wb, fmt, R, anos, a0, L_op, faixas) -> dict:
 def _aba_indicadores(wb, fmt, R, anos, a0, L_dre, L_ap, faixas):
     ws = wb.get_worksheet_by_name(ABA_IND)
     ws.write(0, 0, "Indicadores do impacto da reforma – cenário A (receita bruta estática) x cenário B (receita líquida estática)", fmt["tit"])
-    ws.set_column(0, 0, 66); ws.set_column(1, len(anos), 14)
+    ws.set_column(0, 0, 66); ws.set_column(1, len(anos), 17)
     lin = 2
     for cen in ("A", "B"):
         D = ABA_DRE[cen]; Ld = L_dre[cen]; La = L_ap[cen]
@@ -555,7 +555,7 @@ def _aba_grupos(wb, fmt, R, anos, a0, faixas):
     ws.write(0, 0, "Onde está o crédito e o débito de IBS/CBS – por grupo da DRE e ano", fmt["tit"])
     ws.write(1, 0, "Crédito sobre outras despesas (reduz o tributo a recolher) e débito sobre outras receitas; referência: crédito de PIS/COFINS "
                    "que as mesmas despesas geram hoje.", fmt["sub"])
-    ws.set_column(0, 0, 34); ws.set_column(1, 2 + 2 * len(anos), 13)
+    ws.set_column(0, 0, 34); ws.set_column(1, 2 + 2 * len(anos), 16)
     (d0, d1), (r0, r1) = faixas["CD"], faixas["CR"]
     grupos = [g for g in ORDEM_GRUPOS if g in set(calc["grupo_dre"])] + sorted(set(calc["grupo_dre"]) - set(ORDEM_GRUPOS) - {GRUPO_IR, GRUPO_FORA, GRUPO_OPERACAO})
     lin = 3
@@ -607,7 +607,7 @@ def _aba_balanco(wb, fmt, R, anos, a0):
              "débitos (ressarcimento em até 60 dias). ICMS e ISS a recolher acompanham o tributo líquido do ano."]
     for i, n in enumerate(notas, 1):
         ws.write(i, 0, n, fmt["sub"])
-    ws.set_column(0, 0, 62); ws.set_column(1, len(anos) + 1, 14)
+    ws.set_column(0, 0, 62); ws.set_column(1, len(anos) + 1, 17)
     lin = len(notas) + 2
     for cen in ("A", "B"):
         ws.write(lin, 0, f"Cenário {cen} – {CENARIOS[cen]} (R$)", fmt["sec"]); lin += 1
