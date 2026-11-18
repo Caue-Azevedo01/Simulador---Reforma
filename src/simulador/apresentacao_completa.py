@@ -7,6 +7,8 @@ Os números vêm de `resultado_completo.montar` – os mesmos do Excel (que traz
 """
 from __future__ import annotations
 
+import re
+
 from datetime import date
 from pathlib import Path
 
@@ -375,55 +377,93 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
               "O recolhido pela empresa cai porque o tributo passa a ser pago ao longo da cadeia; a carga sobre o preço ao consumidor é a última linha.",
               rotulo="O que gera: ")
 
-    # ---- tributos no balanço (a recuperar e a recolher)
+    # ---- tributos no balanço (a recuperar e a recolher): um slide por cenário e um confronto A x B
     bal = R.get("balanco")
     if bal is not None and len(bal):
         per = R["balanco_contas"]["periodo"].max()
-        s = d.slide("Balanço", "Tributos a recuperar (ativo) e a recolher (passivo)",
-                    f"R$ milhões. Posição da ECD em {per:%m/%Y} e projeção pelo fluxo de cada tributo.")
-        ba, bb = bal[bal["cenario"] == "A"].reset_index(drop=True), bal[bal["cenario"] == "B"].reset_index(drop=True)
+        anos_b = [a for a in anos if a >= F]
+        tot_ = lambda c, nome: bal[(bal["cenario"] == c) & (bal["tributo"] == nome)].iloc[0]
+        lin_ = lambda c, nome: float(bal[(bal["cenario"] == c) & (bal["tributo"] == nome)][str(a1)].sum())
+
+        def _var(v, v0, bom_sobe):
+            if abs(v0) < 1:
+                return "–", MUTED
+            x = v / v0 - 1
+            return ("▲ " if x >= 0 else "▼ ") + pp(abs(x)), (GREEN if (x >= 0) == bom_sobe else RED)
+
+        for c in ("A", "B"):
+            s = d.slide("Balanço", f"Tributos a recuperar e a recolher – cenário {c}",
+                        f"{CENARIOS[c]}. R$ milhões. Posição da ECD em {per:%m/%Y} e projeção pelo fluxo de cada tributo.")
+            x = bal[bal["cenario"] == c].reset_index(drop=True)
+            linhas, dest = [], []
+            for _, r in x.iterrows():
+                tt = str(r["tributo"]).startswith(("Total", "Posição"))
+                nome = r["tributo"] if tt else f"{r['lado']} – {re.sub(r' *[(].*[)]', '', str(r['tributo']))}"
+                linhas.append([_corta(nome, 50), _m(r["atual"])] + [_m(r[str(a)]) for a in anos_b])
+                dest.append(tt)
+            larg = [3.3] + [round(4.6 / (len(anos_b) + 1), 2)] * (len(anos_b) + 1)
+            tb_ = d.tabela(s, 0.6, 1.75, sum(larg), 0.3 * (len(linhas) + 1), ["Conta", f"ECD {per:%m/%Y}"] + [str(a) for a in anos_b],
+                           linhas, larg, size=8, destaque=lambda i: dest[i])
+            for row in tb_.rows:
+                row.height = Inches(0.3)
+            at, ps = tot_(c, "Total ativo"), tot_(c, "Total passivo")
+            va, ca = _var(float(at[str(a1)]), float(at["atual"]), True)
+            vp, cp = _var(float(ps[str(a1)]), float(ps["atual"]), False)
+            cred = lin_(c, "CBS/IBS a recuperar (saldo credor, 2 meses)")
+            expl = (f"O ICMS a recuperar acaba com o ICMS; o saldo do fim de 2032 (R$ {_m(lin_(c, 'Saldo credor de ICMS a compensar com IBS (EC 132)'))} "
+                    f"mi) vira crédito a compensar com o IBS em até 240 meses. O PIS/COFINS a recuperar é usado contra a CBS de {F}. "
+                    "A recolher cai porque o IBS/CBS tem crédito amplo e é apurado mês a mês.")
+            if cred > 0.005e6:
+                expl += f" Com os créditos acima dos débitos, surge CBS/IBS a recuperar (R$ {_m(cred)} mi)."
+            X0 = 0.6 + sum(larg) + 0.25; W0 = 13.333 - 0.6 - X0
+            d.box(s, X0, 1.75, W0, 4.75, LIGHT)
+            d.tb(s, X0 + 0.2, 1.85, W0 - 0.35, 4.6, [
+                [("O que olhar", {"bold": True, "color": NAVY, "size": 15})],
+                [(va, {"bold": True, "color": ca, "size": 22})],
+                [(f"a recuperar (ativo) em {a1}: R$ {_m(at['atual'])} → R$ {_m(at[str(a1)])} mi", {})],
+                [(vp, {"bold": True, "color": cp, "size": 22})],
+                [(f"a recolher (passivo) em {a1}: R$ {_m(ps['atual'])} → R$ {_m(ps[str(a1)])} mi", {})],
+                [(expl, {"size": 11})]], size=12)
+
+        # confronto A x B
+        s = d.slide("Balanço", "Tributos a recuperar e a recolher – confronto cenário A x cenário B",
+                    f"R$ milhões. Diferença = B − A. Posição da ECD em {per:%m/%Y}.")
+        ba = bal[bal["cenario"] == "A"].reset_index(drop=True)
+        bb = bal[bal["cenario"] == "B"].reset_index(drop=True)
         linhas, dest = [], []
         for i, r in ba.iterrows():
             rb_ = bb.iloc[i]
-            tot = str(r["tributo"]).startswith(("Total", "Posição"))
-            nome = r["tributo"] if tot else f"{r['lado']} – {r['tributo']}"
-            linhas.append([_corta(nome, 58), _m(r["atual"]), _m(r[str(F)]), _m(r[str(a1)]), _m(rb_[str(F)]), _m(rb_[str(a1)])])
-            dest.append(tot)
-        tb_ = d.tabela(s, 0.6, 1.75, 8.5, 0.3 * (len(linhas) + 1),
-                       ["Conta", f"ECD {per:%m/%Y}", f"A · {F}", f"A · {a1}", f"B · {F}", f"B · {a1}"], linhas,
-                       [3.9, 0.92, 0.92, 0.92, 0.92, 0.92], size=9, destaque=lambda i: dest[i])
-        # caixas: variação do total a recuperar e a recolher frente à ECD
-        tot_ = lambda c, lado: bal[(bal["cenario"] == c) & (bal["tributo"] == f"Total {lado}")].iloc[0]
-        cx_, cw_, ch_ = 9.3, 3.4, 0.8
-        for k, (lado, rot, bom_sobe) in enumerate((("ativo", "A recuperar (ativo)", True), ("passivo", "A recolher (passivo)", False))):
-            for j, (c, cor) in enumerate((("A", NAVY), ("B", GOLD))):
-                r = tot_(c, lado)
-                y_ = 1.75 + (k * 2 + j) * (ch_ + 0.1)
-                d.box(s, cx_, y_, cw_, ch_, LIGHT)
-                d.box(s, cx_, y_, 0.07, ch_, cor, radius=False)
-                partes = [[(f"{rot} – cenário {c}", {"bold": True, "color": cor})],
-                          [(f"ECD R$ {_m(r['atual'])} mi", {"color": MUTED})]]
-                lin_ = []
-                for a in (F, a1):
-                    v = float(r[str(a)]); v0 = float(r["atual"])
-                    if abs(v0) < 1:
-                        lin_.append((f"{a}: R$ {_m(v)} mi   ", {"color": MUTED})); continue
-                    var = v / v0 - 1
-                    sobe = var >= 0
-                    cor_v = GREEN if sobe == bom_sobe else RED
-                    lin_.append((f"{a}: {'▲' if sobe else '▼'} {pp(abs(var))}   ", {"bold": True, "color": cor_v}))
-                partes.append(lin_)
-                d.tb(s, cx_ + 0.15, y_ + 0.04, cw_ - 0.2, ch_ - 0.05, partes, size=10)
+            tt = str(r["tributo"]).startswith(("Total", "Posição"))
+            if not tt and max(abs(r[str(F)]), abs(r[str(a1)]), abs(rb_[str(F)]), abs(rb_[str(a1)]), abs(r["atual"])) < 0.005e6:
+                continue
+            nome = r["tributo"] if tt else f"{r['lado']} – {re.sub(r' *[(].*[)]', '', str(r['tributo']))}"
+            linhas.append([_corta(nome, 46), _m(r["atual"]), _m(r[str(F)]), _m(rb_[str(F)]), _m(rb_[str(F)] - r[str(F)]),
+                           _m(r[str(a1)]), _m(rb_[str(a1)]), _m(rb_[str(a1)] - r[str(a1)])])
+            dest.append(tt)
+        larg = [3.1, 0.8, 0.7, 0.7, 0.75, 0.7, 0.7, 0.75]
+        tb_ = d.tabela(s, 0.6, 1.75, sum(larg), 0.3 * (len(linhas) + 1),
+                       ["Conta", f"ECD {per:%m/%Y}", f"A · {F}", f"B · {F}", "B − A", f"A · {a1}", f"B · {a1}", "B − A"], linhas, larg,
+                       size=8, destaque=lambda i: dest[i])
         for row in tb_.rows:
             row.height = Inches(0.3)
-        pos = lambda c, a: float(bal[(bal["cenario"] == c) & (bal["lado"] == "Posição")][str(a)].iloc[0])
-        y = max(1.95 + 0.3 * (len(linhas) + 1), 1.75 + 4 * 0.9 + 0.1)
-        _leitura_ab(d, s, y,
-                    f"a posição líquida (a recuperar − a recolher) vai de R$ {_m(pos('A', a0))} mi para R$ {_m(pos('A', F))} mi em {F} – o "
-                    f"PIS/COFINS a recuperar é compensado com a CBS ou ressarcido – e R$ {_m(pos('A', a1))} mi em {a1}, quando o ICMS a recuperar "
-                    "vira crédito a compensar com o IBS (até 240 meses).",
-                    f"R$ {_m(pos('B', F))} mi em {F} e R$ {_m(pos('B', a1))} mi em {a1}; com a receita bruta ajustada, os débitos mudam e o saldo de "
-                    "CBS/IBS pode ficar credor (a recuperar).", rotulo="Leitura", size=11)
+        pa, pb = tot_("A", "Posição líquida (ativo − passivo)"), tot_("B", "Posição líquida (ativo − passivo)")
+        dif = float(pb[str(a1)] - pa[str(a1)])
+        rj1 = float(IB.at["Reajuste da receita bruta frente ao ano-base", a1])
+        rjF = float(IB.at["Reajuste da receita bruta frente ao ano-base", F])
+        pcA = float(ba.loc[ba["tributo"] == "PIS/COFINS a recuperar", str(F)].sum())
+        pcB = float(bb.loc[bb["tributo"] == "PIS/COFINS a recuperar", str(F)].sum())
+        X0 = 0.6 + sum(larg) + 0.25; W0 = 13.333 - 0.6 - X0
+        d.box(s, X0, 1.75, W0, 4.75, LIGHT)
+        d.tb(s, X0 + 0.2, 1.85, W0 - 0.35, 4.6, [
+            [("O que olhar", {"bold": True, "color": NAVY, "size": 15})],
+            [(("+" if dif >= 0 else "−") + f"R$ {_m(abs(dif))} mi", {"bold": True, "color": GREEN if dif >= 0 else RED, "size": 22})],
+            [(f"de posição líquida em {a1} no cenário B (R$ {_m(pb[str(a1)])} mi) frente ao A (R$ {_m(pa[str(a1)])} mi).", {})],
+            [("Por quê: ", {"bold": True, "color": NAVY}),
+             (f"no B a receita bruta se ajusta para manter a líquida ({'+' if rjF >= 0 else '−'}{pp(abs(rjF))} em {F} e "
+              f"{'+' if rj1 >= 0 else '−'}{pp(abs(rj1))} em {a1}). Em {F}, receita maior gera mais CBS, que consome mais PIS/COFINS a "
+              f"recuperar (A R$ {_m(pcA)} x B R$ {_m(pcB)} mi). Em {a1}, receita menor reduz os débitos de IBS/CBS: menos a recolher e, "
+              "se os créditos superam os débitos, saldo a recuperar. O ICMS a compensar com o IBS é igual nos dois (vem dos créditos).", {"size": 11})]],
+             size=12)
 
     # ---- DRE nos dois cenários
     for cen in ("A", "B"):
@@ -431,6 +471,56 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
         if COMPLETO:
             for bloco in [anos[i:i + 5] for i in range(0, len(anos), 5)]:
                 _slide_dre(d, R, cen, bloco, f"DRE ano a ano – cenário {cen} ({bloco[0]} a {bloco[-1]})", com_expl=False)
+
+    # ---- comparativo A x B dos impactos na DRE
+    def _dre_v(c, chaves, a):
+        dr = R[c]["dre"].set_index("chave")
+        return float(sum(dr.at[k, a] for k in chaves if k in dr.index))
+    lb_ = [("Receita bruta de vendas", ["rb"]), ("− Tributos sobre vendas", ["icms", "pc", "ipi", "cbs", "ibs"]),
+           ("− Devoluções e cancelamentos", ["dev"]), ("= Receita líquida de vendas", ["rl"]), ("− Custo das mercadorias vendidas", ["cmv"]),
+           ("= Lucro bruto", ["lb"]), ("Outras despesas e receitas (líquido)", ["lair", "-lb"]), ("= Resultado antes do IR e da CSLL", ["lair"]),
+           ("− IR e CSLL", ["ir"]), ("= Lucro líquido", ["ll"])]
+
+    def _v(c, ch, a):
+        return sum((-1 if k.startswith("-") else 1) * _dre_v(c, [k.lstrip("-")], a) for k in ch)
+    s = d.slide("DRE consolidada", "Impactos na DRE – cenário A x cenário B",
+                f"R$ milhões. A: {CENARIOS['A'].lower()}; B: {CENARIOS['B'].lower()}. Diferença = B − A.")
+    linhas, dest = [], []
+    for rot, ch in lb_:
+        lin = [rot, _m(_v("A", ch, a0))]
+        for a in (F, a1):
+            va_, vb_ = _v("A", ch, a), _v("B", ch, a)
+            lin += [_m(va_), _m(vb_), _m(vb_ - va_)]
+        linhas.append(lin); dest.append(rot.startswith("="))
+    ml = lambda c, a: _v(c, ["ll"], a) / _v(c, ["rl"], a) if _v(c, ["rl"], a) else 0.0
+    linhas.append(["Margem líquida (% da receita líquida)", pp(ml("A", a0))] +
+                  sum([[pp(ml("A", a)), pp(ml("B", a)), ("−" if ml("B", a) < ml("A", a) else "") + pp(abs(ml("B", a) - ml("A", a)))] for a in (F, a1)], []))
+    dest.append(False)
+    larg = [3.0, 0.75, 0.72, 0.72, 0.72, 0.72, 0.72, 0.72]
+    d.tabela(s, 0.6, 1.75, sum(larg), 0.34 * (len(linhas) + 1),
+             ["Linha", f"{a0}", f"A · {F}", f"B · {F}", "B − A", f"A · {a1}", f"B · {a1}", "B − A"], linhas, larg, size=9,
+             destaque=lambda i: dest[i])
+    llA, llB = _v("A", ["ll"], a1), _v("B", ["ll"], a1)
+    rbd = _v("B", ["rb"], a1) - _v("A", ["rb"], a1)
+    lbd = _v("B", ["lb"], a1) - _v("A", ["lb"], a1)
+    odd = _v("B", ["lair", "-lb"], a1) - _v("A", ["lair", "-lb"], a1)
+    rj1 = float(IB.at["Reajuste da receita bruta frente ao ano-base", a1])
+    cA = float(IA.at["Carga sobre o preço ao consumidor (débitos ÷ receita bruta)", a1])
+    c0 = float(IA.at["Carga sobre o preço ao consumidor (débitos ÷ receita bruta)", a0])
+    X0 = 0.6 + sum(larg) + 0.25; W0 = 13.333 - 0.6 - X0
+    dif = llB - llA
+    d.box(s, X0, 1.75, W0, 4.75, LIGHT)
+    d.tb(s, X0 + 0.2, 1.85, W0 - 0.35, 4.6, [
+        [("O que olhar", {"bold": True, "color": NAVY, "size": 15})],
+        [(("+" if dif >= 0 else "−") + f"R$ {_m(abs(dif))} mi", {"bold": True, "color": GREEN if dif >= 0 else RED, "size": 22})],
+        [(f"de lucro líquido em {a1} no cenário B (R$ {_m(llB)} mi) frente ao A (R$ {_m(llA)} mi).", {})],
+        [("Cenário A: ", {"bold": True, "color": NAVY}),
+         (f"o preço ao consumidor é mantido; a queda da carga sobre o preço ({pp(c0)} → {pp(cA)}) fica com a empresa.", {"size": 11})],
+        [("Cenário B: ", {"bold": True, "color": GOLD}),
+         (f"o preço cai {pp(abs(rj1))} para manter a receita líquida; a redução vai para o consumidor.", {"size": 11})],
+        [("Diferença: ", {"bold": True, "color": NAVY}),
+         (f"receita bruta R$ {_m(rbd)} mi, lucro bruto R$ {_m(lbd)} mi; outras despesas e receitas R$ {_m(odd)} mi (só o débito sobre "
+          f"outras receitas muda); o IR/CSLL acompanha a diferença.", {"size": 11})]], size=12)
 
     # ---- indicadores A x B
     s = d.slide("Indicadores", f"Indicadores do impacto – cenário A x cenário B ({', '.join(map(str, A3))})",
