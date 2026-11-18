@@ -455,11 +455,14 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
         d.tabela(s, 0.6, 1.8, 12.1, 0.3 * (len(linhas) + 1), ["Indicador"] + [str(a) for a in anos], linhas,
                  [3.95] + [8.15 / len(anos)] * len(anos), size=9)
 
-    # ---- impacto por indicador (um slide para cada)
+    # ---- impacto por indicador: linha (receitas, lucro bruto, margens, carga) e cartões (EBITDA/EBIT, ganho das outras despesas)
+    import math
+    from pptx.util import Pt
     cats = [str(a) for a in anos]
     serie = lambda n_, k=1e6: [IA.at[n_, a] / k for a in anos]
     sg = lambda v: ("+" if v >= 0 else "−") + f"R$ {_m(abs(v))} mi"
-    sgp = lambda v: ("+" if v >= 0 else "−") + pp(abs(v))
+    marcos_c = [a for a in dict.fromkeys([a0, F, 2029, a1]) if a in anos]
+    marco_txt = {a0: "ano-base", F: "entra a CBS", 2029: "ICMS começa a cair", a1: "regime pleno"}
 
     def _quadro(s, blocos):
         X0, W0 = 9.05, 3.65
@@ -469,13 +472,46 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
     def _grande(txt, bom=True):
         return [(txt, {"bold": True, "color": GREEN if bom else RED, "size": 22})]
 
-    # 1) receita bruta
-    s = d.slide("Impacto por indicador", "Impacto na receita bruta: tributos sobre vendas e receita líquida",
-                f"R$ milhões, {a0} a {a1}. Receita bruta estática: o preço ao consumidor é mantido.")
-    d.grafico(s, XL_CHART_TYPE.COLUMN_CLUSTERED, 0.6, 1.75, 8.2, 4.5, cats,
-              {"Tributos sobre vendas": [-v for v in serie("Tributos sobre vendas")],
-               "Variação da receita líquida frente ao ano-base": serie("Variação da receita líquida frente ao ano-base")},
-              fmt="#,##0.00", cores=[NAVY, GOLD])
+    def _linha(s, series, fmt, pct=False, cores=None, abaixo=()):
+        """Gráfico de linha (eixo ajustado aos dados, sem barras negativas) com os marcos anotados embaixo."""
+        ch = d.grafico(s, XL_CHART_TYPE.LINE_MARKERS, 0.6, 1.75, 8.2, 4.2, cats, series, fmt=fmt, cores=cores or [NAVY, GOLD, GREEN])
+        from pptx.enum.chart import XL_LABEL_POSITION
+        vals = [v for vs in series.values() for v in vs]
+        lo, hi = min(vals), max(vals)
+        if pct:                                   # percentuais: eixo de 0% em degraus de 5%
+            ch.value_axis.minimum_scale = 0.0
+            ch.value_axis.maximum_scale = math.ceil((hi + 0.02) * 20) / 20
+            ch.value_axis.major_unit = 0.05
+        else:
+            folga = (hi - lo) * 0.25 or abs(hi) * 0.1 or 1
+            passo = 10 ** math.floor(math.log10(folga))
+            ch.value_axis.minimum_scale = max(0.0, math.floor((lo - folga) / passo) * passo)
+            ch.value_axis.maximum_scale = math.ceil((hi + folga) / passo) * passo
+        ch.value_axis.tick_labels.number_format = "0%" if pct else "#,##0"
+        ch.value_axis.has_major_gridlines = True
+        for k, ser in enumerate(ch.series):
+            ser.data_labels.font.size = Pt(8)
+            ser.data_labels.position = XL_LABEL_POSITION.BELOW if k in abaixo else XL_LABEL_POSITION.ABOVE
+        d.tb(s, 0.6, 6.0, 8.2, 0.3, "  ·  ".join(f"{a}: {marco_txt.get(a, '')}" for a in marcos_c), size=9, color=MUTED)
+        return ch
+
+    def _cartoes(s, y, rotulo, nome_, cor):
+        """Uma fila de cartões (ano-marco): valor e variação frente ao ano-base."""
+        n = len(marcos_c); gap = 0.15; w = (8.2 - gap * (n - 1)) / n
+        d.tb(s, 0.6, y, 8.2, 0.3, rotulo, size=12, bold=True, color=cor)
+        for k, a in enumerate(marcos_c):
+            x = 0.6 + k * (w + gap)
+            d.box(s, x, y + 0.32, w, 1.0, LIGHT)
+            v, dv = IA.at[nome_, a], IA.at[nome_, a] - IA.at[nome_, a0]
+            var = [("base", {"color": MUTED, "size": 10})] if a == a0 else \
+                [(("▲ " if dv >= 0 else "▼ ") + f"{_m(abs(dv))}", {"color": GREEN if dv >= 0 else RED, "size": 10, "bold": True})]
+            d.tb(s, x + 0.12, y + 0.36, w - 0.2, 0.95, [[(f"{a} · {marco_txt.get(a, '')}", {"color": MUTED, "size": 9})],
+                                                       [(f"R$ {_m(v)} mi", {"bold": True, "color": NAVY, "size": 16})], var], size=10)
+
+    # 1) receitas (linha)
+    s = d.slide("Impacto por indicador", "Receita bruta x receita líquida",
+                f"R$ milhões, {a0} a {a1}. Receita bruta estática: o preço ao consumidor é mantido; muda o que fica de tributo.")
+    _linha(s, {"Receita bruta": serie("Receita bruta de vendas"), "Receita líquida": serie("Receita líquida de vendas")}, "#,##0.00", abaixo=(1,))
     trib0, trib1 = -IA.at["Tributos sobre vendas", a0], -IA.at["Tributos sobre vendas", a1]
     drl = IA.at["Variação da receita líquida frente ao ano-base", a1]
     rb0 = IA.at["Receita bruta de vendas", a0]
@@ -484,34 +520,58 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
                 [("Por quê: ", {"bold": True, "color": NAVY}),
                  (f"os tributos sobre vendas passam de R$ {_m(trib0)} mi ({pp(trib0 / rb0)} da receita bruta) para R$ {_m(trib1)} mi "
                   f"({pp(trib1 / rb0)}) em {a1}: ICMS e PIS/COFINS saem, CBS e IBS entram com as reduções da cesta e dos produtos (módulo 1). "
-                  f"Em {F} a CBS cheia ainda pesa mais: receita líquida {sg(IA.at['Variação da receita líquida frente ao ano-base', F])}.",
+                  f"Em {F} a CBS cheia pesa mais: receita líquida {sg(IA.at['Variação da receita líquida frente ao ano-base', F])}.",
                   {"size": 11})]])
 
-    # 2) EBITDA e EBIT (resultado operacional), com balões
-    s = d.slide("Impacto por indicador", "Impacto no EBITDA e no resultado operacional (EBIT)",
-                f"R$ milhões. Nos balões, o que explica a variação do EBIT frente a {a0}: lucro bruto e outras despesas e receitas.")
-    ch = d.grafico(s, XL_CHART_TYPE.COLUMN_CLUSTERED, 0.6, 1.75, 8.2, 4.5, cats,
-                   {"EBITDA": serie("EBITDA"), "Resultado operacional (EBIT)": serie(EBIT)}, fmt="#,##0.00", cores=[GOLD, NAVY])
-    ch.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW
-    _baloes(d, s, ch, anos, IA, par, list(dict.fromkeys([a for a in (F, 2029, a1) if a in anos])), X=0.6, Y=1.75, W=8.2, H=4.5,
-            serie=EBIT, escala=("EBITDA", EBIT))
+    # 2) lucro bruto (linha)
+    s = d.slide("Impacto por indicador", "Lucro bruto", f"R$ milhões, {a0} a {a1}. Receita líquida − custo das mercadorias vendidas (módulo 1).")
+    _linha(s, {"Lucro bruto": serie("Lucro bruto")}, "#,##0.00")
+    dlb = IA.at["Variação do lucro bruto frente ao ano-base", a1]
+    _quadro(s, [_grande(sg(dlb), dlb >= 0),
+                [(f"de lucro bruto em {a1}: R$ {_m(IA.at['Lucro bruto', a0])} → R$ {_m(IA.at['Lucro bruto', a1])} mi.", {})],
+                [("Por quê: ", {"bold": True, "color": NAVY}),
+                 (f"a receita líquida sobe {sg(drl)} e o custo cai sem os tributos embutidos que acabam (ICMS-ST, monofásico e IPI). "
+                  f"Em {F}: {sg(IA.at['Variação do lucro bruto frente ao ano-base', F])}.", {"size": 11})]])
+
+    # 3) margens (linha)
+    s = d.slide("Impacto por indicador", "Margens bruta, EBITDA e operacional (EBIT)", "% da receita líquida de vendas.")
+    _linha(s, {"Margem bruta": serie("Margem bruta (% da receita líquida)", 1),
+               "Margem EBITDA": serie("Margem EBITDA (% da receita líquida)", 1),
+               "Margem EBIT": serie("Margem operacional – EBIT (% da receita líquida)", 1)}, "0.00%", pct=True, abaixo=(2,))
+    mb0, mb1 = IA.at["Margem bruta (% da receita líquida)", a0], IA.at["Margem bruta (% da receita líquida)", a1]
+    me0, me1 = IA.at["Margem operacional – EBIT (% da receita líquida)", a0], IA.at["Margem operacional – EBIT (% da receita líquida)", a1]
+    _quadro(s, [_grande(("▲ " if me1 >= me0 else "▼ ") + br(abs(me1 - me0) * 100, 2) + " p.p.", me1 >= me0),
+                [(f"de margem EBIT em {a1}: {pp(me0)} → {pp(me1)}.", {})],
+                [(f"Margem bruta {pp(mb0)} → {pp(mb1)}; margem EBITDA {pp(IA.at['Margem EBITDA (% da receita líquida)', a0])} → "
+                  f"{pp(IA.at['Margem EBITDA (% da receita líquida)', a1])}.", {"size": 11})],
+                [("Por quê: ", {"bold": True, "color": NAVY}),
+                 ("a margem bruta sobe com a troca dos tributos sobre vendas e o custo sem os tributos embutidos; as despesas quase não mudam em "
+                  "valor, então o ganho chega inteiro ao EBITDA e ao EBIT.", {"size": 11})]])
+
+    # 4) EBITDA e EBIT (cartões)
+    s = d.slide("Impacto por indicador", "EBITDA e resultado operacional (EBIT)", f"R$ milhões nos anos-marco; variação frente a {a0}.")
+    _cartoes(s, 1.7, "EBITDA", "EBITDA", GOLD)
+    _cartoes(s, 3.15, "Resultado operacional (EBIT)", EBIT, NAVY)
+    mot = []
+    for a in marcos_c[1:]:
+        mot.append([(f"{a}: ", {"bold": True, "color": NAVY}),
+                    (f"EBIT {sg(IA.at['Variação do EBIT frente ao ano-base', a])} = lucro bruto {sg(IA.at['Variação do lucro bruto frente ao ano-base', a])}"
+                     f" + outras despesas e receitas {sg(IA.at[GANHO, a])}", {})])
+    d.tb(s, 0.6, 4.65, 8.2, 1.6, mot, size=11)
     dE = IA.at["Variação do EBIT frente ao ano-base", a1]
     _quadro(s, [_grande(sg(dE), dE >= 0),
-                [(f"de resultado operacional (EBIT) em {a1}: R$ {_m(IA.at[EBIT, a0])} → R$ {_m(IA.at[EBIT, a1])} mi.", {})],
-                [(f"Margem EBIT {pp(IA.at['Margem operacional – EBIT (% da receita líquida)', a0])} → "
-                  f"{pp(IA.at['Margem operacional – EBIT (% da receita líquida)', a1])}; EBITDA {sg(IA.at['Variação do EBITDA frente ao ano-base', a1])}.",
-                  {"size": 11})],
+                [(f"de EBIT em {a1}: R$ {_m(IA.at[EBIT, a0])} → R$ {_m(IA.at[EBIT, a1])} mi; EBITDA "
+                  f"{sg(IA.at['Variação do EBITDA frente ao ano-base', a1])}.", {})],
                 [("Por quê: ", {"bold": True, "color": NAVY}),
-                 (f"lucro bruto {sg(IA.at['Variação do lucro bruto frente ao ano-base', a1])} (troca dos tributos sobre vendas e custo sem os "
-                  f"tributos embutidos) e outras despesas e receitas {sg(IA.at[GANHO, a1])}. Em {F} o EBIT cai "
-                  f"({sg(IA.at['Variação do EBIT frente ao ano-base', F])}): a CBS cheia entra antes de o ICMS começar a cair.", {"size": 11})]])
+                 (f"quase todo o ganho vem do lucro bruto (operação); as outras despesas e receitas somam {sg(IA.at[GANHO, a1])}. "
+                  f"Em {F} o EBIT cai ({sg(IA.at['Variação do EBIT frente ao ano-base', F])}): a CBS cheia entra antes de o ICMS começar a cair.",
+                  {"size": 11})]])
 
-    # 3) ganho das outras despesas e receitas
+    # 5) ganho das outras despesas e receitas (cartões)
     s = d.slide("Impacto por indicador", "Ganho das outras despesas e receitas",
-                "R$ milhões. Crédito de IBS/CBS sobre despesas, tributos embutidos que saem do preço do fornecedor e débito sobre outras receitas.")
-    d.grafico(s, XL_CHART_TYPE.COLUMN_CLUSTERED, 0.6, 1.75, 8.2, 4.5, cats,
-              {"Ganho no resultado": serie(GANHO), "Crédito de IBS/CBS sobre despesas": serie("Crédito de IBS/CBS sobre outras despesas")},
-              fmt="#,##0.00", cores=[GREEN, NAVY])
+                f"R$ milhões nos anos-marco. Crédito de IBS/CBS (caixa) e ganho no resultado (tributos embutidos que saem do preço).")
+    _cartoes(s, 1.7, "Ganho no resultado", GANHO, GREEN)
+    _cartoes(s, 3.15, "Crédito de IBS/CBS sobre outras despesas", "Crédito de IBS/CBS sobre outras despesas", NAVY)
     g1 = IA.at[GANHO, a1]
     _quadro(s, [_grande(sg(g1), g1 >= 0),
                 [(f"no resultado em {a1} ({sg(IA.at[GANHO, F])} em {F}).", {})],
@@ -521,13 +581,11 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
                   f"menos o PIS/COFINS perdido no aluguel e o débito sobre outras receitas (R$ {_m(IA.at['Débito de IBS/CBS sobre outras receitas', a1])} mi).",
                   {"size": 11})]])
 
-    # 4) carga
-    s = d.slide("Impacto por indicador", "Impacto na carga dos tributos sobre o consumo",
+    # 6) carga (linha)
+    s = d.slide("Impacto por indicador", "Carga dos tributos sobre o consumo",
                 "% da receita bruta. Carga sobre o preço = débitos ÷ receita bruta; recolhido = o que a empresa paga depois dos créditos.")
-    d.grafico(s, XL_CHART_TYPE.COLUMN_CLUSTERED, 0.6, 1.75, 8.2, 4.5, cats,
-              {"Carga sobre o preço ao consumidor": serie("Carga sobre o preço ao consumidor (débitos ÷ receita bruta)", 1),
-               "Tributos recolhidos pela empresa": serie("Tributos recolhidos pela empresa (% da receita bruta)", 1)},
-              fmt="0.00%", cores=[NAVY, GOLD])
+    _linha(s, {"Carga sobre o preço ao consumidor": serie("Carga sobre o preço ao consumidor (débitos ÷ receita bruta)", 1),
+               "Tributos recolhidos pela empresa": serie("Tributos recolhidos pela empresa (% da receita bruta)", 1)}, "0.00%", pct=True)
     c0, c1 = IA.at["Carga sobre o preço ao consumidor (débitos ÷ receita bruta)", a0], IA.at["Carga sobre o preço ao consumidor (débitos ÷ receita bruta)", a1]
     r0_, r1_ = IA.at["Tributos recolhidos pela empresa (% da receita bruta)", a0], IA.at["Tributos recolhidos pela empresa (% da receita bruta)", a1]
     _quadro(s, [_grande(("▼ " if c1 < c0 else "▲ ") + br(abs(c1 - c0) * 100, 2) + " p.p.", c1 < c0),
