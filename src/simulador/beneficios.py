@@ -175,7 +175,7 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     ncm_rev = df["item"].astype(str).map(rev["ncm"]).fillna("")
     # códigos reaproveitados (ex.: jan–mar sem dígito verificador): a revisão vale para a NCM revisada; se ela não é a NCM principal
     # do item, vai só para as vendas daquela NCM (tabela beneficios_ncm) e o item segue com o enquadramento do sistema
-    rev_outra_ncm = ct_rev.notna() & _ncm_valida(ncm_rev) & (ncm_rev != df["ncm"].astype(str))
+    rev_outra_ncm = ct_rev.notna() & _ncm_valida(ncm_rev) & _ncm_valida(df["ncm"]) & (ncm_rev != df["ncm"].astype(str))
     revisado = ct_rev.notna() & ct_rev.isin(gi.index) & ~rev_outra_ncm
     final = np.where(revisado, ct_rev, final)
     sit[revisado] = "REVISADO"
