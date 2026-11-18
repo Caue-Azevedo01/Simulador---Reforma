@@ -301,18 +301,24 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
               f"no preço, menos o PIS/COFINS perdido no aluguel: R$ {_m(IA.at[GANHO, F])} mi em {F} e R$ {_m(IA.at[GANHO, a1])} mi em {a1}.",
               rotulo="O que gera: ")
 
-    # ---- débito sobre outras receitas (sem as linhas zeradas; o que muda em cada receita)
-    rc = calc[calc["tipo"] == "receita"]
-    s = d.slide("Débito sobre outras receitas", "Débito de IBS/CBS sobre as outras receitas", f"R$ milhões, com 3 casas. {F}: CBS cheia e IBS de teste; {a1}: regime pleno.")
+    # ---- débito sobre outras receitas: tributo de hoje x tributos do ano (CBS/IBS por fora e o ISS que ainda existe)
+    rc = calc[calc["tipo"] == "receita"].copy()
+    s = d.slide("Débito sobre outras receitas", "Débito de IBS/CBS sobre as outras receitas",
+                f"R$ milhões, com 3 casas. Preço ao cliente mantido: efeito no resultado = tributo de hoje − tributos do ano. "
+                f"{F}: CBS cheia e IBS de teste; {a1}: regime pleno.")
     if rc.empty:
         d.tb(s, 0.6, 2.0, 12.1, 1.0, "Não há outras receitas tributáveis no ano-base.", size=16, color=MUTED)
     else:
-        pr = rc.pivot_table(index="tratamento", columns="ano", values=["valor", "liq_base", "deb_A", "efeito_A"],
-                            aggfunc="sum").fillna(0.0)
+        rc["pc_hoje"] = rc["valor"] * rc["pc_embutido"]
+        rc["iss_hoje"] = rc["valor"] * rc["iss_icms_embutido"]
+        rc["pc_ano"] = rc["base_A"] * rc["pc_embutido"] * rc["pis_cofins_vigente"]
+        rc["iss_ano"] = rc["base_A"] * rc["iss_icms_embutido"] * rc["fator_icms"]
+        pr = rc.pivot_table(index="tratamento", columns="ano", aggfunc="sum",
+                            values=["valor", "pc_hoje", "iss_hoje", "pc_ano", "iss_ano", "deb_A", "efeito_A"]).fillna(0.0)
         pr = pr[(pr[("valor", a0)].abs() >= 0.0005e6) | (pr[("deb_A", a1)].abs() >= 0.0005e6)]
         m2 = lambda v: ("−" if v < -0.0005e6 else "") + br(abs(v) / 1e6, 3)
         k_ = lambda a, red: (par.at[a, "cbs"] + par.at[a, "ibs"]) * (1 - red)
-        hoje = lambda t_: pr.at[t_, ("valor", a0)] - pr.at[t_, ("liq_base", a0)]
+        v_ = lambda t_, c, a: float(pr.at[t_, (c, a)])
 
         def muda(t_):
             r = trat.loc[t_]
@@ -321,36 +327,46 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
                 hoje_.append(f"PIS/COFINS {pp(r['pc_embutido'], 2)}")
             if r["iss_icms_embutido"] > 0:
                 hoje_.append(f"ISS {pp(r['iss_icms_embutido'], 2)}")
-            red = f" (redução de {pp(r['reducao'], 0)})" if r["reducao"] > 0 else ""
-            return (f"Hoje: {' + '.join(hoje_) if hoje_ else 'sem PIS/COFINS'} dentro do preço → IBS/CBS por fora de "
-                    f"{pp(k_(F, r['reducao']), 2)} em {F} e {pp(k_(a1, r['reducao']), 2)} em {a1}{red}")
+            red = f" (red. {pp(r['reducao'], 0)})" if r["reducao"] > 0 else ""
+            iss_f = " + ISS" if r["iss_icms_embutido"] > 0 else ""
+            return (f"Hoje {' + '.join(hoje_) if hoje_ else 'sem tributo'} → {F}: CBS {pp(k_(F, r['reducao']), 2)}{iss_f}; "
+                    f"{a1}: IBS/CBS {pp(k_(a1, r['reducao']), 2)}{red}")
 
-        cols = [("deb_A", F), ("efeito_A", F), ("deb_A", a1), ("efeito_A", a1)]
-        linhas = [[_corta(trat.loc[k, "descricao"].split(":")[0], 32), m2(pr.at[k, ("valor", a0)]), m2(hoje(k)), muda(k)] +
-                  [m2(pr.at[k, c_]) for c_ in cols] for k in pr.index]
-        linhas.append(["Total", m2(pr[("valor", a0)].sum()), m2(sum(hoje(k) for k in pr.index)), ""] +
-                      [m2(pr[c_].sum()) for c_ in cols])
-        cab = ["Receita", f"Valor {a0}", f"Tributo hoje {a0}", "O que muda"] + \
-              [f"{t_} {a}" for a in (F, a1) for t_ in ("Débito", "Efeito no resultado")]
-        tb_ = d.tabela(s, 0.6, 1.75, 12.1, 0.42 * (len(linhas) + 1), cab, linhas,
-                       [2.3, 0.85, 0.9, 4.45] + [0.9] * 4, size=9, destaque=lambda i: i == len(linhas) - 1)
-        _esquerda(tb_, 0, len(linhas) + 1); _esquerda(tb_, 3, len(linhas) + 1)
+        def lin(t_):
+            return [_corta(trat.loc[t_, "descricao"].split(":")[0], 28), m2(v_(t_, "valor", a0)), m2(v_(t_, "pc_hoje", a0)),
+                    m2(v_(t_, "iss_hoje", a0)),
+                    m2(v_(t_, "deb_A", F) + v_(t_, "pc_ano", F)), m2(v_(t_, "iss_ano", F)), m2(v_(t_, "efeito_A", F)),
+                    m2(v_(t_, "deb_A", a1) + v_(t_, "pc_ano", a1)), m2(v_(t_, "iss_ano", a1)), m2(v_(t_, "efeito_A", a1)), muda(t_)]
+        linhas = [lin(k) for k in pr.index]
+        tot = lambda c, a: float(pr[(c, a)].sum())
+        linhas.append(["Total", m2(tot("valor", a0)), m2(tot("pc_hoje", a0)), m2(tot("iss_hoje", a0)),
+                       m2(tot("deb_A", F) + tot("pc_ano", F)), m2(tot("iss_ano", F)), m2(tot("efeito_A", F)),
+                       m2(tot("deb_A", a1) + tot("pc_ano", a1)), m2(tot("iss_ano", a1)), m2(tot("efeito_A", a1)), ""])
+        cab = ["Receita", f"Valor {a0}", "Hoje: PIS/COFINS", "Hoje: ISS", f"{F}: CBS/IBS", f"{F}: ISS", f"{F}: efeito",
+               f"{a1}: CBS/IBS", f"{a1}: ISS", f"{a1}: efeito", "Alíquotas"]
+        larg = [1.85, 0.75, 0.8, 0.7, 0.8, 0.7, 0.8, 0.8, 0.7, 0.8, 3.4]
+        tb_ = d.tabela(s, 0.6, 1.75, sum(larg), 0.42 * (len(linhas) + 1), cab, linhas, larg, size=9,
+                       destaque=lambda i: i == len(linhas) - 1,
+                       cores=lambda i, j: ((RED if linhas[i][j].startswith("−") else GREEN) if j in (6, 9) and linhas[i][j] not in ("0,000", "") else None))
+        _esquerda(tb_, 0, len(linhas) + 1); _esquerda(tb_, 10, len(linhas) + 1)
         y = 2.0 + 0.42 * (len(linhas) + 1)
-        # exemplo com a maior receita
-        ex = pr[("valor", a0)].abs().idxmax()
-        nome = _corta(trat.loc[ex, "descricao"].split(":")[0], 30).lower()
-        kx = k_(a1, trat.loc[ex, "reducao"])
-        vx = pr.at[ex, ("valor", a0)]
-        d.tb(s, 0.6, y, 12.1, 0.55,
-             [[("Por que o débito é menor que o valor × a alíquota: ", {"bold": True, "color": NAVY}),
-               (f"o débito é o tributo, não a receita. Em {a0} essas receitas não têm IBS/CBS (o tributo de hoje é o PIS/COFINS e o ISS dentro "
-                f"do preço, coluna \"Tributo hoje\"). A alíquota sobe de {pp(k_(F, 0), 2)} em {F} para {pp(k_(a1, 0), 2)} em {a1}, e o débito "
-                f"sobe junto.", {})]], size=10)
-        _leitura_ab(d, s, y + 0.6,
-                    f"o cliente paga o mesmo valor total, que passa a incluir o IBS/CBS por fora: débito = valor ÷ (1 + alíquota) × alíquota – "
-                    f"{nome}: R$ {m2(vx)} ÷ {br(1 + kx, 2)} × {pp(kx, 2)} = R$ {m2(pr.at[ex, ('deb_A', a1)])} mi em {a1}. A receita líquida "
-                    f"cai nesse valor, menos o tributo de hoje que deixa de existir – é o efeito no resultado.",
-                    rotulo="O que gera", size=11)
+        # exemplo: a receita com ISS (a mais confusa) ou a maior
+        com_iss = [k for k in pr.index if v_(k, "iss_hoje", a0) > 0]
+        ex = max(com_iss, key=lambda k: v_(k, "valor", a0)) if com_iss else pr[("valor", a0)].abs().idxmax()
+        nome = _corta(trat.loc[ex, "descricao"].split(":")[0], 34).lower()
+        txt = [[("Como ler: ", {"bold": True, "color": NAVY}),
+                ("o cliente paga o mesmo valor total. O IBS/CBS é por fora (débito = valor ÷ (1 + alíquota) × alíquota) e não entra na base do "
+                 "ISS. O efeito no resultado é a diferença entre o tributo de hoje e os tributos do ano: tributo maior reduz a receita líquida "
+                 "(vermelho); menor, aumenta (verde).", {})]]
+        if com_iss:
+            pc0, is0 = v_(ex, "pc_hoje", a0), v_(ex, "iss_hoje", a0)
+            cF, iF, eF = v_(ex, "deb_A", F) + v_(ex, "pc_ano", F), v_(ex, "iss_ano", F), v_(ex, "efeito_A", F)
+            c1, i1, e1 = v_(ex, "deb_A", a1) + v_(ex, "pc_ano", a1), v_(ex, "iss_ano", a1), v_(ex, "efeito_A", a1)
+            txt.append([(f"Exemplo – {nome}: ", {"bold": True, "color": NAVY}),
+                        (f"em {F} a CBS ({m2(cF)}) é maior que o PIS/COFINS de hoje ({m2(pc0)}), mas o ISS cai de {m2(is0)} para {m2(iF)} "
+                         f"porque o ISS passa a incidir sobre o preço sem a CBS: total {m2(cF + iF)} contra {m2(pc0 + is0)} hoje, efeito {m2(eF)}. Em {a1} o ISS acaba e "
+                         f"o IBS/CBS ({m2(c1 + i1)}) supera os {m2(pc0 + is0)} de hoje: efeito {m2(e1)}.", {})])
+        d.tb(s, 0.6, y, 12.1, 7.0 - y, txt, size=11)
 
     # ---- apuração (com a receita bruta para dar a escala)
     s = d.slide("Apuração", "Tributos sobre o consumo a recolher, ano a ano",
