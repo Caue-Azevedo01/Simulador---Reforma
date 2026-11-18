@@ -326,9 +326,9 @@ def _ponte_grafico(d: "Deck", s, x, y, w, h, m0: float, efeitos: list[tuple[str,
     return ch
 
 
-def _tributos_ano(p0, p1) -> str:
+def _tributos_ano(p0, p1, casas: int = 1) -> str:
     """Rótulo curto do que muda no ano, para o balão do gráfico da trajetória."""
-    f = lambda x: f"{x * 100:.1f}".replace(".", ",") + "%"
+    f = lambda x: f"{x * 100:.{casas}f}".replace(".", ",") + "%"
     m = []
     if p1["teste_compensavel"] and not p0["teste_compensavel"]:
         return f"Teste: CBS {f(p1['cbs'])} + IBS {f(p1['ibs'])} (compensável)"

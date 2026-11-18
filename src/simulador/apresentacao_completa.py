@@ -16,7 +16,8 @@ from pptx.enum.chart import XL_CHART_TYPE, XL_TICK_LABEL_POSITION
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 
 from .despesas import normaliza
-from .apresentacao import CAPA, GOLD, GREEN, LIGHT, LOGO_COR, MESES, MUTED, NAVY, NAVY_L, RED, WHITE, Deck, br, curto, pp
+from .apresentacao import CAPA, GOLD, GREEN, LIGHT, LOGO_COR, MESES, MUTED, NAVY, NAVY_L, RED, WHITE, Deck, br, curto
+from .apresentacao import pp as _pp
 from .config import Configuracao
 from .despesas import A_IDENTIFICAR, GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, resumo_vinculo, tratamentos
 from .dre_consolidada import CENARIOS
@@ -32,8 +33,13 @@ def _corta(texto, n: int) -> str:
 
 
 def _m(v: float) -> str:
-    """R$ milhões com 1 casa, sinal de menos tipográfico."""
-    return ("−" if v < -0.05e6 else "") + br(abs(v) / 1e6, 1)
+    """R$ milhões com 2 casas, sinal de menos tipográfico."""
+    return ("−" if v < -0.005e6 else "") + br(abs(v) / 1e6, 2)
+
+
+def pp(x: float, d: int = 2) -> str:
+    """Percentual com 2 casas (padrão da apresentação consolidada)."""
+    return _pp(x, d)
 
 
 def _capa(d: Deck, cliente: str, base: str) -> None:
@@ -119,6 +125,7 @@ def _baloes(d: Deck, s, ch, anos, IA, IB, par, marcos, X=0.6, Y=1.85, W=12.1, H=
     topo = math.ceil(max(vals) * 1.7 / passo) * passo
     base = min(0.0, math.floor(min(vals) * 1.2 / passo) * passo)
     ch.value_axis.minimum_scale = base; ch.value_axis.maximum_scale = topo
+    ch.value_axis.tick_labels.number_format = "#,##0"
     px0, py0, pw, ph = 0.06, 0.05, 0.92, 0.78
     plot = ch._chartSpace.chart.plotArea
     lay = plot.find(qn("c:layout"))
@@ -148,7 +155,7 @@ def _baloes(d: Deck, s, ch, anos, IA, IB, par, marcos, X=0.6, Y=1.85, W=12.1, H=
         tf = b.text_frame; tf.word_wrap = True; tf.vertical_anchor = MSO_ANCHOR.TOP
         tf.margin_left = tf.margin_right = Inches(0.05); tf.margin_top = Inches(0.03); tf.margin_bottom = Inches(0.02)
         anterior = anos[i - 1] if i else a
-        cab = f"{a} · " + (_tributos_ano(par.loc[anterior], par.loc[a]) if a in par.index and anterior in par.index else "")
+        cab = f"{a} · " + (_tributos_ano(par.loc[anterior], par.loc[a], 2) if a in par.index and anterior in par.index else "")
         linhas = [(cab, 9, True, NAVY)]
         for cen, I, cor in (("A", IA, NAVY), ("B", IB, GOLD)):
             dll = I.at["Lucro líquido", a] - I.at["Lucro líquido", a0]
@@ -156,7 +163,7 @@ def _baloes(d: Deck, s, ch, anos, IA, IB, par, marcos, X=0.6, Y=1.85, W=12.1, H=
             gd = I.at[GANHO, a]
             nr = I.at["Receita não recorrente que sai (antes do IR)", a]
             ir = dll - (dlb + gd + nr)
-            sinal = lambda v: ("+" if v >= 0 else "−") + br(abs(v) / 1e6, 1)
+            sinal = lambda v: ("+" if v >= 0 else "−") + br(abs(v) / 1e6, 2)
             linhas.append((f"{cen}: lucro {sinal(dll)} = bruto {sinal(dlb)} · desp. {sinal(gd)} · não rec. {sinal(nr)} · IR {sinal(ir)}",
                            8, False, cor))
         for k, (tx, tam, neg, c) in enumerate(linhas):
@@ -292,14 +299,14 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
 
     # ---- débito sobre outras receitas (sem as linhas zeradas; o que muda em cada receita)
     rc = calc[calc["tipo"] == "receita"]
-    s = d.slide("Débito sobre outras receitas", "Débito de IBS/CBS sobre as outras receitas", f"R$ milhões, com 2 casas. {F}: CBS cheia e IBS de teste; {a1}: regime pleno.")
+    s = d.slide("Débito sobre outras receitas", "Débito de IBS/CBS sobre as outras receitas", f"R$ milhões, com 3 casas. {F}: CBS cheia e IBS de teste; {a1}: regime pleno.")
     if rc.empty:
         d.tb(s, 0.6, 2.0, 12.1, 1.0, "Não há outras receitas tributáveis no ano-base.", size=16, color=MUTED)
     else:
         pr = rc.pivot_table(index="tratamento", columns="ano", values=["valor", "liq_base", "deb_A", "deb_B", "efeito_A"],
                             aggfunc="sum").fillna(0.0)
-        pr = pr[(pr[("valor", a0)].abs() >= 0.005e6) | (pr[("deb_A", a1)].abs() >= 0.005e6)]
-        m2 = lambda v: ("−" if v < -0.005e6 else "") + br(abs(v) / 1e6, 2)
+        pr = pr[(pr[("valor", a0)].abs() >= 0.0005e6) | (pr[("deb_A", a1)].abs() >= 0.0005e6)]
+        m2 = lambda v: ("−" if v < -0.0005e6 else "") + br(abs(v) / 1e6, 3)
         k_ = lambda a, red: (par.at[a, "cbs"] + par.at[a, "ibs"]) * (1 - red)
         hoje = lambda t_: pr.at[t_, ("valor", a0)] - pr.at[t_, ("liq_base", a0)]
 
@@ -309,10 +316,10 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
             if r["pc_embutido"] > 0:
                 hoje_.append(f"PIS/COFINS {pp(r['pc_embutido'], 2)}")
             if r["iss_icms_embutido"] > 0:
-                hoje_.append(f"ISS {pp(r['iss_icms_embutido'], 1)}")
+                hoje_.append(f"ISS {pp(r['iss_icms_embutido'], 2)}")
             red = f" (redução de {pp(r['reducao'], 0)})" if r["reducao"] > 0 else ""
             return (f"Hoje: {' + '.join(hoje_) if hoje_ else 'sem PIS/COFINS'} dentro do preço → IBS/CBS por fora de "
-                    f"{pp(k_(F, r['reducao']), 1)} em {F} e {pp(k_(a1, r['reducao']), 1)} em {a1}{red}")
+                    f"{pp(k_(F, r['reducao']), 2)} em {F} e {pp(k_(a1, r['reducao']), 2)} em {a1}{red}")
 
         cols = [("deb_A", F), ("efeito_A", F), ("deb_B", F), ("deb_A", a1), ("efeito_A", a1), ("deb_B", a1)]
         linhas = [[_corta(trat.loc[k, "descricao"].split(":")[0], 32), m2(pr.at[k, ("valor", a0)]), m2(hoje(k)), muda(k)] +
@@ -333,14 +340,14 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
         d.tb(s, 0.6, y, 12.1, 0.55,
              [[("Por que o débito é menor que o valor × a alíquota: ", {"bold": True, "color": NAVY}),
                (f"o débito é o tributo, não a receita. Em {a0} essas receitas não têm IBS/CBS (o tributo de hoje é o PIS/COFINS e o ISS dentro "
-                f"do preço, coluna \"Tributo hoje\"). A alíquota sobe de {pp(k_(F, 0), 1)} em {F} para {pp(k_(a1, 0), 1)} em {a1}, e o débito "
+                f"do preço, coluna \"Tributo hoje\"). A alíquota sobe de {pp(k_(F, 0), 2)} em {F} para {pp(k_(a1, 0), 2)} em {a1}, e o débito "
                 f"sobe junto.", {})]], size=10)
         _leitura_ab(d, s, y + 0.6,
                     f"o cliente paga o mesmo valor total, que passa a incluir o IBS/CBS por fora: débito = valor ÷ (1 + alíquota) × alíquota – "
-                    f"{nome}: R$ {m2(vx)} ÷ {br(1 + kx, 2)} × {pp(kx, 1)} = R$ {m2(pr.at[ex, ('deb_A', a1)])} mi em {a1}. A receita líquida "
+                    f"{nome}: R$ {m2(vx)} ÷ {br(1 + kx, 2)} × {pp(kx, 2)} = R$ {m2(pr.at[ex, ('deb_A', a1)])} mi em {a1}. A receita líquida "
                     f"cai nesse valor, menos o tributo de hoje que deixa de existir – é o efeito no resultado.",
                     f"a receita líquida é mantida e o IBS/CBS é somado ao preço: débito = receita líquida × alíquota – {nome}: "
-                    f"R$ {m2(lx)} × {pp(kx, 1)} = R$ {m2(pr.at[ex, ('deb_B', a1)])} mi em {a1}. O resultado não muda, só o débito na apuração.",
+                    f"R$ {m2(lx)} × {pp(kx, 2)} = R$ {m2(pr.at[ex, ('deb_B', a1)])} mi em {a1}. O resultado não muda, só o débito na apuração.",
                     rotulo="O que gera", size=11)
 
     # ---- apuração (com a receita bruta para dar a escala)
@@ -435,7 +442,7 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
                 f"{a0}: lucro bruto, outras despesas e receitas, receita não recorrente e IR/CSLL.")
     ch = d.grafico(s, XL_CHART_TYPE.COLUMN_CLUSTERED, 0.6, 1.85, 12.1, 4.3, [str(a) for a in anos],
                    {"A · receita bruta estática": [IA.at["Lucro líquido", a] / 1e6 for a in anos],
-                    "B · receita líquida estática": [IB.at["Lucro líquido", a] / 1e6 for a in anos]}, fmt="#,##0.0", cores=[NAVY, GOLD])
+                    "B · receita líquida estática": [IB.at["Lucro líquido", a] / 1e6 for a in anos]}, fmt="#,##0.00", cores=[NAVY, GOLD])
     ch.category_axis.tick_label_position = XL_TICK_LABEL_POSITION.LOW
     marcos = [a for a in (F, 2029, a1) if a in anos]
     _baloes(d, s, ch, anos, IA, IB, par, list(dict.fromkeys(marcos)))

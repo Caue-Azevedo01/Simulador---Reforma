@@ -154,7 +154,8 @@ def calculo_contas(cl: pd.DataFrame, cfg: Configuracao, anos: list[int]) -> pd.D
 # ------------------------------------------------------------------ DRE e indicadores
 def _txt_grupo(g: str, calc: pd.DataFrame, a1: int, a0: int) -> str:
     """O que gera o impacto da linha (números do regime pleno)."""
-    from .apresentacao import mi
+    from .apresentacao import mi as _mi
+    mi = lambda v: _mi(v, 2)
     x = calc[(calc["grupo_dre"] == g) & (calc["ano"] == a1)]
     if x.empty:
         return ""
@@ -165,29 +166,29 @@ def _txt_grupo(g: str, calc: pd.DataFrame, a1: int, a0: int) -> str:
         efeito = (D - d["custo_ano"]).sum()                       # > 0 melhora o resultado
         perda_pc = (d["cred_pc_hoje"] - d["cred_pc_ano"]).sum()     # crédito de PIS/COFINS que deixa de existir
         embutidos = efeito + perda_pc                                # tributos não recuperáveis embutidos no preço que saem
-        if abs(efeito) > 0.5:
+        if abs(efeito) > 5e3:
             partes.append(f"{'ganho' if efeito > 0 else 'perda'} de {mi(abs(efeito))} em {a1}")
-        if embutidos > 0.5:
+        if embutidos > 5e3:
             partes.append(f"saem {mi(embutidos)} de tributos embutidos no preço do fornecedor (PIS/COFINS cumulativo, ISS, ICMS)")
-        if perda_pc > 0.5:
+        if perda_pc > 5e3:
             partes.append(f"perde-se o crédito de PIS/COFINS de hoje ({mi(perda_pc)})")
         ci = d["cred_ibs_cbs"].sum()
-        if ci > 0.5:
+        if ci > 5e3:
             partes.append(f"IBS/CBS de {mi(ci)} pago ao fornecedor e recuperado como crédito (neutro)")
     nr = x[x["tipo"] == "nao_recorrente"]
     if len(nr):
         partes.append(f"receita não recorrente de {mi(calc[(calc['grupo_dre'] == g) & (calc['ano'] == a0) & (calc['tipo'] == 'nao_recorrente')]['valor'].sum())}"
                       " (recuperação de créditos do sistema atual) sai a partir de 2027")
     ic = x[x["tipo"] == "icms_custo"]["valor"].sum()
-    if abs(ic) > 0.5:
+    if abs(ic) > 5e3:
         partes.append(f"ICMS não recuperável ({mi(-ic)}) some com o ICMS")
     rec = x[x["tipo"] == "receita"]
-    if len(rec) and abs(rec["valor"].sum()) > 0.5:
+    if len(rec) and abs(rec["valor"].sum()) > 5e3:
         partes.append(f"débito de IBS/CBS sobre {mi(rec['valor'].sum())} de receitas: A – preço mantido reduz a receita líquida; B – receita líquida mantida")
     sem = x[x["tipo"] == "sem_efeito"]["valor"].sum()
-    if abs(sem) > 0.5 and not partes:
+    if abs(sem) > 5e3 and not partes:
         partes.append("sem efeito de IBS/CBS (folha, tributos, financeiro, provisões…)")
-    elif abs(sem) > 0.5:
+    elif abs(sem) > 5e3:
         partes.append(f"{mi(abs(sem))} sem efeito")
     txt = "; ".join(partes)
     return (txt[:1].upper() + txt[1:]) if txt else ""
@@ -211,14 +212,14 @@ def montar_dre(cl: pd.DataFrame, calc: pd.DataFrame, op: dict, cfg: Configuracao
 
     fB = op["fB"]
     expl_rb = ("Mantida: o preço ao consumidor não muda." if cenario == "A" else
-               f"Ajustada para manter a receita líquida de {a0} ({(fB.iloc[-1] - 1):+.1%} em {a1}).".replace(".", ",", 1))
+               f"Ajustada para manter a receita líquida de {a0} ({(fB.iloc[-1] - 1):+.2%} em {a1}).".replace(".", ",", 1))
     add("Receita bruta de vendas", O["receita_bruta"], 1, "valor", "rb", expl_rb)
     add("(−) ICMS sobre vendas", O["icms"], 2, "valor", "icms", "Reduzido a 90%, 80%, 70% e 60% da alíquota de 2029 a 2032; extinto em 2033.")
     add("(−) PIS/COFINS sobre vendas", O["pis_cofins"], 2, "valor", "pc", "Extinto em 2027 (substituído pela CBS).")
     if O["ipi"].abs().sum() > 0.5:
         add("(−) IPI sobre vendas", O["ipi"], 2, "valor", "ipi", "Zerado em 2027 (exceto Zona Franca).")
     add("(−) CBS sobre vendas", O["cbs"], 2, "valor", "cbs", "CBS do cronograma × cClassTrib de cada produto (reduções de 60% e alíquota zero) – módulo 1.")
-    add("(−) IBS sobre vendas", O["ibs"], 2, "valor", "ibs", "IBS de 0,1% (2027) a 17,7% (2033) × cClassTrib – módulo 1.")
+    add("(−) IBS sobre vendas", O["ibs"], 2, "valor", "ibs", "IBS de 0,10% (2027) a 17,70% (2033) × cClassTrib – módulo 1.")
     add("(−) Devoluções e cancelamentos", O["devolucao"], 2, "valor", "dev", "Acompanham a receita bruta.")
     add("(=) Receita líquida de vendas", O["receita_liquida"], 0, "subtotal", "rl",
         "Mantida no cenário B." if cenario == "B" else "Varia com a troca de ICMS e PIS/COFINS por CBS e IBS.")
