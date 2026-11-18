@@ -292,14 +292,16 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
 
     # ---- débito sobre outras receitas (sem as linhas zeradas; o que muda em cada receita)
     rc = calc[calc["tipo"] == "receita"]
-    s = d.slide("Débito sobre outras receitas", "Débito de IBS/CBS sobre as outras receitas", f"R$ milhões, {a1} (regime pleno).")
+    s = d.slide("Débito sobre outras receitas", "Débito de IBS/CBS sobre as outras receitas", f"R$ milhões, com 2 casas. {F}: CBS cheia e IBS de teste; {a1}: regime pleno.")
     if rc.empty:
         d.tb(s, 0.6, 2.0, 12.1, 1.0, "Não há outras receitas tributáveis no ano-base.", size=16, color=MUTED)
     else:
-        pr = rc.pivot_table(index="tratamento", columns="ano", values=["valor", "deb_A", "deb_B", "efeito_A"], aggfunc="sum").fillna(0.0)
-        pr = pr[(pr[("valor", a0)].abs() >= 0.05e6) | (pr[("deb_A", a1)].abs() >= 0.05e6)]
-        p1 = par.loc[a1]
-        k1 = lambda red: (p1["cbs"] + p1["ibs"]) * (1 - red)
+        pr = rc.pivot_table(index="tratamento", columns="ano", values=["valor", "liq_base", "deb_A", "deb_B", "efeito_A"],
+                            aggfunc="sum").fillna(0.0)
+        pr = pr[(pr[("valor", a0)].abs() >= 0.005e6) | (pr[("deb_A", a1)].abs() >= 0.005e6)]
+        m2 = lambda v: ("−" if v < -0.005e6 else "") + br(abs(v) / 1e6, 2)
+        k_ = lambda a, red: (par.at[a, "cbs"] + par.at[a, "ibs"]) * (1 - red)
+        hoje = lambda t_: pr.at[t_, ("valor", a0)] - pr.at[t_, ("liq_base", a0)]
 
         def muda(t_):
             r = trat.loc[t_]
@@ -309,22 +311,37 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
             if r["iss_icms_embutido"] > 0:
                 hoje_.append(f"ISS {pp(r['iss_icms_embutido'], 1)}")
             red = f" (redução de {pp(r['reducao'], 0)})" if r["reducao"] > 0 else ""
-            return (f"Hoje: {' + '.join(hoje_) if hoje_ else 'sem PIS/COFINS'} dentro do preço → {a1}: IBS/CBS de {pp(k1(r['reducao']), 1)}"
-                    f" por fora{red}")
+            return (f"Hoje: {' + '.join(hoje_) if hoje_ else 'sem PIS/COFINS'} dentro do preço → IBS/CBS por fora de "
+                    f"{pp(k_(F, r['reducao']), 1)} em {F} e {pp(k_(a1, r['reducao']), 1)} em {a1}{red}")
 
-        linhas = [[_corta(trat.loc[k, "descricao"].split(":")[0], 34), _m(pr.at[k, ("valor", a0)]), muda(k), _m(pr.at[k, ("deb_A", a1)]),
-                   _m(pr.at[k, ("efeito_A", a1)]), _m(pr.at[k, ("deb_B", a1)])] for k in pr.index]
-        linhas.append(["Total", _m(pr[("valor", a0)].sum()), "", _m(pr[("deb_A", a1)].sum()), _m(pr[("efeito_A", a1)].sum()),
-                       _m(pr[("deb_B", a1)].sum())])
-        tb_ = d.tabela(s, 0.6, 1.75, 12.1, 0.42 * (len(linhas) + 1),
-                       ["Receita", f"Valor {a0}", "O que muda", f"A · débito {a1}", f"A · efeito {a1}", f"B · débito {a1}"], linhas,
-                       [2.9, 1.1, 4.9, 1.1, 1.0, 1.1], size=10, destaque=lambda i: i == len(linhas) - 1)
-        _esquerda(tb_, 0, len(linhas) + 1); _esquerda(tb_, 2, len(linhas) + 1)
+        cols = [("deb_A", F), ("efeito_A", F), ("deb_B", F), ("deb_A", a1), ("efeito_A", a1), ("deb_B", a1)]
+        linhas = [[_corta(trat.loc[k, "descricao"].split(":")[0], 32), m2(pr.at[k, ("valor", a0)]), m2(hoje(k)), muda(k)] +
+                  [m2(pr.at[k, c_]) for c_ in cols] for k in pr.index]
+        linhas.append(["Total", m2(pr[("valor", a0)].sum()), m2(sum(hoje(k) for k in pr.index)), ""] +
+                      [m2(pr[c_].sum()) for c_ in cols])
+        cab = ["Receita", f"Valor {a0}", f"Tributo hoje {a0}", "O que muda"] + \
+              [f"{c} · {t_} {a}" for a in (F, a1) for c, t_ in (("A", "débito"), ("A", "efeito"), ("B", "débito"))]
+        tb_ = d.tabela(s, 0.6, 1.75, 12.1, 0.42 * (len(linhas) + 1), cab, linhas,
+                       [2.15, 0.8, 0.85, 3.5] + [0.8] * 6, size=9, destaque=lambda i: i == len(linhas) - 1)
+        _esquerda(tb_, 0, len(linhas) + 1); _esquerda(tb_, 3, len(linhas) + 1)
         y = 2.0 + 0.42 * (len(linhas) + 1)
-        _leitura_ab(d, s, y, "o cliente paga o mesmo valor total, que passa a incluir o IBS/CBS; a receita líquida muda pela diferença entre o "
-                             "tributo de hoje (PIS/COFINS e ISS dentro do preço) e o IBS/CBS por fora – é o efeito no resultado.",
-                    "a receita líquida é mantida e o IBS/CBS é cobrado do cliente por fora; o resultado não muda, só o débito na apuração.",
-                    rotulo="O que gera")
+        # exemplo com a maior receita
+        ex = pr[("valor", a0)].abs().idxmax()
+        nome = _corta(trat.loc[ex, "descricao"].split(":")[0], 30).lower()
+        kx = k_(a1, trat.loc[ex, "reducao"])
+        vx, lx = pr.at[ex, ("valor", a0)], pr.at[ex, ("liq_base", a0)]
+        d.tb(s, 0.6, y, 12.1, 0.55,
+             [[("Por que o débito é menor que o valor × a alíquota: ", {"bold": True, "color": NAVY}),
+               (f"o débito é o tributo, não a receita. Em {a0} essas receitas não têm IBS/CBS (o tributo de hoje é o PIS/COFINS e o ISS dentro "
+                f"do preço, coluna \"Tributo hoje\"). A alíquota sobe de {pp(k_(F, 0), 1)} em {F} para {pp(k_(a1, 0), 1)} em {a1}, e o débito "
+                f"sobe junto.", {})]], size=10)
+        _leitura_ab(d, s, y + 0.6,
+                    f"o cliente paga o mesmo valor total, que passa a incluir o IBS/CBS por fora: débito = valor ÷ (1 + alíquota) × alíquota – "
+                    f"{nome}: R$ {m2(vx)} ÷ {br(1 + kx, 2)} × {pp(kx, 1)} = R$ {m2(pr.at[ex, ('deb_A', a1)])} mi em {a1}. A receita líquida "
+                    f"cai nesse valor, menos o tributo de hoje que deixa de existir – é o efeito no resultado.",
+                    f"a receita líquida é mantida e o IBS/CBS é somado ao preço: débito = receita líquida × alíquota – {nome}: "
+                    f"R$ {m2(lx)} × {pp(kx, 1)} = R$ {m2(pr.at[ex, ('deb_B', a1)])} mi em {a1}. O resultado não muda, só o débito na apuração.",
+                    rotulo="O que gera", size=11)
 
     # ---- apuração (com a receita bruta para dar a escala)
     s = d.slide("Apuração", "Tributos sobre o consumo a recolher, ano a ano (cenário A)",
