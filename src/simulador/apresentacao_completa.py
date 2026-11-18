@@ -174,7 +174,10 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
               "o crédito vem da regra de crédito amplo da LC 214/2025 (art. 47): o que é adquirido de contribuinte e usado na atividade "
               f"gera crédito, exceto uso e consumo pessoal. Maiores fontes em {a1}: " +
               ", ".join(f"{_corta(trat.loc[k, 'descricao'].split(':')[0], 40).lower()} (R$ {_m(v)} mi)" for k, v in top.items()) +
-              f". Em {F} o crédito é só da CBS (IBS de 0,1%); cresce com o IBS de 2029 a 2033.", rotulo="O que gera: ")
+              f". Em {F} o crédito é só da CBS (IBS de 0,1%); cresce com o IBS de 2029 a 2033. O crédito é efeito de caixa (o fornecedor "
+              f"cobra o IBS/CBS e a empresa recupera); o ganho no resultado vem do fim dos tributos embutidos no preço (PIS/COFINS cumulativo, "
+              f"ISS, ICMS): R$ {_m(IA.at['Ganho no resultado das outras despesas e receitas (antes do IR)', F])} mi em {F} e "
+              f"R$ {_m(IA.at['Ganho no resultado das outras despesas e receitas (antes do IR)', a1])} mi em {a1}, antes do IR.", rotulo="O que gera: ")
 
     # ---- 4. débito sobre outras receitas
     rc = calc[calc["tipo"] == "receita"]
@@ -192,10 +195,11 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
                        ["Receita", f"Valor {a0}", f"A · débito {a1}", f"A · efeito no resultado {a1}", f"B · débito {a1}"], linhas,
                        [5.3, 1.6, 1.7, 1.8, 1.7], size=11, destaque=lambda i: i == len(linhas) - 1)
         _esquerda(tb_, 0, len(linhas) + 1)
+        hoje_pc = rc[(rc["ano"] == a0) & ((rc["pc_embutido"] + rc["iss_icms_embutido"]) > 0)]["valor"].sum()
         d.leitura(s, 2.0 + 0.36 * (len(linhas) + 1),
-                  "receitas de serviços, aluguéis, verbas e vendas de sucata e de imobilizado passam a ter IBS/CBS por fora. Hoje elas já "
-                  "pagam PIS/COFINS (e ISS); a diferença de alíquota é o efeito no resultado do cenário A. No B, o valor cobrado sobe e o "
-                  "resultado não muda.", rotulo="O que gera: ")
+                  f"essas receitas passam a ter IBS/CBS por fora. Das R$ {_m(rc[rc['ano'] == a0]['valor'].sum())} mi do ano-base, "
+                  f"R$ {_m(hoje_pc)} mi já pagam PIS/COFINS ou ISS hoje; a diferença entre o tributo de hoje e o IBS/CBS é o efeito no resultado "
+                  "do cenário A. No B, o valor cobrado sobe e o resultado não muda.", rotulo="O que gera: ")
 
     # ---- 5. apuração
     s = d.slide("Apuração", "Tributos sobre o consumo a recolher, ano a ano (cenário A)",
@@ -205,13 +209,18 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
            ("= CBS + IBS a recolher", "ibs_cbs_recolher", 1), ("= ICMS + PIS/COFINS a recolher", "atual_recolher", 1),
            ("= Total a recolher", "total_recolher", 1)]
     linhas = [[r_] + [_m(sg * float(APA.at[a, k])) for a in anos] for r_, k, sg in rot]
-    linhas.append(["Carga sobre o consumo (% da receita bruta)"] + [pp(IA.at["Carga sobre o consumo (% da receita bruta)", a]) for a in anos])
+    linhas.append(["Tributos recolhidos pela empresa (% da receita bruta)"] +
+                  [pp(IA.at["Tributos recolhidos pela empresa (% da receita bruta)", a]) for a in anos])
+    linhas.append(["Carga sobre o preço ao consumidor (débitos ÷ receita bruta)"] +
+                  [pp(IA.at["Carga sobre o preço ao consumidor (débitos ÷ receita bruta)", a]) for a in anos])
     d.tabela(s, 0.6, 1.8, 12.1, 0.36 * (len(linhas) + 1), ["Linha"] + [str(a) for a in anos], linhas,
              [3.95] + [8.15 / len(anos)] * len(anos), size=10, destaque=lambda i: linhas[i][0].startswith("="))
     d.leitura(s, 2.0 + 0.36 * (len(linhas) + 1),
               f"o crédito de IBS/CBS sobre outras despesas reduz o tributo a recolher em R$ {_m(APA.at[F, 'cred_ibs_cbs_despesas'])} mi em {F} e "
-              f"R$ {_m(APA.at[a1, 'cred_ibs_cbs_despesas'])} mi em {a1} – efeito que hoje não existe, salvo o crédito de PIS/COFINS de "
-              f"R$ {_m(APA.at[a0, 'cred_pc_despesas_hoje'])} mi/ano em energia, aluguel e locações.", rotulo="O que gera: ")
+              f"R$ {_m(APA.at[a1, 'cred_ibs_cbs_despesas'])} mi em {a1}, compensado pelo IBS/CBS pago aos fornecedores (efeito de caixa). "
+              f"Hoje só há crédito de PIS/COFINS de R$ {_m(APA.at[a0, 'cred_pc_despesas_hoje'])} mi/ano (energia, aluguel, locações). O recolhido "
+              "pela empresa cai porque o tributo passa a ser pago ao longo da cadeia; a carga sobre o preço ao consumidor é a linha de baixo.",
+              rotulo="O que gera: ")
 
     # ---- 6/7. DRE nos dois cenários
     for cen in ("A", "B"):
@@ -225,8 +234,8 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
                 "Margens sobre a receita líquida de vendas; carga sobre a receita bruta. Valores em R$ milhões.")
     sel = ["Reajuste da receita bruta frente ao ano-base", "Margem bruta (% da receita líquida)", "EBITDA", "Margem EBITDA (% da receita líquida)",
            "Margem operacional – EBIT (% da receita líquida)", "Lucro líquido", "Margem líquida (% da receita líquida)",
-           "Variação do lucro líquido frente ao ano-base", "Crédito adicional líquido sobre despesas (IBS/CBS − PIS/COFINS de hoje)",
-           "Carga sobre o consumo (% da receita bruta)"]
+           "Variação do lucro líquido frente ao ano-base", "Ganho no resultado das outras despesas e receitas (antes do IR)",
+           "Carga sobre o preço ao consumidor (débitos ÷ receita bruta)"]
     fmt_ = lambda I, n_, a: pp(I.at[n_, a]) if I.at[n_, "formato"] == "pct" else _m(I.at[n_, a])
     a_ = [a for a in A3 if a != a0]
     linhas = [[_corta(n_, 52), fmt_(IA, n_, a0)] + [fmt_(IA, n_, a) for a in a_] + [fmt_(IB, n_, a) for a in a_] for n_ in sel]
@@ -238,7 +247,8 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
               f"sem repasse (A), o lucro líquido vai de R$ {_m(IA.at['Lucro líquido', a0])} mi para R$ {_m(IA.at['Lucro líquido', F])} mi em {F} e "
               f"R$ {_m(IA.at['Lucro líquido', a1])} mi em {a1}. Mantendo a receita líquida (B), a receita bruta varia "
               f"{('+' if rj >= 0 else '−') + pp(abs(rj))} em {a1} e o lucro líquido fica em R$ {_m(IB.at['Lucro líquido', a1])} mi – a diferença "
-              f"frente a {a0} vem das outras despesas e receitas (crédito de IBS/CBS).", rotulo="Leitura: ")
+              f"frente a {a0} vem do fim dos tributos não recuperáveis embutidos nas despesas (PIS/COFINS cumulativo, ISS, ICMS de energia e "
+              "materiais), menos o crédito de PIS/COFINS perdido no aluguel e a receita não recorrente que sai.", rotulo="Leitura: ")
     if COMPLETO:
         for cen, I in (("A", IA), ("B", IB)):
             s = d.slide("Indicadores", f"Indicadores ano a ano – cenário {cen}", CENARIOS[cen] + ". Valores em R$ milhões.")

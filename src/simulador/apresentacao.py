@@ -523,7 +523,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                                   "Riscos quantificados no fim da apresentação (premissas de risco).", {})]], size=12)
     hip = [("Preço ao consumidor constante", "mede o tamanho do efeito; não é previsão de preço."),
            ("Volume e mix constantes", "sem elasticidade de demanda."),
-           ("Custo de compra líquido constante", "o fornecedor mantém o preço líquido de tributos; o IPI sai em 2027."),
+           ("Fornecedor mantém o preço líquido", "os tributos embutidos que acabam saem do custo: IPI e PIS/COFINS monofásico em 2027, ICMS-ST de 2029 a 2033."),
            ("ICMS da compra com ST", "calculado pela alíquota interna da UF e creditado; o ST retido fica no custo."),
            ("Só vendas", "ficam fora transferências, devoluções de compra, remessas e notas de vendas já registradas no cupom (CFOP 5929)."),
            ("Crédito das compras sobre o vendido", "calculado sobre o custo do que foi vendido (estoque estável); sem créditos de despesas – conservador.")]

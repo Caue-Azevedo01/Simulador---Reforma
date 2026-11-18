@@ -6,7 +6,8 @@ Motor linha a linha, 100% vetorizado em NumPy (todas as linhas de um ano são ca
   aCBS = CBS(a)·(1−red)·(1−teste)        aIBS = IBS(a)·(1−red)·(1−teste)
   ICMSd = ICMS_venda·fator(a)            PCd = PISCOFINS_venda·pc(a)          IPIs = IPI_venda·ipi(a)
   Vliq  = (RB − ICMSd − PCd − IPIs) ÷ (1 + aCBS + aIBS)                       (preço ao consumidor constante)
-  custo = custo_líquido + PIS/COFINS sem crédito                                (constante em todos os anos)
+  custo = custo_líquido + PIS/COFINS sem crédito − ICMS-ST embutido·(1−fator) − monofásico·(1−pc)   (embutidos saem com a reforma)
+  base do crédito de CBS/IBS = custo sem ICMS-ST e sem monofásico embutidos
   IS    = custo_líquido · alíquota_IS · is(a)          IPIc = IPI_compra·ipi(a)  CMV = custo + IPIc + IS
   ICMSc = ICMS_compra·fator(a)   PCc = PISCOFINS_crédito·pc(a)   CBSc = (custo+IS)·aCBS   IBSc = (custo+IS)·aIBS
   Recolher = (ICMSd−ICMSc) + (PCd−PCc) + (Vliq·aCBS−CBSc) + (Vliq·aIBS−IBSc) + IPIs
@@ -52,6 +53,7 @@ def montar_base(con, cfg: Configuracao, so_com_custo: bool = False) -> pd.DataFr
     calcular_custos(con, cfg)
     gc.collect()                                   # o custo deixa muita memória livre para trás: devolve antes da base
     preparar_importados(con, cfg)
+    preparar_embutidos(con, cfg)
     return _ler_base(con, cfg, so_com_custo)
 
 
@@ -62,7 +64,63 @@ def _ler_base(con, cfg: Configuracao, so_com_custo: bool = True, periodo: str | 
     filtro = (" WHERE " + " AND ".join(cond)) if cond else ""    # filtra no banco (sem copiar a base inteira na memória)
     b = banco.ler(con, f"SELECT {COLS_VENDA}, {ben} FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id "
                        f"LEFT JOIN {_junta_beneficio(con)}{filtro}", (periodo,) if periodo is not None else ())
-    return arvore.aplicar(con, aplicar_importados(con, cfg, _prepara_base(b)))
+    return arvore.aplicar(con, aplicar_embutidos(con, cfg, aplicar_importados(con, cfg, _prepara_base(b))))
+
+
+def preparar_embutidos(con, cfg: Configuracao) -> None:
+    """Tributos embutidos no preço do fornecedor que saem do custo com a reforma (revisão de métricas, achados 4.1 e 4.2):
+    - embutidos_item: por item, fração do valor comprado com ICMS-ST (CST ICMS final 60) e com PIS/COFINS monofásico (CST 70);
+    - embutidos_param: carga efetiva de ICMS na venda dos itens SEM ST de cada grupo de cClassTrib – estimativa do ICMS que a cadeia
+      já pagou nos itens com ST (o substituto recolhe sobre o preço presumido de venda ao consumidor)."""
+    for t in ("embutidos_item", "embutidos_param"):
+        con.execute(f"DROP TABLE IF EXISTS {t}")
+    if not banco.existe(con, "entradas"):
+        return
+    e = banco.ler(con, """SELECT item, SUM(vl_contabil) AS tot,
+                                 SUM(CASE WHEN SUBSTR(TRIM(COALESCE(cst_icms, '')), -2) = '60' THEN vl_contabil ELSE 0 END) AS st,
+                                 SUM(CASE WHEN TRIM(COALESCE(cst_cofins, '')) IN ('70', '04') THEN vl_contabil ELSE 0 END) AS mono
+                          FROM entradas WHERE vl_contabil > 0 GROUP BY item""")
+    if e.empty:
+        return
+    e["item"] = e["item"].astype(str)
+    e["f_st"] = (e["st"] / e["tot"]).clip(0, 1)
+    e["f_mono"] = (e["mono"] / e["tot"]).clip(0, 1)
+    banco.gravar(con, "embutidos_item", e[["item", "f_st", "f_mono"]], substituir=True)
+    con.execute("CREATE INDEX IF NOT EXISTS ix_emb_item ON embutidos_item(item)")
+    tab = "beneficios_ncm" if banco.existe(con, "beneficios_ncm") else "beneficios"
+    junta = "b.item = s.item AND b.ncm_venda = COALESCE(s.ncm, '')" if tab == "beneficios_ncm" else "b.item = s.item"
+    t = banco.ler(con, f"""SELECT b.grupo, SUM(s.icms) AS icms, SUM(s.receita_bruta) AS rb FROM saidas s
+                           JOIN custos_saidas c ON c.saida_id = s.id JOIN {tab} b ON {junta}
+                           LEFT JOIN embutidos_item ei ON ei.item = s.item
+                           WHERE c.com_custo = 1 AND COALESCE(ei.f_st, 0) < 0.5 GROUP BY b.grupo""")
+    t["t_icms"] = (t["icms"] / t["rb"].where(t["rb"] > 0)).fillna(0.0).clip(0, 0.35)
+    banco.gravar(con, "embutidos_param", t[["grupo", "t_icms"]], substituir=True)
+
+
+def aplicar_embutidos(con, cfg: Configuracao, b: pd.DataFrame) -> pd.DataFrame:
+    """Colunas icms_emb (ICMS-ST embutido) e mono (PIS/COFINS monofásico embutido) de cada linha, em R$ (mesma base de cliq)."""
+    b["icms_emb"] = 0.0
+    b["mono"] = 0.0
+    if b.empty or not banco.existe(con, "embutidos_item"):
+        return b
+    ei = banco.ler(con, "SELECT * FROM embutidos_item").drop_duplicates("item").set_index("item")
+    custo = b["cliq"].to_numpy(float) + b["pcnc"].to_numpy(float)
+    item = b["item"].astype(str)
+    if int(cfg.gerais_num("st_sai_do_custo_na_reforma", 1)) and banco.existe(con, "embutidos_param"):
+        tg = banco.ler(con, "SELECT * FROM embutidos_param").set_index("grupo")["t_icms"]
+        f = item.map(ei["f_st"]).fillna(0.0).to_numpy(float)
+        t = b["grupo"].map(tg).fillna(0.0).to_numpy(float)
+        teto = cfg.gerais_num("icms_embutido_teto_custo", 0.3)
+        b["icms_emb"] = np.clip(np.minimum(f * t * b["rb"].to_numpy(float), teto * custo), 0, None)
+    if int(cfg.gerais_num("monofasico_sai_do_custo_na_reforma", 1)):
+        mono = cfg.monofasico_ncm()
+        ncm = b["ncm"].fillna("").astype(str)
+        aliq = pd.Series(0.0, index=b.index)
+        for p_, a_ in sorted(zip(mono["prefixo"].astype(str), mono["aliquota"]), key=lambda x: -len(x[0])):
+            aliq = aliq.where((aliq > 0) | ~ncm.str.startswith(p_), a_)
+        fm = item.map(ei["f_mono"]).fillna(0.0).to_numpy(float)
+        b["mono"] = np.clip(fm * aliq.to_numpy(float) * cfg.gerais_num("monofasico_fracao_preco_industria", 0.85) * custo, 0, None)
+    return b
 
 
 def _junta_beneficio(con) -> str:
@@ -208,10 +266,15 @@ def calcular_ano(b: pd.DataFrame, p: pd.Series) -> dict[str, np.ndarray]:
     icmsd, pcd, ipis = di * f, dpc * pc, dp * ip
     V = (rb - icmsd - pcd - ipis) / (1 + ac + ai)
     cliq, pcnc = b["cliq"].to_numpy(float), b["pcnc"].to_numpy(float)
-    custo = cliq + pcnc
+    # tributos embutidos no preço do fornecedor que acabam com a reforma (fornecedor mantém o preço líquido): ICMS-ST sai com o fator
+    # do ICMS (2029–2033), PIS/COFINS monofásico sai em 2027; nenhum dos dois entra na base do crédito de IBS/CBS (LC 214, art. 12)
+    emb = b["icms_emb"].to_numpy(float) if "icms_emb" in b else np.zeros_like(cliq)
+    mono = b["mono"].to_numpy(float) if "mono" in b else np.zeros_like(cliq)
+    custo = cliq + pcnc - emb * (1 - f) - mono * (1 - pc)
+    base_cred = np.clip(cliq + pcnc - emb - mono, 0, None)
     # IS: ad valorem sobre o custo de compra ou, nos cigarros, sobre o valor de referência (15% do preço de varejo = receita da venda),
     # mais a parcela específica por vintena; isf zera os meses antes do início (2027: janeiro)
-    base_is = np.where(b["base_is"].to_numpy() == "varejo", rb * b["perc_base_is"].to_numpy(float), cliq)
+    base_is = np.where(b["base_is"].to_numpy() == "varejo", rb * b["perc_base_is"].to_numpy(float), np.clip(cliq - emb, 0, None))
     # importados (bebidas): fator de ajuste do art. 8º na parcela das compras de origem estrangeira do item no mês
     adic = (b["share_imp"].to_numpy(float) * (b["fator_imp"].to_numpy(float) - 1)) if "share_imp" in b and "fator_imp" in b else 0.0
     adv = base_is * b["aliquota_is"].to_numpy(float)
@@ -221,7 +284,7 @@ def calcular_ano(b: pd.DataFrame, p: pd.Series) -> dict[str, np.ndarray]:
     cmv = custo + ipic + isv
     icc, pcc = b["ci"].to_numpy(float) * f, b["cpc"].to_numpy(float) * pc
     cbsd, ibsd = V * ac, V * ai
-    cbsc, ibsc = (custo + isv) * ac, (custo + isv) * ai
+    cbsc, ibsc = (base_cred + isv) * ac, (base_cred + isv) * ai
     rec = (icmsd - icc) + (pcd - pcc) + (cbsd - cbsc) + (ibsd - ibsc) + ipis
     lb = V - cmv
     # variação teórica de preço para preservar o lucro bruto de 2025 (ICMS "por dentro" proporcional ao preço)
@@ -301,6 +364,7 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
     calcular_custos(con, cfg)
     gc.collect()                                   # o custo deixa muita memória livre para trás: devolve antes da projeção
     preparar_importados(con, cfg)
+    preparar_embutidos(con, cfg)
     if progresso: progresso(0.08, "Ligando os itens à árvore de produtos do cliente…")
     preparar_arvore(con)
     resumo_custo = banco.ler(con, """SELECT c.status_custo, COUNT(*) AS linhas, SUM(s.receita_bruta) AS receita_bruta
@@ -382,7 +446,7 @@ def atualizar_itens(con, cfg: Configuracao, antes: pd.DataFrame, depois: pd.Data
         else:
             cols = ben[["item"] + list(COLS_BENEFICIO)].drop_duplicates("item").rename(columns=COLS_BENEFICIO)
             b = vendas.merge(cols, on="item", how="inner")
-        b = arvore.aplicar(con, aplicar_importados(con, cfg, _prepara_base(b)))   # excluído: sem linha
+        b = arvore.aplicar(con, aplicar_embutidos(con, cfg, aplicar_importados(con, cfg, _prepara_base(b))))   # excluído: sem linha
         dims = _dimensoes(b)
         for i, (_, p) in enumerate(params.iterrows()):
             if progresso: progresso(0.1 + 0.4 * k + 0.4 * i / len(params), f"Recalculando {int(p['ano'])}…")
@@ -531,7 +595,7 @@ def montar_dre(tot: pd.DataFrame, fator: float = 1.0) -> pd.DataFrame:
         ("(=) Lucro bruto", t["lucro_bruto"]),
         ("ROB pós-reforma (receita bruta sem CBS/IBS)", t["receita_bruta"] - t["cbs_debito"] - t["ibs_debito"]),
         ("Margem bruta (% ROB pós-reforma)", t["lucro_bruto"] / (t["receita_bruta"] - t["cbs_debito"] - t["ibs_debito"])),
-        ("2. Composição do CMV (reconciliação)", None), ("Custo de compra líquido (constante)", t["custo_compra"]),
+        ("2. Composição do CMV (reconciliação)", None), ("Custo de compra líquido (sem os tributos embutidos que acabam)", t["custo_compra"]),
         ("(+) ICMS + PIS/COFINS recuperáveis", t["icms_credito"] + t["pis_cofins_credito"]), ("(+) CBS + IBS recuperáveis", t["cbs_credito"] + t["ibs_credito"]),
         ("(+) IPI + Imposto Seletivo – não recuperáveis", t["ipi_custo"] + t["imposto_seletivo"]),
         ("(=) Valor bruto das compras", t["custo_compra"] + t["icms_credito"] + t["pis_cofins_credito"] + t["cbs_credito"] + t["ibs_credito"] + t["ipi_custo"] + t["imposto_seletivo"]),

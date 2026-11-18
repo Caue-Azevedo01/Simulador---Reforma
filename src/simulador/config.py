@@ -46,6 +46,14 @@ class Configuracao:
         df["cclasstrib"] = df["cclasstrib"].str.zfill(6)
         return df
 
+    def monofasico_ncm(self) -> pd.DataFrame:
+        """Alíquota concentrada de PIS/COFINS monofásico por prefixo de NCM (embutida no preço da indústria)."""
+        if not (self.pasta / "monofasico_ncm.csv").exists():
+            return pd.DataFrame(columns=["prefixo", "aliquota", "descricao"])
+        df = _csv("monofasico_ncm.csv", self.pasta)
+        df["aliquota"] = _num(df["aliquota"])
+        return df
+
     def ncm_suspeitas(self) -> pd.DataFrame:
         """Descrição × NCM que sugerem NCM incorreta no cadastro do cliente (alerta, sem mudar o cálculo)."""
         if not (self.pasta / "ncm_suspeitas.csv").exists():

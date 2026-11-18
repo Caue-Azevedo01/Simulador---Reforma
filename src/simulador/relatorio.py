@@ -190,7 +190,7 @@ FORMULAS_DRE = {
     "(=) Receita líquida": ["Receita bruta de vendas", "(−) ICMS sobre vendas", "(−) PIS/COFINS sobre vendas", "(−) IPI sobre vendas",
                             "(−) CBS sobre vendas", "(−) IBS sobre vendas"],
     "(=) Lucro bruto": ["(=) Receita líquida", "(−) CMV – líquido de tributos recuperáveis"],
-    "(=) Valor bruto das compras": ["Custo de compra líquido (constante)", "(+) ICMS + PIS/COFINS recuperáveis", "(+) CBS + IBS recuperáveis",
+    "(=) Valor bruto das compras": ["Custo de compra líquido (sem os tributos embutidos que acabam)", "(+) ICMS + PIS/COFINS recuperáveis", "(+) CBS + IBS recuperáveis",
                                     "(+) IPI + Imposto Seletivo – não recuperáveis"],
     "(=) CMV levado à DRE": ["(=) Valor bruto das compras", "(−) Créditos recuperáveis (ativo fiscal)"],
     "(=) Tributo líquido a recolher": ["Débitos sobre vendas", "(−) Créditos sobre compras"],
@@ -221,9 +221,9 @@ def _dre_com_formulas(ws, dre: pd.DataFrame, lin: int, fmt: dict) -> None:
             elif rot.startswith("Carga total") and {"(=) Tributo líquido a recolher", "Imposto Seletivo (embutido no custo)"} <= set(linha_de):
                 formula = (f"=IF({c('Receita bruta de vendas')}=0,0,({c('(=) Tributo líquido a recolher')}+"
                            f"{c('Imposto Seletivo (embutido no custo)')})/{c('Receita bruta de vendas')})")
-            elif rot.startswith("Conferência CMV") and {"Custo de compra líquido (constante)", "(+) IPI + Imposto Seletivo – não recuperáveis",
+            elif rot.startswith("Conferência CMV") and {"Custo de compra líquido (sem os tributos embutidos que acabam)", "(+) IPI + Imposto Seletivo – não recuperáveis",
                                                         "(=) CMV levado à DRE"} <= set(linha_de):
-                formula = (f"={c('Custo de compra líquido (constante)')}+{c('(+) IPI + Imposto Seletivo – não recuperáveis')}"
+                formula = (f"={c('Custo de compra líquido (sem os tributos embutidos que acabam)')}+{c('(+) IPI + Imposto Seletivo – não recuperáveis')}"
                            f"-{c('(=) CMV levado à DRE')}")
             elif rot.startswith("Conferência apuração") and {"Débitos sobre vendas", "(−) Créditos sobre compras",
                                                              "(=) Tributo líquido a recolher"} <= set(linha_de):
@@ -251,12 +251,30 @@ def _memoria_calculo(wb, con, cfg: Configuracao, fmt: dict) -> None:
     if F not in par.index:
         return
     p = par.loc[F]
-    ent = banco.ler(con, """SELECT s.item, SUM(s.receita_bruta) AS rb, SUM(s.icms) AS icms, SUM(s.pis_cofins) AS pc, SUM(s.ipi) AS ipi_v,
-                                   SUM(c.cliq + c.pcnc) AS custo, SUM(c.ipi) AS ipi_c, SUM(c.ci) AS ci, SUM(c.cpc) AS cpc
-                            FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id WHERE c.com_custo = 1 GROUP BY s.item""")
+    # uma linha por código + NCM da venda (como o motor: beneficios_ncm), com os tributos embutidos que saem do custo
+    por_ncm = banco.existe(con, "beneficios_ncm")
+    tab = "beneficios_ncm" if por_ncm else "beneficios"
+    junta = "b.item = s.item AND b.ncm_venda = COALESCE(s.ncm, '')" if por_ncm else "b.item = s.item"
+    chave_ncm = "COALESCE(s.ncm, '')" if por_ncm else "''"
+    tem_emb = banco.existe(con, "embutidos_item") and banco.existe(con, "embutidos_param")
+    st_on = tem_emb and int(cfg.gerais_num("st_sai_do_custo_na_reforma", 1))
+    mono_on = tem_emb and int(cfg.gerais_num("monofasico_sai_do_custo_na_reforma", 1))
+    teto, fr = cfg.gerais_num("icms_embutido_teto_custo", 0.3), cfg.gerais_num("monofasico_fracao_preco_industria", 0.85)
+    mono_tab = cfg.monofasico_ncm()
+    casos = " ".join(f"WHEN b.ncm LIKE '{str(px)}%' THEN {float(al)}" for px, al in
+                     sorted(zip(mono_tab["prefixo"].astype(str), mono_tab["aliquota"]), key=lambda x: -len(x[0])))
+    aliq_mono = f"(CASE {casos} ELSE 0 END)" if casos else "0"
+    emb_sql = (f"SUM(MIN(COALESCE(ei.f_st, 0) * COALESCE(ep.t_icms, 0) * s.receita_bruta, {teto} * (c.cliq + c.pcnc)))" if st_on else "0")
+    mono_sql = (f"SUM(COALESCE(ei.f_mono, 0) * {aliq_mono} * {fr} * (c.cliq + c.pcnc))" if mono_on else "0")
+    extra_j = (" LEFT JOIN embutidos_item ei ON ei.item = s.item LEFT JOIN embutidos_param ep ON ep.grupo = b.grupo" if tem_emb else "")
+    ent = banco.ler(con, f"""SELECT s.item, {chave_ncm} AS ncm_venda, MAX(b.descricao) AS descricao, MAX(b.grupo) AS grupo,
+                                    MAX(b.reducao_final) AS red, SUM(s.receita_bruta) AS rb, SUM(s.icms) AS icms, SUM(s.pis_cofins) AS pc,
+                                    SUM(s.ipi) AS ipi_v, SUM(c.cliq + c.pcnc) AS custo, SUM(c.ipi) AS ipi_c, SUM(c.ci) AS ci, SUM(c.cpc) AS cpc,
+                                    {emb_sql} AS emb, {mono_sql} AS mono
+                             FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id JOIN {tab} b ON {junta}{extra_j}
+                             WHERE c.com_custo = 1 GROUP BY s.item, {chave_ncm}""")
     if ent.empty:
         return
-    ben = banco.ler(con, "SELECT item, descricao, grupo, reducao_final FROM beneficios").drop_duplicates("item").set_index("item")
     res = banco.ler(con, "SELECT chave AS item, imposto_seletivo, ipi_custo, ipi_debito FROM resultado_agregado WHERE dimensao='item' AND ano=?",
                     (F,)).set_index("item")
     ent = ent.sort_values("rb", ascending=False).reset_index(drop=True)
@@ -278,8 +296,9 @@ def _memoria_calculo(wb, con, cfg: Configuracao, fmt: dict) -> None:
     cols = [  # (título, chave de entrada ou fórmula com {c[nome]} e {r}, formato)
         ("Código do item", "item", None), ("Descrição", "descricao", None), ("Grupo", "grupo", None), ("Redução (cClassTrib)", "red", "pct"),
         (f"Receita bruta {a0}", "rb", "rs"), (f"ICMS venda {a0}", "icms", "rs"), (f"PIS/COFINS venda {a0}", "pc", "rs"),
-        (f"IPI venda {a0}", "ipi_v", "rs"), ("Custo líquido (constante)", "custo", "rs"), (f"IPI no custo {a0}", "ipi_c", "rs"),
+        (f"IPI venda {a0}", "ipi_v", "rs"), (f"Custo líquido {a0}", "custo", "rs"), (f"IPI no custo {a0}", "ipi_c", "rs"),
         (f"Crédito ICMS {a0}", "ci", "rs"), (f"Crédito PIS/COFINS {a0}", "cpc", "rs"),
+        ("ICMS-ST embutido no custo", "emb", "rs"), ("PIS/COFINS monofásico embutido", "mono", "rs"),
         (f"Receita líquida {a0}", "={rb}-{icms}-{pc}-{ipi_v}", "rs"), (f"CMV {a0}", "={custo}+{ipi_c}", "rs"),
         (f"Lucro bruto {a0}", "={rl0}-{cmv0}", "rs"), (f"Margem {a0}", "=IF({rb}=0,0,{lb0}/{rb})", "pct"),
         (f"Imposto Seletivo {F} (simulador)", "is_", "rs"), (f"IPI no custo {F} (jan, produtos do IS)", "ipi_cf", "rs"),
@@ -288,13 +307,13 @@ def _memoria_calculo(wb, con, cfg: Configuracao, fmt: dict) -> None:
         (f"ICMS débito {F}", "={icms}*FICMS_ANO", "rs"), (f"PIS/COFINS débito {F}", "={pc}*PC_ANO", "rs"),
         (f"Receita líquida {F}", "=({rb}-{icmsd}-{pcd}-{ipi_vf})/(1+{acbs}+{aibs})", "rs"),
         (f"CBS débito {F}", "={rl1}*{acbs}", "rs"), (f"IBS débito {F}", "={rl1}*{aibs}", "rs"),
-        (f"CMV {F}", "={custo}+{ipi_cf}+{is_}", "rs"), (f"Lucro bruto {F}", "={rl1}-{cmv1}", "rs"),
+        (f"CMV {F}", "={custo}-{emb}*(1-FICMS_ANO)-{mono}*(1-PC_ANO)+{ipi_cf}+{is_}", "rs"), (f"Lucro bruto {F}", "={rl1}-{cmv1}", "rs"),
         (f"Margem {F} (% ROB sem CBS/IBS)", "=IF({rb}-{cbsd}-{ibsd}=0,0,{lb1}/({rb}-{cbsd}-{ibsd}))", "pct"),
         (f"Variação do lucro {F} x {a0}", "={lb1}-{lb0}", "rs"),
-        (f"Tributo a recolher {F}", "=({icmsd}-{ci}*FICMS_ANO)+({pcd}-{cpc}*PC_ANO)+({cbsd}-({custo}+{is_})*{acbs})"
-                                    "+({ibsd}-({custo}+{is_})*{aibs})+{ipi_vf}", "rs"),
+        (f"Tributo a recolher {F}", "=({icmsd}-{ci}*FICMS_ANO)+({pcd}-{cpc}*PC_ANO)+({cbsd}-(MAX({custo}-{emb}-{mono},0)+{is_})*{acbs})"
+                                    "+({ibsd}-(MAX({custo}-{emb}-{mono},0)+{is_})*{aibs})+{ipi_vf}", "rs"),
     ]
-    apelido = ["item", "descricao", "grupo", "red", "rb", "icms", "pc", "ipi_v", "custo", "ipi_c", "ci", "cpc", "rl0", "cmv0", "lb0", "mg0",
+    apelido = ["item", "descricao", "grupo", "red", "rb", "icms", "pc", "ipi_v", "custo", "ipi_c", "ci", "cpc", "emb", "mono", "rl0", "cmv0", "lb0", "mg0",
                "is_", "ipi_cf", "ipi_vf", "acbs", "aibs", "icmsd", "pcd", "rl1", "cbsd", "ibsd", "cmv1", "lb1", "mg1", "dlb", "rec"]
     letra = {a: xl_col_to_name(j) for j, a in enumerate(apelido)}
     h = 3 + len(params) + 2
@@ -302,10 +321,11 @@ def _memoria_calculo(wb, con, cfg: Configuracao, fmt: dict) -> None:
     for j, (tit, _, f) in enumerate(cols):
         ws.write(h, j, tit, fmt["hd"])
         ws.set_column(j, j, 40 if j == 1 else (14 if j else 12), fmt.get(f) if f else None)
-    d = ent.assign(descricao=ent["item"].map(ben["descricao"]).fillna(""), grupo=ent["item"].map(ben["grupo"]).fillna(""),
-                   red=pd.to_numeric(ent["item"].map(ben["reducao_final"]), errors="coerce").fillna(0.0),
-                   is_=ent["item"].map(res["imposto_seletivo"]).fillna(0.0), ipi_cf=ent["item"].map(res["ipi_custo"]).fillna(0.0),
-                   ipi_vf=ent["item"].map(res["ipi_debito"]).fillna(0.0))
+    # IS e IPI de janeiro vêm do simulador por item: rateados entre as NCMs do item pela receita
+    peso = ent["rb"] / ent.groupby("item")["rb"].transform("sum").replace(0, 1)
+    d = ent.assign(descricao=ent["descricao"].fillna(""), grupo=ent["grupo"].fillna(""), red=pd.to_numeric(ent["red"], errors="coerce").fillna(0.0),
+                   is_=ent["item"].map(res["imposto_seletivo"]).fillna(0.0) * peso, ipi_cf=ent["item"].map(res["ipi_custo"]).fillna(0.0) * peso,
+                   ipi_vf=ent["item"].map(res["ipi_debito"]).fillna(0.0) * peso)
     pr = h + 1
     for k, r_ in enumerate(d.itertuples(index=False)):
         r = pr + k

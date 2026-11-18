@@ -2901,7 +2901,7 @@ class Painel(QMainWindow):
         rot = [("Débitos de CBS + IBS sobre vendas", "deb_ibs_cbs_vendas", 1), ("(+) Débitos de CBS + IBS sobre outras receitas", "deb_ibs_cbs_outras", 1),
                ("(−) Créditos de CBS + IBS nas compras", "cred_ibs_cbs_compras", -1), ("(−) Créditos de CBS + IBS sobre outras despesas", "cred_ibs_cbs_despesas", -1),
                ("(=) CBS + IBS a recolher", "ibs_cbs_recolher", 1), ("(=) ICMS + PIS/COFINS a recolher", "atual_recolher", 1),
-               ("(=) Total a recolher", "total_recolher", 1), ("Crédito adicional líquido sobre despesas (IBS/CBS − PIS/COFINS de hoje)", "credito_adicional", 1)]
+               ("(=) Total a recolher", "total_recolher", 1), ("Crédito adicional líquido sobre despesas – caixa (IBS/CBS − PIS/COFINS de hoje)", "credito_adicional", 1)]
         l_.addWidget(tabela([("Linha", 420)] + [(str(a), 115) for a in anos],
                             [[r_] + [fmt_num(s * float(ap.at[a, k]), 0) for a in anos] for r_, k, s in rot],
                             direita=set(range(1, len(anos) + 1)), negrito=[r_.startswith("(=)") for r_, _, _ in rot]))

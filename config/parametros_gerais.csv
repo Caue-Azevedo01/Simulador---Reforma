@@ -16,3 +16,9 @@ extrapolar_cobertura_resultado;1;Módulo 2: 1 = a variação do lucro bruto do m
 aliquota_ir_csll;0,34;Módulo 2: alíquota de IR + CSLL aplicada à variação do resultado antes dos tributos sobre o lucro
 producao_interna;1;Carnes desossadas ou fracionadas na loja (config/producao_interna.csv): 1 = custo do corte vendido = R$/kg médio da peça comprada (código COMPRA) no mês da venda ou no mais recente antes – sem absorver a perda da desossa – 0 = desliga
 producao_cobertura_max;0,2;Produção interna: o corte só usa o custo da peça se a compra do próprio código cobrir menos que esta fração da quantidade vendida no ano (0,2 = 20%)
+st_sai_do_custo_na_reforma;1;Compras com ICMS-ST: 1 = o ICMS embutido no preço do fornecedor (pago antes na cadeia) sai do custo com a reforma (× fator do ICMS do ano) e não entra na base do crédito de IBS/CBS, como o IPI e o ICMS próprio – 0 = fica no custo até 2033
+icms_embutido_teto_custo;0,3;Teto do ICMS-ST embutido estimado, em fração do custo da linha (proteção contra preço de venda atípico)
+monofasico_sai_do_custo_na_reforma;1;Itens comprados com PIS/COFINS monofásico (CST 70): 1 = o PIS/COFINS concentrado da indústria (config/monofasico_ncm.csv) sai do custo a partir de 2027 e não entra na base do crédito – 0 = fica no custo
+monofasico_fracao_preco_industria;0,85;Preço da indústria (base do PIS/COFINS monofásico) em fração do custo de compra do varejista
+nao_recorrente_ate;2026;Módulo 2: último ano em que as receitas do tratamento nao_recorrente (recuperação de créditos do sistema atual) ficam no resultado
+renovacao_imobilizado_ano;0,1;Módulo 2: fração do imobilizado renovada por ano a partir de 2027 – o crédito de IBS/CBS na depreciação entra aos poucos (2027: 10%, 2033: 70%)

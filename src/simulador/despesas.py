@@ -22,7 +22,7 @@ from . import banco
 from .config import Configuracao, _csv, _num
 
 PC_CHEIO = 0.0925                       # PIS/COFINS não cumulativo: crédito sobre o valor da aquisição
-TIPOS = ("operacao", "despesa", "receita", "icms_custo", "sem_efeito", "fora")
+TIPOS = ("operacao", "despesa", "receita", "icms_custo", "sem_efeito", "nao_recorrente", "fora")
 ORDEM_GRUPOS = ["Outras receitas operacionais", "Despesas com pessoal", "Ocupação", "Utilidades e energia", "Serviços de terceiros",
                 "Manutenção e materiais", "Marketing", "Despesas comerciais", "Depreciação e amortização", "Tributos e taxas",
                 "Outras despesas", "Provisões e contingências", "Resultado financeiro", "Não operacional"]

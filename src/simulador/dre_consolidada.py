@@ -83,8 +83,8 @@ def operacao(cl: pd.DataFrame, m1: pd.DataFrame) -> dict:
     B["receita_liquida"] = A.at[a0, "receita_liquida"]
     B["lucro_bruto"] = B["receita_liquida"] + B["cmv"]
     # apuração da operação (escala contábil): débitos pela escala dos tributos sobre vendas; créditos pela escala do CMV
-    esc_deb = base["tributo"] / -r.at[a0, "trib_sim"] if r.at[a0, "trib_sim"] else 1.0
-    esc_cred = base["cmv"] / -r.at[a0, "cmv_sim"] if r.at[a0, "cmv_sim"] else 1.0
+    # escala única (cobertura de receita contábil ÷ simulada) para débitos e créditos – revisão de métricas 7.2
+    esc_deb = esc_cred = base["receita"] / r.at[a0, "rb_sim"] if r.at[a0, "rb_sim"] else 1.0
     ap = pd.DataFrame(index=anos)
     ap["deb_ibs_cbs_vendas"] = (m1["cbs_debito"] + m1["ibs_debito"]) * esc_deb
     ap["deb_atual_vendas"] = (m1["icms_debito"] + m1["pis_cofins_debito"]) * esc_deb
@@ -120,9 +120,17 @@ def calculo_contas(cl: pd.DataFrame, cfg: Configuracao, anos: list[int]) -> pd.D
     x["preco_liquido"] = np.where(desp, x["pago_hoje"] * (1 - pce - ii), 0.0)
     x["pago_ano"] = np.where(desp, x["preco_liquido"] / (1 - pce * pcv - ii * f), 0.0)
     x["ibs_cbs_cobrado"] = np.where(desp, k * x["pago_ano"] * (1 - ii * f), 0.0)
-    x["cred_ibs_cbs"] = cr * x["ibs_cbs_cobrado"]
+    x["cred_ibs_cbs_pleno"] = cr * x["ibs_cbs_cobrado"]
     x["cred_pc_ano"] = np.where(desp, PC_CHEIO * cpa * pcv * x["pago_ano"], 0.0)
-    x["custo_ano"] = np.where(desp, x["pago_ano"] + x["ibs_cbs_cobrado"] - x["cred_ibs_cbs"] - x["cred_pc_ano"], 0.0)
+    # depreciação: o efeito entra conforme o imobilizado é renovado (bens comprados antes de 2027 não tiveram IBS/CBS) – revisão 9.2
+    renov = cfg.gerais_num("renovacao_imobilizado_ano", 0.1)
+    deprec = x["tratamento"].isin(["deprec_bens", "deprec_benfeitorias", "deprec_software"])
+    x["frac"] = np.where(deprec, np.clip((x["ano"] - 2026) * renov, 0, 1), 1.0)
+    custo_pleno = x["pago_ano"] + x["ibs_cbs_cobrado"] - x["cred_ibs_cbs_pleno"] - x["cred_pc_ano"]
+    x["custo_ano"] = np.where(desp, D + (custo_pleno - D) * x["frac"], 0.0)
+    x["cred_ibs_cbs"] = x["cred_ibs_cbs_pleno"] * x["frac"]
+    x["ibs_cbs_cobrado_pleno"] = x["ibs_cbs_cobrado"]
+    x["ibs_cbs_cobrado"] = x["ibs_cbs_cobrado"] * x["frac"]
     # outra receita (R = valor contábil, positivo): A – valor cobrado mantido; B – receita líquida mantida
     R = x["valor"]
     x["liq_base"] = np.where(rec, R * (1 - pce - ii), 0.0)
@@ -133,7 +141,9 @@ def calculo_contas(cl: pd.DataFrame, cfg: Configuracao, anos: list[int]) -> pd.D
     x["deb_B"] = np.where(rec, k * x["base_B"] * (1 - ii * f), 0.0)
     x["cobrado_B"] = x["base_B"] + x["deb_B"]
     # valor no ano (sinal da DRE) e efeito
-    outro = np.where(x["tipo"] == "icms_custo", x["valor"] * f, x["valor"])
+    ate = int(cfg.gerais_num("nao_recorrente_ate", 2026))
+    outro = np.where(x["tipo"] == "icms_custo", x["valor"] * f,
+                     np.where((x["tipo"] == "nao_recorrente") & (x["ano"] > ate), 0.0, x["valor"]))
     x["valor_A"] = np.where(desp, -x["custo_ano"], np.where(rec, R + x["liq_A"] - x["liq_base"], outro))
     x["valor_B"] = np.where(desp, -x["custo_ano"], np.where(rec, R, outro))
     x["efeito_A"] = x["valor_A"] - x["valor"]
@@ -149,11 +159,25 @@ def _txt_grupo(g: str, calc: pd.DataFrame, a1: int, a0: int) -> str:
     if x.empty:
         return ""
     partes = []
-    ci, pc0, pca = x["cred_ibs_cbs"].sum(), x[x["tipo"] == "despesa"]["cred_pc_hoje"].sum(), x["cred_pc_ano"].sum()
-    if ci > 0.5:
-        partes.append(f"crédito de IBS/CBS de {mi(ci)} em {a1}")
-    if pc0 > 0.5:
-        partes.append(f"fim do crédito de PIS/COFINS de hoje ({mi(pc0)}/ano)")
+    d = x[x["tipo"] == "despesa"]
+    if len(d):
+        D = -d["valor"]
+        efeito = (D - d["custo_ano"]).sum()                       # > 0 melhora o resultado
+        perda_pc = (d["cred_pc_hoje"] - d["cred_pc_ano"]).sum()     # crédito de PIS/COFINS que deixa de existir
+        embutidos = efeito + perda_pc                                # tributos não recuperáveis embutidos no preço que saem
+        if abs(efeito) > 0.5:
+            partes.append(f"{'ganho' if efeito > 0 else 'perda'} de {mi(abs(efeito))} em {a1}")
+        if embutidos > 0.5:
+            partes.append(f"saem {mi(embutidos)} de tributos embutidos no preço do fornecedor (PIS/COFINS cumulativo, ISS, ICMS)")
+        if perda_pc > 0.5:
+            partes.append(f"perde-se o crédito de PIS/COFINS de hoje ({mi(perda_pc)})")
+        ci = d["cred_ibs_cbs"].sum()
+        if ci > 0.5:
+            partes.append(f"IBS/CBS de {mi(ci)} pago ao fornecedor e recuperado como crédito (neutro)")
+    nr = x[x["tipo"] == "nao_recorrente"]
+    if len(nr):
+        partes.append(f"receita não recorrente de {mi(calc[(calc['grupo_dre'] == g) & (calc['ano'] == a0) & (calc['tipo'] == 'nao_recorrente')]['valor'].sum())}"
+                      " (recuperação de créditos do sistema atual) sai a partir de 2027")
     ic = x[x["tipo"] == "icms_custo"]["valor"].sum()
     if abs(ic) > 0.5:
         partes.append(f"ICMS não recuperável ({mi(-ic)}) some com o ICMS")
@@ -189,7 +213,7 @@ def montar_dre(cl: pd.DataFrame, calc: pd.DataFrame, op: dict, cfg: Configuracao
     expl_rb = ("Mantida: o preço ao consumidor não muda." if cenario == "A" else
                f"Ajustada para manter a receita líquida de {a0} ({(fB.iloc[-1] - 1):+.1%} em {a1}).".replace(".", ",", 1))
     add("Receita bruta de vendas", O["receita_bruta"], 1, "valor", "rb", expl_rb)
-    add("(−) ICMS sobre vendas", O["icms"], 2, "valor", "icms", "Cai 10 p.p. por ano de 2029 a 2032 e acaba em 2033.")
+    add("(−) ICMS sobre vendas", O["icms"], 2, "valor", "icms", "Reduzido a 90%, 80%, 70% e 60% da alíquota de 2029 a 2032; extinto em 2033.")
     add("(−) PIS/COFINS sobre vendas", O["pis_cofins"], 2, "valor", "pc", "Extinto em 2027 (substituído pela CBS).")
     if O["ipi"].abs().sum() > 0.5:
         add("(−) IPI sobre vendas", O["ipi"], 2, "valor", "ipi", "Zerado em 2027 (exceto Zona Franca).")
@@ -251,6 +275,10 @@ def indicadores(dre: pd.DataFrame, ap: pd.DataFrame, op: dict, cenario: str) -> 
     L = dre.set_index("chave")
     v = lambda k: L.loc[k, anos].astype(float)
     rl, rb = v("rl"), v("rb")
+    grp = dre[dre["chave"].str.startswith("g:")]
+    ganho = grp[anos].sum() - grp[anos[0]].sum()                        # outras despesas e receitas: variação frente ao ano-base
+    trib_v = dre[dre["chave"].isin(["icms", "pc", "ipi", "cbs", "ibs"])][anos].sum()
+    deb_preco = -trib_v + ap["deb_ibs_cbs_outras"].reindex(anos).fillna(0.0)
     out = [
         ("Receita bruta de vendas", rb, "rs"),
         ("Reajuste da receita bruta frente ao ano-base", rb / rb[a0] - 1, "pct"),
@@ -263,10 +291,12 @@ def indicadores(dre: pd.DataFrame, ap: pd.DataFrame, op: dict, cenario: str) -> 
         ("Margem líquida (% da receita líquida)", v("ll") / rl, "pct"),
         ("Variação do lucro líquido frente ao ano-base", v("ll") - v("ll")[a0], "rs"),
         ("Crédito de IBS/CBS sobre outras despesas", ap["cred_ibs_cbs_despesas"], "rs"),
-        ("Crédito adicional líquido sobre despesas (IBS/CBS − PIS/COFINS de hoje)", ap["credito_adicional"], "rs"),
+        ("Ganho no resultado das outras despesas e receitas (antes do IR)", ganho, "rs"),
+        ("Crédito adicional líquido sobre despesas – caixa (IBS/CBS − PIS/COFINS de hoje)", ap["credito_adicional"], "rs"),
         ("Débito de IBS/CBS sobre outras receitas", ap["deb_ibs_cbs_outras"], "rs"),
-        ("Tributos sobre o consumo a recolher (ICMS, PIS/COFINS, CBS, IBS)", ap["total_recolher"], "rs"),
-        ("Carga sobre o consumo (% da receita bruta)", ap["total_recolher"] / rb, "pct"),
+        ("Tributos sobre o consumo recolhidos pela empresa (ICMS, PIS/COFINS, CBS, IBS)", ap["total_recolher"], "rs"),
+        ("Tributos recolhidos pela empresa (% da receita bruta)", ap["total_recolher"] / rb, "pct"),
+        ("Carga sobre o preço ao consumidor (débitos ÷ receita bruta)", deb_preco / rb, "pct"),
     ]
     return pd.DataFrame([{"indicador": n, "formato": f, **{a: float(s[a]) for a in anos}} for n, s, f in out])
 

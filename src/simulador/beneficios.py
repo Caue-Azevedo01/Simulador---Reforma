@@ -39,6 +39,7 @@ ROTULOS = {
     "NCM_DIVERGENTE_VENDAS": "Atenção – item vendido com mais de uma NCM",
     "SISTEMA_CONDICIONAL": "Enquadrado pelo sistema – conferir condição do Anexo",
     "REVISADO": "OK – revisado pelo usuário",
+    "SISTEMA_POR_DESCRICAO": "Enquadrado pelo sistema – sem NCM, pela descrição de itens iguais",
 }
 SITUACOES_OK = ("OK_PADRAO", "OK_BENEFICIO", "SISTEMA_BENEFICIO", "SISTEMA_PADRAO", "REVISADO")
 PADRAO = "000001"
@@ -163,6 +164,10 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     df["situacao"] = sit; df["descricao_situacao"] = sit.map(ROTULOS)
     # cClassTrib final usado na simulação
     sistema = np.where(rg.isin(gi.index), rg, "000001")   # enquadramento do sistema: regra da NCM ou alíquota padrão
+    # item sem NCM válida: enquadramento dos itens com NCM de mesma descrição, quando há consenso (revisão de métricas, achado 2.1)
+    por_desc, nota_desc = enquadrar_por_descricao(df, pd.Series(sistema, index=df.index))
+    sistema = np.where(por_desc != "", por_desc, sistema)
+    sit[por_desc != ""] = "SISTEMA_POR_DESCRICAO"
     if politica == "informado":            # cClassTrib informado pelo cliente; sem informação, o do sistema
         final = np.where(inf.isin(gi.index), inf, sistema)
     elif politica == "informado_validado":  # informado, mas benefício sem lastro ou desconhecido volta ao padrão
@@ -191,6 +196,7 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
          "Cadastro " + inf + " x regra " + rg + " para a NCM",
          "Redução informada " + df["reducao_informada"].astype(str) + " x " + red_grupo.astype(str) + " do cClassTrib",
          "Condição do anexo a conferir: " + df["conflito_regra"]], default="")
+    df.loc[por_desc != "", "mensagem"] = nota_desc[por_desc != ""]
     cond_sis = sit == "SISTEMA_CONDICIONAL"
     df.loc[cond_sis, "mensagem"] = "Conferir: " + df.loc[cond_sis, "conflito_regra"]
     obs = df["item"].astype(str).map(rev["observacao"]).fillna("").astype(str).str.strip()
@@ -231,6 +237,32 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     if fechar:
         con.close()
     return out
+
+
+def enquadrar_por_descricao(df: pd.DataFrame, sistema: pd.Series, min_itens: int = 3, consenso: float = 0.8) -> tuple[pd.Series, pd.Series]:
+    """Itens sem NCM válida (ex.: 00000000): recebem o cClassTrib dos itens COM NCM de mesmas duas primeiras palavras da descrição,
+    se houver ao menos `min_itens` itens e um mesmo cClassTrib (com benefício) em `consenso` da receita deles. Sem consenso, padrão."""
+    import re
+    vazio = pd.Series("", index=df.index, dtype=object)
+    chave = df["descricao"].fillna("").astype(str).map(lambda s: " ".join(re.sub(r"[^A-Z ]", " ", s.upper()).split()[:2]))
+    valida = _ncm_valida(df["ncm"])
+    fat = pd.to_numeric(df["faturamento"], errors="coerce").fillna(0.0)
+    ref = pd.DataFrame({"k": chave[valida], "cc": sistema[valida], "fat": fat[valida]})
+    ref = ref[(ref["k"].str.len() > 3) & (ref["fat"] > 0)]
+    if ref.empty:
+        return vazio, vazio
+    g = ref.groupby(["k", "cc"])["fat"].sum().reset_index()
+    tot = ref.groupby("k").agg(fat=("fat", "sum"), n=("cc", "size"))
+    g = g.sort_values("fat", ascending=False).drop_duplicates("k").set_index("k")
+    g["share"] = g["fat"] / tot["fat"].reindex(g.index)
+    g["n"] = tot["n"].reindex(g.index)
+    ok = g[(g["share"] >= consenso) & (g["n"] >= min_itens) & (g["cc"] != PADRAO)]
+    alvo = ~valida & chave.isin(ok.index)
+    cc = vazio.copy(); nota = vazio.copy()
+    cc[alvo] = chave[alvo].map(ok["cc"])
+    nota[alvo] = [f"Sem NCM – enquadrado como os itens “{k}” com NCM: cClassTrib {ok.at[k, 'cc']} ({int(ok.at[k, 'n'])} itens, "
+                  f"{ok.at[k, 'share']:.0%} da receita deles) – confirme a NCM com o cliente" for k in chave[alvo]]
+    return cc, nota
 
 
 def alertas_ncm(descricao: pd.Series, ncm: pd.Series, cfg: Configuracao) -> pd.Series:
