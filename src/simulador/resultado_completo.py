@@ -82,6 +82,13 @@ def montar(pasta: Path | str, cfg: Configuracao | None = None, cl: pd.DataFrame 
         con.close()
     r = montar_tudo(cl, m1, cfg)
     r.update(cl=cl, m1=m1)
+    # tributos sobre o consumo no balanço (a recuperar / a recolher): posição da ECD e projeção
+    from .tributos_balanco import contas_ecd, projetar
+    try:
+        ct = contas_ecd(pasta)
+        r["balanco_contas"], r["balanco"] = ct, projetar(ct, r, cfg)
+    except Exception:  # noqa: BLE001
+        r["balanco_contas"], r["balanco"] = pd.DataFrame(), pd.DataFrame()
     return r
 
 
@@ -583,6 +590,46 @@ def _aba_grupos(wb, fmt, R, anos, a0, faixas):
     ws.freeze_panes(0, 1)
 
 
+def _aba_balanco(wb, fmt, R, anos, a0):
+    """Tributos sobre o consumo a recuperar (ativo) e a recolher (passivo): posição atual da ECD e projeção por ano nos dois cenários."""
+    ws = wb.get_worksheet_by_name("Tributos no balanço")
+    bal, ct = R.get("balanco"), R.get("balanco_contas")
+    ws.write(0, 0, "Tributos sobre o consumo no balanço – a recuperar (ativo) e a recolher (passivo), por tributo", fmt["tit"])
+    if bal is None or bal.empty:
+        ws.write(2, 0, "O balancete importado não traz as contas patrimoniais (ativo/passivo) – importe o balancete completo da ECD.", fmt["sub"])
+        return
+    per = ct["periodo"].max()
+    notas = [f"Posição atual: saldo final de {per:%m/%Y} na ECD. Fora: retenções, IRPJ/CSLL, INSS, parcelamentos e depósitos judiciais.",
+             "ICMS a recuperar acompanha o crédito de ICMS do ano; o saldo do fim de 2032 vira crédito a compensar com o IBS (EC 132/2023, "
+             "em até 240 meses).",
+             "PIS/COFINS a recuperar é compensado com a CBS a recolher de 2027; o restante vai para ressarcimento.",
+             "CBS/IBS: a recolher = 1 mês do tributo líquido do ano; a recuperar = 2 meses do saldo credor, quando os créditos superam os "
+             "débitos (ressarcimento em até 60 dias). ICMS e ISS a recolher acompanham o tributo líquido do ano."]
+    for i, n in enumerate(notas, 1):
+        ws.write(i, 0, n, fmt["sub"])
+    ws.set_column(0, 0, 62); ws.set_column(1, len(anos) + 1, 14)
+    lin = len(notas) + 2
+    for cen in ("A", "B"):
+        ws.write(lin, 0, f"Cenário {cen} – {CENARIOS[cen]} (R$)", fmt["sec"]); lin += 1
+        ws.write(lin, 0, "Conta", fmt["hd"]); ws.write(lin, 1, f"ECD {per:%m/%Y}", fmt["hd"])
+        for j, a in enumerate(anos, 2):
+            ws.write_number(lin, j, a, fmt["hd"])
+        lin += 1
+        x = bal[bal["cenario"] == cen]
+        for r in x.itertuples():
+            tot = str(r.tributo).startswith(("Total", "Posição"))
+            ws.write(lin, 0, ("" if tot else "    ") + f"{r.lado} – {r.tributo}" if not tot else r.tributo, fmt["sub_tx"] if tot else None)
+            ws.write_number(lin, 1, float(r.atual), fmt["sub_rs"] if tot else fmt["rs"])
+            for j, a in enumerate(anos, 2):
+                ws.write_number(lin, j, float(getattr(r, f"_{list(x.columns).index(str(a)) + 1}")), fmt["sub_rs"] if tot else fmt["rs"])
+            lin += 1
+        lin += 2
+    ws.write(lin, 0, f"Contas da ECD consideradas (saldo de {per:%m/%Y})", fmt["sec"]); lin += 1
+    d = ct.rename(columns={"conta": "Conta", "descricao": "Descrição", "lado": "Lado", "tributo": "Tributo", "valor": "Saldo (R$)"})
+    _tabela(ws, d[["Conta", "Descrição", "Lado", "Tributo", "Saldo (R$)"]], lin, fmt)
+    ws.freeze_panes(0, 1)
+
+
 def _aba_contas_identificar(wb, fmt, cl, a0):
     ai = contas_a_identificar(cl)
     ws = wb.get_worksheet_by_name("Contas a identificar")
@@ -648,7 +695,7 @@ def gerar(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = Non
     rv = resumo_vinculo(cl)
     wb = xlsxwriter.Workbook(str(destino), {"nan_inf_to_errors": True})
     fmt = _fmt(wb)
-    ordem = [ABA_DRE["A"], ABA_DRE["B"], ABA_IND, ABA_AP, "Crédito e débito por grupo", ABA_OP, ABA_CD, ABA_CR, ABA_CO, ABA_PAR,
+    ordem = [ABA_DRE["A"], ABA_DRE["B"], ABA_IND, ABA_AP, "Tributos no balanço", "Crédito e débito por grupo", ABA_OP, ABA_CD, ABA_CR, ABA_CO, ABA_PAR,
              "Contas a identificar", ABA_VINCULO]
     for nome in ordem:                      # abas criadas na ordem de leitura; preenchidas depois (fórmulas entre abas)
         wb.add_worksheet(nome)
@@ -660,6 +707,7 @@ def gerar(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = Non
     L_ap = _aba_apuracao(wb, fmt, R, anos, a0, L_op, faixas)
     _aba_indicadores(wb, fmt, R, anos, a0, L_dre, L_ap, faixas)
     _aba_grupos(wb, fmt, R, anos, a0, faixas)
+    _aba_balanco(wb, fmt, R, anos, a0)
     n_ai = _aba_contas_identificar(wb, fmt, cl, a0)
     _aba_vinculo(wb, fmt, cl, cfg, a0, rv)
     wb.get_worksheet_by_name(ABA_DRE["A"]).activate()
