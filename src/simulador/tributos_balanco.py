@@ -74,7 +74,7 @@ def contas_ecd(pasta: Path | str) -> pd.DataFrame:
 
 
 def projetar(contas: pd.DataFrame, R: dict, cfg=None) -> pd.DataFrame:
-    """Saldo por tributo: posição atual (ECD) e por ano nos cenários A e B. Linhas: lado, tributo; colunas: atual, A_<ano>, B_<ano>."""
+    """Saldo por tributo: posição atual (ECD) e por ano (receita bruta estática). Linhas: lado, tributo; colunas: atual, A_<ano>, B_<ano>."""
     from .config import Configuracao
     cfg = cfg or Configuracao()
     if contas is None or contas.empty:
@@ -88,8 +88,8 @@ def projetar(contas: pd.DataFrame, R: dict, cfg=None) -> pd.DataFrame:
     icms_at, pc_at = g("Ativo", CLASSES[0][1]), g("Ativo", CLASSES[1][1])
     icms_ps, pc_ps, iss_ps = g("Passivo", CLASSES[2][1]), g("Passivo", CLASSES[3][1]), g("Passivo", CLASSES[4][1])
     linhas = []
-    for c in ("A", "B"):
-        fB = op["fB"] if c == "B" else pd.Series(1.0, index=anos)
+    for c in ("A",):
+        fB = pd.Series(1.0, index=anos)
         ap = R[c]["apuracao"]
         icms_cred = m1["icms_credito"] * esc
         icms_liq = m1["icms_debito"] * esc * fB - icms_cred
@@ -124,7 +124,7 @@ def projetar(contas: pd.DataFrame, R: dict, cfg=None) -> pd.DataFrame:
             linhas.append(dict(cenario=c, lado=lado, tributo=nome, atual=g(lado, nome), **{str(a): float(s[a]) for a in anos}))
     df = pd.DataFrame(linhas)
     tot = []
-    for c in ("A", "B"):
+    for c in ("A",):
         x = df[df["cenario"] == c]
         for lado in ("Ativo", "Passivo"):
             y = x[x["lado"] == lado]

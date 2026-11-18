@@ -2848,24 +2848,16 @@ class Painel(QMainWindow):
     def _rc_desenha_resultado(self):
         from simulador.dre_consolidada import CENARIOS
         R = self._rc_R
-        cen = getattr(self, "_rc_cen", "A")
+        cen = "A"
         anos = R["anos"]; a0, a1 = anos[0], anos[-1]
         a_cmp = [a for a in dict.fromkeys((a0, 2027, a1)) if a in anos]
         dre, ind, ap = R[cen]["dre"], R[cen]["indicadores"].set_index("indicador"), R[cen]["apuracao"]
         w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 14, 18, 14); lay.setSpacing(12)
-        # cenário
         f, l_ = secao("DRE consolidada do cliente com a reforma tributária",
-                      f"ECD de {a0} (cenário atual) e evolução ano a ano: operação (módulo 1) + outras despesas e receitas (módulo 2). "
-                      "Escolha o cenário de receita:")
-        h = QHBoxLayout()
-        for c, txt in CENARIOS.items():
-            b = QPushButton(f"{c} · {txt}"); b.setCheckable(True); b.setChecked(c == cen); b.setObjectName("primario" if c == cen else "")
-            b.clicked.connect(lambda _=False, c=c: self._rc_troca_cenario(c)); h.addWidget(b)
-        h.addStretch(1); l_.addLayout(h)
-        expl = {"A": "O preço ao consumidor é mantido: a receita líquida passa a variar com a troca de ICMS e PIS/COFINS por CBS e IBS. "
-                     "Mostra o efeito da reforma se a empresa não repassar nada ao preço.",
-                "B": "A receita bruta é ajustada para manter a receita líquida do ano-base: mostra quanto o preço precisa mudar e o resultado "
-                     "que sobra das outras despesas e receitas (crédito de IBS/CBS sobre despesas e débito sobre outras receitas)."}[cen]
+                      f"ECD de {a0} (cenário atual) e evolução ano a ano: operação (módulo 1) + outras despesas e receitas (módulo 2), "
+                      "com a receita bruta estática (mesma métrica do módulo 1).")
+        expl = ("O preço ao consumidor é mantido: a receita líquida passa a variar com a troca de ICMS e PIS/COFINS por CBS e IBS. "
+                "Mostra o efeito da reforma se a empresa não repassar nada ao preço.")
         e = QLabel(expl); e.setObjectName("subtitulo"); e.setWordWrap(True); l_.addWidget(e)
         # cartões: lucro líquido e crédito adicional
         cards = QHBoxLayout()
@@ -2884,7 +2876,7 @@ class Painel(QMainWindow):
         l_.addLayout(cards)
         lay.addWidget(f)
         # DRE
-        f, l_ = secao(f"DRE – cenário {cen}: {CENARIOS[cen]} (R$)", "Passe o mouse na linha para ver o que gera o impacto (também na última coluna).")
+        f, l_ = secao(f"DRE – {CENARIOS[cen]} (R$)", "Passe o mouse na linha para ver o que gera o impacto (também na última coluna).")
         linhas, negrito = [], []
         for x in dre.itertuples():
             linhas.append([("    " if x.nivel == 2 else "") + x.linha] + [fmt_num(float(dre.at[x.Index, a]), 0) for a in anos] + [x.explicacao or ""])
@@ -3264,10 +3256,8 @@ class Painel(QMainWindow):
                 QApplication.restoreOverrideCursor()
         self.proj["rc_gerado_em"] = _agora(); self._salva()
         self._rc_carrega()
-        if QMessageBox.question(self, "Resultado completo", f"Gerado em:\n{arq}" + (f"\n{ppt}" if ppt else "") + "\n\nLucro líquido – A (receita bruta estática): " + " · ".join(
+        if QMessageBox.question(self, "Resultado completo", f"Gerado em:\n{arq}" + (f"\n{ppt}" if ppt else "") + "\n\nLucro líquido (receita bruta estática): " + " · ".join(
                 f"{a}: {fmt_rs(ll[a])}" for a in anos if a in (anos[0], 2027, anos[-1])) +
-                "\nLucro líquido – B (receita líquida estática): " + " · ".join(
-                f"{a}: {fmt_rs(r['lucro_liquido_B'][a])}" for a in anos if a in (anos[0], 2027, anos[-1])) +
                 (f"\n\n{r['a_identificar']} conta(s) a identificar na aba “Contas a identificar”." if r.get("a_identificar") else "") +
                 "\n\nAbrir agora?") == QMessageBox.Yes:
             self._abrir(arq)

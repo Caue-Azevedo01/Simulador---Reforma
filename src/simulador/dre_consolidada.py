@@ -1,15 +1,14 @@
-"""Módulo 2 – DRE consolidada do cliente (ECD do ano-base) ano a ano com a reforma, em dois cenários de receita.
+"""Módulo 2 – DRE consolidada do cliente (ECD do ano-base) ano a ano com a reforma, com a receita bruta estática.
 
-  A · receita bruta estática: o preço ao cliente (com os tributos) é mantido; a receita líquida varia com a troca dos tributos;
-  B · receita líquida estática: a receita bruta é ajustada para manter a receita líquida do ano-base (repasse integral).
+  Receita bruta estática: o preço ao cliente (com os tributos) é mantido; a receita líquida varia com a troca dos tributos
+  (mesma métrica do módulo 1).
 
 Peças:
   • operação (vendas, tributos sobre vendas, devoluções e CMV): contas da ECD do ano-base projetadas pela variação do módulo 1
     (linha contábil do ano = linha contábil do ano-base × linha simulada do ano ÷ linha simulada do ano-base);
   • despesas: o fornecedor mantém o preço líquido de tributos; o IBS/CBS cobrado gera crédito conforme o tratamento da conta;
     hoje, parte das despesas já gera crédito de PIS/COFINS (que acaba em 2027);
-  • outras receitas: débito de IBS/CBS por fora; no cenário A o valor cobrado do cliente é mantido (a receita líquida cai),
-    no B a receita líquida é mantida (o cliente paga o IBS/CBS);
+  • outras receitas: débito de IBS/CBS por fora; o valor cobrado do cliente é mantido (a receita líquida cai);
   • ICMS não recuperável nas despesas: × fator do ICMS do ano; demais contas sem efeito: valor contábil;
   • IR/CSLL: contábil do ano-base − alíquota × variação do resultado antes dos tributos sobre o lucro.
 
@@ -25,7 +24,7 @@ import pandas as pd
 from .config import Configuracao
 from .despesas import GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, PC_CHEIO, normaliza, tratamentos
 
-CENARIOS = {"A": "Receita bruta estática (preço ao cliente mantido)", "B": "Receita líquida estática (receita bruta ajustada)"}
+CENARIOS = {"A": "Receita bruta estática (preço ao cliente mantido)"}
 GRUPO_DEPREC = "Depreciação e amortização"
 NAO_OPER = ("Resultado financeiro", "Não operacional")
 
@@ -76,12 +75,6 @@ def operacao(cl: pd.DataFrame, m1: pd.DataFrame) -> dict:
     A["receita_liquida"] = A["receita_bruta"] + trib + A["devolucao"]
     A["cmv"] = base["cmv"] * r["f_cmv"]
     A["lucro_bruto"] = A["receita_liquida"] + A["cmv"]
-    fB = A.at[a0, "receita_liquida"] / A["receita_liquida"]            # B: receita bruta ajustada para manter a líquida
-    B = A.copy()
-    for c in ("receita_bruta", "icms", "pis_cofins", "ipi", "cbs", "ibs", "devolucao"):
-        B[c] = A[c] * fB
-    B["receita_liquida"] = A.at[a0, "receita_liquida"]
-    B["lucro_bruto"] = B["receita_liquida"] + B["cmv"]
     # apuração da operação (escala contábil): débitos pela escala dos tributos sobre vendas; créditos pela escala do CMV
     # escala única (cobertura de receita contábil ÷ simulada) para débitos e créditos – revisão de métricas 7.2
     esc_deb = esc_cred = base["receita"] / r.at[a0, "rb_sim"] if r.at[a0, "rb_sim"] else 1.0
@@ -90,7 +83,7 @@ def operacao(cl: pd.DataFrame, m1: pd.DataFrame) -> dict:
     ap["deb_atual_vendas"] = (m1["icms_debito"] + m1["pis_cofins_debito"]) * esc_deb
     ap["cred_ibs_cbs_compras"] = (m1["cbs_credito"] + m1["ibs_credito"]) * esc_cred
     ap["cred_atual_compras"] = (m1["icms_credito"] + m1["pis_cofins_credito"]) * esc_cred
-    return dict(A=A, B=B, fB=fB, fatores=r, base=base, linha=lo, apuracao=ap, esc_deb=esc_deb, esc_cred=esc_cred)
+    return dict(A=A, fatores=r, base=base, linha=lo, apuracao=ap, esc_deb=esc_deb, esc_cred=esc_cred)
 
 
 # ------------------------------------------------------------------ despesas e outras receitas: cálculo por conta e ano
@@ -131,23 +124,18 @@ def calculo_contas(cl: pd.DataFrame, cfg: Configuracao, anos: list[int]) -> pd.D
     x["cred_ibs_cbs"] = x["cred_ibs_cbs_pleno"] * x["frac"]
     x["ibs_cbs_cobrado_pleno"] = x["ibs_cbs_cobrado"]
     x["ibs_cbs_cobrado"] = x["ibs_cbs_cobrado"] * x["frac"]
-    # outra receita (R = valor contábil, positivo): A – valor cobrado mantido; B – receita líquida mantida
+    # outra receita (R = valor contábil, positivo): valor cobrado do cliente mantido
     R = x["valor"]
     x["liq_base"] = np.where(rec, R * (1 - pce - ii), 0.0)
     x["base_A"] = np.where(rec, R / (1 + k * (1 - ii * f)), 0.0)
     x["deb_A"] = np.where(rec, k * x["base_A"] * (1 - ii * f), 0.0)
     x["liq_A"] = np.where(rec, x["base_A"] * (1 - pce * pcv - ii * f), 0.0)
-    x["base_B"] = np.where(rec, x["liq_base"] / (1 - pce * pcv - ii * f), 0.0)
-    x["deb_B"] = np.where(rec, k * x["base_B"] * (1 - ii * f), 0.0)
-    x["cobrado_B"] = x["base_B"] + x["deb_B"]
     # valor no ano (sinal da DRE) e efeito
     ate = int(cfg.gerais_num("nao_recorrente_ate", 2026))
     outro = np.where(x["tipo"] == "icms_custo", x["valor"] * f,
                      np.where((x["tipo"] == "nao_recorrente") & (x["ano"] > ate), 0.0, x["valor"]))
     x["valor_A"] = np.where(desp, -x["custo_ano"], np.where(rec, R + x["liq_A"] - x["liq_base"], outro))
-    x["valor_B"] = np.where(desp, -x["custo_ano"], np.where(rec, R, outro))
     x["efeito_A"] = x["valor_A"] - x["valor"]
-    x["efeito_B"] = x["valor_B"] - x["valor"]
     return x
 
 
@@ -210,9 +198,7 @@ def montar_dre(cl: pd.DataFrame, calc: pd.DataFrame, op: dict, cfg: Configuracao
         r_.update({a: float(v) for a, v in zip(anos, vals)})
         lin.append(r_)
 
-    fB = op["fB"]
-    expl_rb = ("Mantida: o preço ao consumidor não muda." if cenario == "A" else
-               f"Ajustada para manter a receita líquida de {a0} ({(fB.iloc[-1] - 1):+.2%} em {a1}).".replace(".", ",", 1))
+    expl_rb = "Mantida: o preço ao consumidor não muda."
     add("Receita bruta de vendas", O["receita_bruta"], 1, "valor", "rb", expl_rb)
     add("(−) ICMS sobre vendas", O["icms"], 2, "valor", "icms", "Reduzido a 90%, 80%, 70% e 60% da alíquota de 2029 a 2032; extinto em 2033.")
     add("(−) PIS/COFINS sobre vendas", O["pis_cofins"], 2, "valor", "pc", "Extinto em 2027 (substituído pela CBS).")
@@ -222,7 +208,7 @@ def montar_dre(cl: pd.DataFrame, calc: pd.DataFrame, op: dict, cfg: Configuracao
     add("(−) IBS sobre vendas", O["ibs"], 2, "valor", "ibs", "IBS de 0,10% (2027) a 17,70% (2033) × cClassTrib – módulo 1.")
     add("(−) Devoluções e cancelamentos", O["devolucao"], 2, "valor", "dev", "Acompanham a receita bruta.")
     add("(=) Receita líquida de vendas", O["receita_liquida"], 0, "subtotal", "rl",
-        "Mantida no cenário B." if cenario == "B" else "Varia com a troca de ICMS e PIS/COFINS por CBS e IBS.")
+        "Varia com a troca de ICMS e PIS/COFINS por CBS e IBS.")
     add("(−) Custo das mercadorias vendidas", O["cmv"], 2, "valor", "cmv",
         "Créditos de CBS/IBS nas compras substituem os de ICMS e PIS/COFINS; IPI e Imposto Seletivo ficam no custo – módulo 1.")
     lb = O["lucro_bruto"]
@@ -254,11 +240,8 @@ def apuracao(calc: pd.DataFrame, op: dict, cenario: str) -> pd.DataFrame:
     """Apuração dos tributos sobre o consumo por ano: operação (escala contábil) + crédito/débito adicional de despesas e outras receitas."""
     ap = op["apuracao"].copy()
     anos = list(ap.index)
-    fB = op["fB"] if cenario == "B" else pd.Series(1.0, index=anos)
     g = calc.groupby("ano")
     d = calc["tipo"] == "despesa"
-    ap["deb_ibs_cbs_vendas"] *= fB
-    ap["deb_atual_vendas"] *= fB
     ap["cred_ibs_cbs_despesas"] = calc[d].groupby("ano")["cred_ibs_cbs"].sum().reindex(anos).fillna(0.0)
     ap["cred_pc_despesas_hoje"] = calc[d].groupby("ano")["cred_pc_hoje"].sum().reindex(anos).fillna(0.0)
     ap["cred_pc_despesas_ano"] = calc[d].groupby("ano")["cred_pc_ano"].sum().reindex(anos).fillna(0.0)
@@ -286,7 +269,6 @@ def indicadores(dre: pd.DataFrame, ap: pd.DataFrame, op: dict, cenario: str, cal
     deb_preco = -trib_v + ap["deb_ibs_cbs_outras"].reindex(anos).fillna(0.0)
     out = [
         ("Receita bruta de vendas", rb, "rs"),
-        ("Reajuste da receita bruta frente ao ano-base", rb / rb[a0] - 1, "pct"),
         ("Receita líquida de vendas", rl, "rs"),
         ("Margem bruta (% da receita líquida)", v("lb") / rl, "pct"),
         ("EBITDA", v("ebitda"), "rs"),
@@ -314,7 +296,7 @@ def montar_tudo(cl: pd.DataFrame, m1: pd.DataFrame, cfg: Configuracao | None = N
     op = operacao(cl, m1)
     calc = calculo_contas(cl, cfg, anos)
     r = dict(anos=anos, op=op, calc=calc)
-    for c in ("A", "B"):
+    for c in CENARIOS:
         dre = montar_dre(cl, calc, op, cfg, c)
         ap = apuracao(calc, op, c)
         r[c] = dict(dre=dre, apuracao=ap, indicadores=indicadores(dre, ap, op, c, calc))

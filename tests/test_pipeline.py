@@ -910,7 +910,8 @@ def test_modulo2_resultado_completo(tmp_path):
     calc = despesas.calcular(cl.reset_index(), anos=[2025, 2033]).set_index(["conta", "ano"])
     assert calc.loc[("51130100001", 2033), "efeito"] == pytest.approx(200 * (1 - (1 - 0.0925 - 0.2) / (1 - 0.0925)))
     wbv = openpyxl.load_workbook(destino, data_only=True)
-    for aba in ("DRE – RB estática", "DRE – RL estática"):       # os dois cenários partem do mesmo resultado contábil
+    assert "DRE – RL estática" not in wbv.sheetnames             # só a receita bruta estática
+    for aba in ("DRE – RB estática",):
         linhas = {str(r[0]).strip(): r[1:] for r in wbv[aba].iter_rows(min_row=5, values_only=True) if r[0]}
         assert linhas["(=) Lucro líquido"][0] == pytest.approx(5000 - 100 - 300 - 200 - 50 - 120 + 120 - 3000)
     # cálculo por conta: crédito integral da energia em 2033 (cenário A = antigo cálculo)
@@ -918,7 +919,7 @@ def test_modulo2_resultado_completo(tmp_path):
     R = montar(pasta)
     c = R["calc"].set_index(["conta", "ano"])
     assert c.loc[("51130100001", 2033), "efeito_A"] == pytest.approx(calc.loc[("51130100001", 2033), "efeito"])
-    assert R["B"]["dre"].set_index("chave").loc["rl", 2033] == pytest.approx(R["B"]["dre"].set_index("chave").loc["rl", 2025])
+    assert "B" not in R and "deb_B" not in R["calc"].columns
     # revisão manual pela planilha: a conta sem regra passa a material de consumo, com confiança 100%
     wb = openpyxl.load_workbook(destino)
     wv = wb["Vínculo de contas"]
