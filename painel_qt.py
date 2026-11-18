@@ -1062,6 +1062,10 @@ class RevisaoItem(QDialog):
         atual = (revisao or {}).get("cclasstrib") or linha.get("cclasstrib_final") or self.sistema
         self.cb.setCurrentIndex(max(0, self.cb.findData(atual)))
         lay.addWidget(self.cb)
+        # crítica oficial (tabela da Receita – como o erro REG-011 da calculadora): avisa, não bloqueia
+        self.lbl_lei = QLabel(""); self.lbl_lei.setWordWrap(True); lay.addWidget(self.lbl_lei)
+        self.cb.currentIndexChanged.connect(lambda *_: self._critica())
+        self._critica()
         rap = QHBoxLayout()
         rap.addWidget(segmento([("Confirmar o do sistema", "", lambda: self.cb.setCurrentIndex(self.cb.findData(self.sistema)),
                                  "Seleciona na lista o cClassTrib que o sistema usou", False),
@@ -1084,7 +1088,25 @@ class RevisaoItem(QDialog):
         rod.addWidget(bs); rod.addWidget(segmento([("Cancelar", "", self.reject, "Fechar sem salvar", False)]))
         lay.addLayout(rod)
 
+    def _critica(self) -> bool | None:
+        from simulador import oficial
+        ok, msg = oficial.ncm_admite(self.linha.get("ncm") or "", self.cb.currentData() or "000001")
+        if ok is None:
+            self.lbl_lei.setText("")
+        elif ok:
+            op = oficial.opcoes(self.linha.get("ncm") or "")
+            prev = ", ".join(sorted({f"{r.cclasstrib} ({r.reducao:.0%}, Anexo {r.anexo})" for r in op.itertuples()}))
+            self.lbl_lei.setText(f"<span style='color:{VERDE}'>✔ Compatível com a tabela oficial da Receita.</span>"
+                                 + (f" <span style='color:{TEXTO2}'>Para esta NCM a lei prevê: {prev}.</span>" if prev else ""))
+        else:
+            self.lbl_lei.setText(f"<b style='color:{VERMELHO}'>⚠ {msg}.</b>")
+        return ok
+
     def _fecha(self, acao):
+        if acao == "salvar" and self._critica() is False:
+            if QMessageBox.question(self, "Revisar item", "O cClassTrib escolhido não tem previsão na tabela oficial da Receita para esta NCM.\n\n"
+                                    "Salvar mesmo assim?") != QMessageBox.Yes:
+                return
         self.acao = acao
         self.accept()
 
@@ -2578,7 +2600,24 @@ class Painel(QMainWindow):
             fat = sum(float(r["faturamento"] or 0) for r in revs)
             if QMessageBox.question(self, "Aprovar", f"{acao} em {len(revs)} itens ({fmt_rs(fat)} de faturamento)?") != QMessageBox.Yes:
                 return
-        from simulador import documentos
+        from simulador import documentos, oficial
+        sem_lastro = [(r, oficial.ncm_admite(r["ncm"], r["cclasstrib"])[1]) for r in revs if oficial.ncm_admite(r["ncm"], r["cclasstrib"])[0] is False]
+        if sem_lastro:
+            lista = "\n".join(f"• {r['item']} {str(r['descricao'])[:30]} – {m.split(' (LC')[0]}" for r, m in sem_lastro[:8])
+            mb = QMessageBox(QMessageBox.Warning, "Aprovar",
+                             f"{len(sem_lastro)} de {len(revs)} item(ns) ficariam com cClassTrib sem previsão na tabela oficial da Receita "
+                             f"para a NCM:\n\n{lista}" + ("\n…" if len(sem_lastro) > 8 else "") + "\n\nO que fazer?", parent=self)
+            b_ok = mb.addButton("Gravar só os com lastro", QMessageBox.AcceptRole)
+            b_todos = mb.addButton("Gravar todos", QMessageBox.DestructiveRole)
+            mb.addButton("Cancelar", QMessageBox.RejectRole)
+            mb.exec()
+            if mb.clickedButton() is b_ok:
+                fora = {r["item"] for r, _ in sem_lastro}
+                revs = [r for r in revs if r["item"] not in fora]
+                if not revs:
+                    return
+            elif mb.clickedButton() is not b_todos:
+                return
         try:
             documentos.gravar_revisoes(pasta_projeto(self.proj), revs)
         except Exception as e:  # noqa: BLE001

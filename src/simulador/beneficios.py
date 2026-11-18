@@ -186,6 +186,12 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     df["revisao"] = np.where(revisado, "Revisado em " + data.str[8:10] + "/" + data.str[5:7] + "/" + data.str[:4] + ": cClassTrib "
                              + df["cclasstrib_final"].astype(str) + np.where(obs != "", " – " + obs, ""), "")
     df.loc[revisado, "mensagem"] = df.loc[revisado, "revisao"]
+    # crítica oficial (tabela da Receita, config/oficial): o cClassTrib usado precisa admitir a NCM – como o erro REG-011 da calculadora
+    from . import oficial
+    df["critica_oficial"] = oficial.criticar(df, "ncm", "cclasstrib_final")
+    tem_crit = df["critica_oficial"] != ""
+    df.loc[tem_crit, "mensagem"] = "⚠ " + df.loc[tem_crit, "critica_oficial"] + np.where(
+        df.loc[tem_crit, "mensagem"].astype(str) != "", " · " + df.loc[tem_crit, "mensagem"].astype(str), "")
     # Imposto Seletivo
     tis = cfg.imposto_seletivo()
     df["categoria_is"], df["aliquota_is"] = classificar_is(df["ncm"], df["descricao"], tis)
@@ -195,11 +201,15 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     df["is_especifica"] = df["categoria_is"].map(par_is["especifica_rs"]).fillna(0.0)
     df["capitulo"] = df["ncm"].str[:2]
     cols = ["item", "descricao", "ncm", "capitulo", "linhas", "faturamento", "ncms_vendas", "cst", "cclasstrib_informado", "reducao_informada", "cclasstrib_regra", "cclasstrib_sistema",
-            "cclasstrib_final", "grupo", "reducao_final", "anexo", "artigo_lc214", "situacao", "descricao_situacao", "mensagem", "revisao", "categoria_is", "aliquota_is", "base_is", "perc_base_is", "is_especifica", "base_legal"]
+            "cclasstrib_final", "grupo", "reducao_final", "anexo", "artigo_lc214", "situacao", "descricao_situacao", "mensagem", "revisao", "critica_oficial", "categoria_is", "aliquota_is", "base_is", "perc_base_is", "is_especifica", "base_legal"]
     out = df[cols].sort_values(["situacao", "faturamento"], ascending=[True, False])
     banco.gravar(con, "beneficios", out, substituir=True)
     con.execute("CREATE INDEX IF NOT EXISTS ix_benef_item ON beneficios(item)")
-    banco.marcar_etapa(con, "2_beneficios", "concluída", f"{len(out):,} itens – política '{politica}'".replace(",", "."))
+    n_crit = int((out["critica_oficial"] != "").sum())
+    nota = f"{len(out):,} itens – política '{politica}'".replace(",", ".")
+    if oficial.disponivel():
+        nota += f" – {n_crit} sem lastro na tabela oficial ({oficial.versao()})"
+    banco.marcar_etapa(con, "2_beneficios", "concluída", nota)
     if fechar:
         con.close()
     return out

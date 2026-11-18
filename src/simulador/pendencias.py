@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import xlsxwriter
 
@@ -143,6 +144,20 @@ def gerar_pendencias(con, destino: str | Path, cfg: Configuracao | None = None, 
         + ([("grupo", "Grupo (árvore)", None, 24), ("vinculo", "Ligação com a árvore", None, 22)] if tem_arv else [])
         + [("codigo_compra", "Código de compra correspondente (cliente)", None, 22), ("custo_ok", "Custo unitário (cliente)", None, 16)],
         entrada=("codigo_compra", "custo_ok"))
+    # 3. enquadramento sem lastro na tabela oficial da Receita (NCM fora do anexo do cClassTrib usado – erro REG-011 da calculadora)
+    lei = pd.DataFrame()
+    if "critica_oficial" in [r[1] for r in con.execute("PRAGMA table_info(beneficios)")]:
+        lei = banco.ler(con, """SELECT item, descricao, ncm, faturamento, cclasstrib_final, grupo, situacao, revisao, critica_oficial
+                                FROM beneficios WHERE COALESCE(critica_oficial, '') <> '' ORDER BY faturamento DESC""")
+    if len(lei):
+        from . import oficial
+        lei["tipo"] = np.where(lei["critica_oficial"].str.startswith("Item sem NCM"), "Sem NCM – confirmar", "NCM fora do anexo")
+        aba("Enquadramento sem lastro", "Itens cujo cClassTrib não tem previsão na tabela oficial da Receita para a NCM",
+            f"Crítica igual à da calculadora oficial (erro REG-011). Fonte: {oficial.versao()}. Corrija a revisão ou confirme a NCM com o cliente.",
+            lei, base + [("faturamento", "Receita", rs, 15), ("cclasstrib_final", "cClassTrib usado", None, 12), ("grupo", "Grupo", None, 16),
+                         ("tipo", "Tipo", None, 18), ("critica_oficial", "Crítica (tabela oficial)", None, 80), ("revisao", "Revisão do usuário", None, 50),
+                         ("cclasstrib_ok", "cClassTrib correto (revisor)", None, 18)], entrada=("cclasstrib_ok",))
     wb.close()
     return dict(sem_classificacao=len(sc) if tem_arv else None, receita_sem_classificacao=float(sc["receita_com_custo"].sum()) if tem_arv else 0.0,
-                sem_custo=len(sem), receita_sem_custo=float(sem["receita_sem_custo"].sum()))
+                sem_custo=len(sem), receita_sem_custo=float(sem["receita_sem_custo"].sum()),
+                sem_lastro_oficial=len(lei), receita_sem_lastro_oficial=float(lei["faturamento"].sum()) if len(lei) else 0.0)
