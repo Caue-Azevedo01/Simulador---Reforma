@@ -337,8 +337,10 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
     meses = int(validos.nunique()) or 1
     fator = fator_dre(cfg, meses)
     dre = montar_dre(agg[agg["dimensao"] == "total"], fator)
+    from . import oficial
     banco.gravar(con, "base_info", pd.DataFrame([dict(meses=meses, periodo_inicial=validos.min() if len(validos) else "",
-                                                       periodo_final=validos.max() if len(validos) else "", fator_dre=fator)]), substituir=True)
+                                                       periodo_final=validos.max() if len(validos) else "", fator_dre=fator,
+                                                       versao_tabela_oficial=oficial.versao())]), substituir=True)
     banco.gravar(con, "dre", dre, substituir=True)
     banco.gravar(con, "conciliacao_base", conciliar_base(con, cfg, agg), substituir=True)
     banco.gravar(con, "base_por_ano", base_por_ano(con), substituir=True)

@@ -139,3 +139,77 @@ def conferir_regras(regras: pd.DataFrame, data: str = DATA_REF) -> pd.DataFrame:
         else:
             sit.append("mais ampla que a oficial")
     return pd.DataFrame({"ncm": regras["ncm"].values, "cclasstrib": regras["cclasstrib"].values, "situacao": sit})
+
+
+# ------------------------------------------------------------------ cálculo de referência de um item (regra da calculadora oficial)
+ALIQ_REFERENCIA_2026 = {"cbs": 0.9, "ibsuf": 0.1, "ibsmun": 0.0}    # % – únicas alíquotas de referência no banco oficial (V0053 apagou 2027+)
+
+
+def _arred(v: float) -> float:
+    from decimal import ROUND_HALF_EVEN, Decimal
+    return float(Decimal(str(round(v, 8))).quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN))
+
+
+def reducao_oficial(cclasstrib: str) -> float | None:
+    t = _tabelas()
+    if t is None:
+        return None
+    c = t["classificacoes"]
+    r = c[c["cclasstrib"] == str(cclasstrib).zfill(6)]
+    return float(str(r["reducao"].iloc[0]).replace(",", ".")) if len(r) else None
+
+
+def calcular_item(base: float, cclasstrib: str, cst: str = "000", aliquotas: dict | None = None, is_base: float | None = None,
+                  is_qtd: float | None = None, is_ad_valorem: float | None = None, is_ad_rem: float | None = None,
+                  is_informado: float = 0.0) -> dict:
+    """CBS/IBS de um item como a calculadora oficial (CalculoTributoService + tratamentos 3/4): IS calculado primeiro e somado à base;
+    alíquota efetiva = alíquota × (1 − redução do cClassTrib); CST 550 (suspensão) = zero. Alíquotas em %, valores arredondados a
+    2 casas (HALF_EVEN). Diferimento, monofasia e compras governamentais não são tratados (fora do escopo do simulador)."""
+    al = dict(ALIQ_REFERENCIA_2026, **{k: v for k, v in (aliquotas or {}).items() if v is not None and v == v})
+    vis = 0.0
+    if is_base is not None and is_base == is_base:
+        vis = _arred((is_base or 0) * (is_ad_valorem or 0) / 100 + (is_qtd or 0) * (0 if is_ad_rem is None or is_ad_rem != is_ad_rem else is_ad_rem))
+    vbc = _arred(float(base) - float(is_informado or 0) + vis)
+    red = reducao_oficial(cclasstrib) or 0.0
+    fator = 0.0 if str(cst) == "550" else (1 - red)
+    v = {k: _arred(vbc * al[k] / 100 * fator) for k in ("cbs", "ibsuf", "ibsmun")}
+    return dict(vbc=vbc, vis=vis, vcbs=v["cbs"], vibsuf=v["ibsuf"], vibsmun=v["ibsmun"], reducao=red)
+
+
+SITUACOES_LEI = ["Redução prevista na lei", "Padrão nos dois", "Padrão – a lei prevê redução condicionada (conferir o texto do anexo)",
+                 "Sem previsão legal para o cClassTrib usado", "Sem NCM – não dá para conferir"]
+
+
+def tabela_enquadramento(con, data: str = DATA_REF) -> pd.DataFrame:
+    """Enquadramento de cada par código + NCM vendido frente à tabela oficial (aba "Enquadramento x LC 214" do Excel)."""
+    from . import banco
+    tab = "beneficios_ncm" if banco.existe(con, "beneficios_ncm") else "beneficios"
+    if not banco.existe(con, tab):
+        return pd.DataFrame()
+    cols = {r[1] for r in con.execute(f"PRAGMA table_info({tab})")}
+    sel = ["item", "descricao", "ncm", "faturamento", "cclasstrib_final", "reducao_final"] + [c for c in ("origem", "critica_oficial") if c in cols]
+    b = banco.ler(con, f"SELECT {', '.join(sel)} FROM {tab} WHERE faturamento > 0")
+    if "origem" not in b:
+        b["origem"] = "item"
+    if "critica_oficial" not in b:
+        b["critica_oficial"] = ""
+    al = banco.ler(con, "SELECT item, alerta_ncm FROM beneficios") if "alerta_ncm" in {r[1] for r in con.execute("PRAGMA table_info(beneficios)")} \
+        else pd.DataFrame(columns=["item", "alerta_ncm"])
+    b = b.merge(al.drop_duplicates("item"), on="item", how="left")
+    b["alerta_ncm"] = b["alerta_ncm"].fillna("")
+    ncm = b["ncm"].fillna("").astype(str)
+    valida = ncm.str.fullmatch(r"\d{8}") & (ncm != "00000000")
+    prev, texto = {}, {}
+    for n in ncm[valida].unique():
+        o = opcoes(n, data)
+        prev[n] = ", ".join(sorted({f"{r.cclasstrib} ({r.reducao:.0%})" for r in o.itertuples()}))
+        texto[n] = " | ".join(sorted({f"Anexo {r.anexo} item {r.item_anexo}: {str(r.texto)[:140]}" for r in o.itertuples()}))[:400]
+    b["previsto"] = ncm.map(prev).fillna("")
+    b["texto_anexo"] = ncm.map(texto).fillna("")
+    red = pd.to_numeric(b["reducao_final"], errors="coerce").fillna(0.0)
+    sit = np.select([~valida, b["critica_oficial"].fillna("") != "", red > 0, b["previsto"].str.contains(r"\((?!0%)", regex=True)],
+                    [SITUACOES_LEI[4], SITUACOES_LEI[3], SITUACOES_LEI[0], SITUACOES_LEI[2]], default=SITUACOES_LEI[1])
+    b["situacao_lei"] = sit
+    return b.sort_values("faturamento", ascending=False)[
+        ["item", "descricao", "ncm", "faturamento", "cclasstrib_final", "reducao_final", "origem", "situacao_lei", "previsto", "texto_anexo",
+         "critica_oficial", "alerta_ncm"]]

@@ -113,6 +113,10 @@ def _aba_parametros(wb, fmt, cfg, anos, a0) -> dict:
     ws = wb.get_worksheet_by_name(ABA_PAR)
     ws.write(0, 0, "Parâmetros do cálculo – alíquotas por ano e tratamento de cada tipo de conta", fmt["tit"])
     ws.write(1, 0, "Células amarelas são entradas: alterar aqui recalcula todo o arquivo (cálculo por conta, DRE, apuração e indicadores).", fmt["sub"])
+    from . import oficial
+    ws.write(2, 0, "Crédito das despesas mantido integralmente mesmo com vendas em alíquota zero: a tabela oficial da Receita marca a cesta básica "
+                   "(200003) e os hortícolas (200014) com manutenção do crédito da operação antecedente."
+                   + (f" Fonte: {oficial.versao()}." if oficial.disponivel() else ""), fmt["sub"])
     ws.set_column(0, 0, 26); ws.set_column(1, 8, 16); ws.set_column(9, 10, 60)
     ws.write(3, 0, "Constantes", fmt["sec"])
     ws.write(4, 0, "PIS/COFINS cheio (não cumulativo)"); ws.write_number(4, 1, PC_CHEIO, fmt["inp"]); wb.define_name("PC_CHEIO", f"='{ABA_PAR}'!$B$5")

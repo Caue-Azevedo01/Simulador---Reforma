@@ -157,7 +157,18 @@ def gerar_pendencias(con, destino: str | Path, cfg: Configuracao | None = None, 
             lei, base + [("faturamento", "Receita", rs, 15), ("cclasstrib_final", "cClassTrib usado", None, 12), ("grupo", "Grupo", None, 16),
                          ("tipo", "Tipo", None, 18), ("critica_oficial", "Crítica (tabela oficial)", None, 80), ("revisao", "Revisão do usuário", None, 50),
                          ("cclasstrib_ok", "cClassTrib correto (revisor)", None, 18)], entrada=("cclasstrib_ok",))
+    # 4. NCM provavelmente incorreta pela descrição (config/ncm_suspeitas.csv) – assunto para o cliente revisar o cadastro fiscal
+    sus = pd.DataFrame()
+    if "alerta_ncm" in [r[1] for r in con.execute("PRAGMA table_info(beneficios)")]:
+        sus = banco.ler(con, """SELECT item, descricao, ncm, faturamento, cclasstrib_final, grupo, alerta_ncm FROM beneficios
+                                WHERE COALESCE(alerta_ncm, '') <> '' ORDER BY faturamento DESC""")
+    if len(sus):
+        aba("NCM a confirmar", "Itens cuja descrição sugere outra NCM – a NCM correta pode dar redução da LC 214/2025",
+            "O cálculo segue a NCM informada. Confirme com o cliente e, se for o caso, corrija o cadastro e reprocesse.",
+            sus, base + [("faturamento", "Receita", rs, 15), ("cclasstrib_final", "cClassTrib usado", None, 12), ("grupo", "Grupo", None, 16),
+                         ("alerta_ncm", "Por quê", None, 90), ("ncm_ok", "NCM correta (cliente)", None, 16)], entrada=("ncm_ok",))
     wb.close()
-    return dict(sem_classificacao=len(sc) if tem_arv else None, receita_sem_classificacao=float(sc["receita_com_custo"].sum()) if tem_arv else 0.0,
+    return dict(ncm_a_confirmar=len(sus), receita_ncm_a_confirmar=float(sus["faturamento"].sum()) if len(sus) else 0.0,
+                sem_classificacao=len(sc) if tem_arv else None, receita_sem_classificacao=float(sc["receita_com_custo"].sum()) if tem_arv else 0.0,
                 sem_custo=len(sem), receita_sem_custo=float(sem["receita_sem_custo"].sum()),
                 sem_lastro_oficial=len(lei), receita_sem_lastro_oficial=float(lei["faturamento"].sum()) if len(lei) else 0.0)

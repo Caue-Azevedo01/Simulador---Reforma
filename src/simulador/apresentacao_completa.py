@@ -285,6 +285,8 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
         f"IR e CSLL: contábil de {a0}; nos demais anos, {pp(cfg.gerais_num('aliquota_ir_csll', 0.34), 0)} sobre a variação do resultado.",
         "Alíquotas: cronograma da LC 214/2025 (teste em 2026, CBS em 2027, IBS gradual de 2029 a 2032, regime pleno em 2033); volume e "
         "estrutura de despesas do ano-base constantes.",
+        "Crédito das despesas mantido integralmente, mesmo com parte das vendas em alíquota zero: a tabela oficial da Receita marca a cesta "
+        "básica (cClassTrib 200003) e os hortícolas (200014) com manutenção do crédito da operação antecedente.",
         "O Excel que acompanha traz o cálculo conta a conta e ano a ano em fórmulas (abas Cálculo, Operação, DRE, Apuração e Indicadores).",
     ]
     d.tb(s, 0.6, 1.8, 12.1, 5.0, [[("•  ", {"color": GOLD, "bold": True}), (t_, {})] for t_ in itens], size=13)

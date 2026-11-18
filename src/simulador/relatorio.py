@@ -601,6 +601,28 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
         _escreve(wb, ws, ben[[c for c in COLUNAS_BENEFICIOS if c in ben.columns]].rename(columns=COLUNAS_BENEFICIOS), lin, fmt, "Itens")
         ws.freeze_panes(lin + 2, 2)
 
+    # ---- enquadramento frente à tabela oficial da Receita (LC 214/2025)
+    from . import oficial
+    if oficial.disponivel():
+        enq = oficial.tabela_enquadramento(con)
+        if len(enq):
+            res = (enq.groupby("situacao_lei").agg(Itens=("item", "count"), Receita=("faturamento", "sum")).reindex(oficial.SITUACOES_LEI)
+                   .dropna(how="all").reset_index().rename(columns={"situacao_lei": "Situação frente à lei"}))
+            res["% da receita"] = res["Receita"] / max(enq["faturamento"].sum(), 1e-9)
+            ws = wb.add_worksheet("Enquadramento x LC 214")
+            ws.write(0, 0, "Enquadramento de cada item vendido frente à tabela oficial da Receita (NCM × cClassTrib × anexo da LC 214/2025)", fmt["tit"])
+            ws.write(1, 0, f"Fonte: {oficial.versao()}. Um código vendido com mais de uma NCM aparece uma vez por NCM. "
+                           "“Redução condicionada”: a lei só reduz se o produto atender o texto do anexo (ex.: pão francês, sem sal, uso agropecuário).")
+            lin = _escreve(wb, ws, res, 3, fmt, "Resumo")
+            det = enq.rename(columns={"item": "Código", "descricao": "Descrição", "ncm": "NCM", "faturamento": "Receita bruta",
+                                      "cclasstrib_final": "cClassTrib usado", "reducao_final": "Redução usada", "origem": "Origem do enquadramento",
+                                      "situacao_lei": "Situação frente à lei", "previsto": "cClassTrib previstos na lei para a NCM",
+                                      "texto_anexo": "Texto do anexo", "critica_oficial": "Crítica (tabela oficial)",
+                                      "alerta_ncm": "NCM a confirmar com o cliente"})
+            _escreve(wb, ws, det, lin, fmt, "Itens")
+            ws.set_column(1, 1, 34); ws.set_column(8, 11, 45)
+            ws.freeze_panes(lin + 2, 2)
+
     # ---- cobertura de custo e premissas
     if banco.existe(con, "resumo_custo") and "Cobertura de custo" not in ABAS_FORA:
         cus = banco.ler(con, "SELECT status_custo AS 'Origem do custo', linhas AS 'Linhas de venda', receita_bruta AS 'Receita bruta' FROM resumo_custo ORDER BY receita_bruta DESC")
@@ -624,8 +646,11 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
     for c in ("Alíquota inicial", "Fator de conversão"):
         if c in isel:
             isel[c] = pd.to_numeric(isel[c].astype(str).str.replace(",", "."), errors="coerce")
-    _escreve(wb, ws, isel, lin + 1, fmt, "Imposto Seletivo – MP 1.399/2026 (config/imposto_seletivo.csv): alíquota = inicial × fator; "
-                                            "efeitos a partir de 02/02/2027")
+    lin = _escreve(wb, ws, isel, lin + 1, fmt, "Imposto Seletivo – MP 1.399/2026 (config/imposto_seletivo.csv): alíquota = inicial × fator; "
+                                                  "efeitos a partir de 02/02/2027")
+    from . import oficial
+    if oficial.disponivel():
+        ws.write(lin + 1, 0, f"Enquadramento conferido com a tabela oficial da Receita: {oficial.versao()} (config/oficial).", fmt.get("sub"))
     wb.close()
     return destino
 

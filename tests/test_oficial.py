@@ -46,3 +46,12 @@ def test_regras_do_simulador_tem_lastro_oficial():
     assert (r["situacao"] == "sem vínculo oficial").sum() == 0
     assert (r["situacao"] == "mais ampla que a oficial").sum() == 0
     assert oficial.versao().startswith("Calculadora RTC")
+
+
+def test_alerta_ncm_suspeita():
+    from simulador.beneficios import alertas_ncm
+    d = pd.Series(["AGUA SANIT CLORITO 1L", "AGUA SANITARIA X", "OVOS BRANCOS 30UN", "OVOS BRANCOS 30UN", "OVO PASCOA CHOC", "SABONETE LIQ"])
+    n = pd.Series(["28289011", "38089419", "04071100", "04072100", "18069000", "34013000"])
+    a = alertas_ncm(d, n, Configuracao())
+    assert list(a != "") == [True, False, True, False, False, False]
+    assert "3808.94.19" in a[0] and "0407.21.00" in a[2]

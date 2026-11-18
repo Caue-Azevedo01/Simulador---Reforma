@@ -46,6 +46,12 @@ class Configuracao:
         df["cclasstrib"] = df["cclasstrib"].str.zfill(6)
         return df
 
+    def ncm_suspeitas(self) -> pd.DataFrame:
+        """Descrição × NCM que sugerem NCM incorreta no cadastro do cliente (alerta, sem mudar o cálculo)."""
+        if not (self.pasta / "ncm_suspeitas.csv").exists():
+            return pd.DataFrame(columns=["descricao_regex", "ncm_atual", "ncm_esperada", "motivo"])
+        return _csv("ncm_suspeitas.csv", self.pasta)
+
     def imposto_seletivo(self) -> pd.DataFrame:
         df = _csv("imposto_seletivo.csv", self.pasta)
         df["aliquota"] = _num(df["aliquota"])

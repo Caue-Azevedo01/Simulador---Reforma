@@ -1,0 +1,8 @@
+descricao_regex;ncm_atual;ncm_esperada;motivo
+^AGUA SANIT;;38089419;Anexo VIII item 5 (60%) lista a água sanitária na NCM 3808.94.19 – com outra NCM (ex.: 2828.90.11) o item fica na alíquota padrão
+^OVOS?\b(?!.*(CHOC|PASCOA|PÁSCOA|CODORNA));04071,00000000;04072100;Ovo de consumo é 0407.21.00 (Anexo XV, alíquota zero) – 0407.11 é ovo fertilizado (Anexo IX, insumo agropecuário)
+^PAPEL HIG;00000000;48181000;Papel higiênico 4818.10.00 está no Anexo VIII item 4 (60%) – item sem NCM fica na alíquota padrão
+^(CREME|CR\.?) DENT;00000000;33061000;Dentifrício 3306.10.00 está no Anexo VIII item 2 (60%) – item sem NCM fica na alíquota padrão
+^ESC(OVA)?\.? ?DENT;00000000,33069000;96032100;Escova de dentes 9603.21.00 está no Anexo VIII item 3 (60%)
+^SAB(AO|\.)? ?(EM )?(BARRA|BR\b);00000000,34025000;34011900;Sabão em barra 3401.19.00 está no Anexo VIII item 6 (60%)
+^(FRALDA|FR\b);00000000;96190000;Fraldas 9619.00.00 estão no Anexo VIII item 7 (60%)

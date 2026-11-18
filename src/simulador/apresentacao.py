@@ -516,7 +516,8 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
               ["IPI (custo)", "–", pp(t0["ipi_custo"] / compra, 2)]], [2.8, 1.6, 1.6])
     d.tb(s, 0.6, 4.6, 6.0, 1.9, [[("Lei aprovada: ", {"bold": True, "color": NAVY}),
                                  ("EC 132/2023 e LC 214/2025 – transição, reduções de 60% e alíquota zero por cClassTrib; MP 1.399/2026 – "
-                                  "alíquotas do Imposto Seletivo de 2027. ", {})],
+                                  "alíquotas do Imposto Seletivo de 2027. Enquadramento conferido com a tabela oficial da Receita "
+                                  f"({info.get('versao_tabela_oficial') or 'Calculadora RTC'}). ", {})],
                                 [("Ainda a definir: ", {"bold": True, "color": RED}),
                                  ("alíquota de referência do IBS (Senado) e alíquotas do Imposto Seletivo a partir de 2028 (lei). "
                                   "Riscos quantificados no fim da apresentação (premissas de risco).", {})]], size=12)

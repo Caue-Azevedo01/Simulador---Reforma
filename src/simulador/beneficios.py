@@ -206,6 +206,7 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     tem_crit = df["critica_oficial"] != ""
     df.loc[tem_crit, "mensagem"] = "⚠ " + df.loc[tem_crit, "critica_oficial"] + np.where(
         df.loc[tem_crit, "mensagem"].astype(str) != "", " · " + df.loc[tem_crit, "mensagem"].astype(str), "")
+    df["alerta_ncm"] = alertas_ncm(df["descricao"], df["ncm"], cfg)
     # Imposto Seletivo
     tis = cfg.imposto_seletivo()
     df["categoria_is"], df["aliquota_is"] = classificar_is(df["ncm"], df["descricao"], tis)
@@ -215,7 +216,7 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     df["is_especifica"] = df["categoria_is"].map(par_is["especifica_rs"]).fillna(0.0)
     df["capitulo"] = df["ncm"].str[:2]
     cols = ["item", "descricao", "ncm", "capitulo", "linhas", "faturamento", "ncms_vendas", "cst", "cclasstrib_informado", "reducao_informada", "cclasstrib_regra", "cclasstrib_sistema",
-            "cclasstrib_final", "grupo", "reducao_final", "anexo", "artigo_lc214", "situacao", "descricao_situacao", "mensagem", "revisao", "critica_oficial", "categoria_is", "aliquota_is", "base_is", "perc_base_is", "is_especifica", "base_legal"]
+            "cclasstrib_final", "grupo", "reducao_final", "anexo", "artigo_lc214", "situacao", "descricao_situacao", "mensagem", "revisao", "critica_oficial", "alerta_ncm", "categoria_is", "aliquota_is", "base_is", "perc_base_is", "is_especifica", "base_legal"]
     out = df[cols].sort_values(["situacao", "faturamento"], ascending=[True, False])
     banco.gravar(con, "beneficios", out, substituir=True)
     con.execute("CREATE INDEX IF NOT EXISTS ix_benef_item ON beneficios(item)")
@@ -229,6 +230,26 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     banco.marcar_etapa(con, "2_beneficios", "concluída", nota)
     if fechar:
         con.close()
+    return out
+
+
+def alertas_ncm(descricao: pd.Series, ncm: pd.Series, cfg: Configuracao) -> pd.Series:
+    """NCM provavelmente incorreta pela descrição (config/ncm_suspeitas.csv): ex.: água sanitária com 2828.90.11, ovo de consumo com a
+    NCM de ovo fertilizado, papel higiênico sem NCM. Só alerta (o cálculo segue a NCM informada) – é assunto para o cliente revisar."""
+    import warnings
+    out = pd.Series("", index=descricao.index, dtype=object)
+    regras = cfg.ncm_suspeitas()
+    d = descricao.fillna("").astype(str).str.upper().str.strip()
+    n = ncm.fillna("").astype(str)
+    for r in regras.itertuples():
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            m = d.str.contains(r.descricao_regex, regex=True) & ~n.str.startswith(str(r.ncm_esperada)) & (out == "")
+        atuais = [x.strip() for x in str(r.ncm_atual or "").split(",") if x.strip()]
+        if atuais:
+            m &= n.apply(lambda v: any(v.startswith(a) for a in atuais))
+        out[m] = [f"NCM {v or 'vazia'} – esperada {str(r.ncm_esperada)[:4]}.{str(r.ncm_esperada)[4:6]}.{str(r.ncm_esperada)[6:]}: {r.motivo}"
+                  for v in n[m]]
     return out
 
 
