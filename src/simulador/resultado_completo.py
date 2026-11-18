@@ -127,12 +127,8 @@ def _aba_parametros(wb, fmt, cfg, anos, a0) -> dict:
     ws.set_column(0, 0, 26); ws.set_column(1, 8, 19); ws.set_column(9, 10, 60)
     ws.write(3, 0, "Constantes", fmt["sec"])
     ws.write(4, 0, "PIS/COFINS cheio (não cumulativo)"); ws.write_number(4, 1, PC_CHEIO, fmt["inp"]); wb.define_name("PC_CHEIO", f"='{ABA_PAR}'!$B$5")
-    ws.write(5, 0, "Alíquota de IR + CSLL"); ws.write_number(5, 1, cfg.gerais_num("aliquota_ir_csll", 0.34), fmt["inp"])
-    wb.define_name("ALIQ_IR", f"='{ABA_PAR}'!$B$6")
     ws.write(4, 3, "Renovação do imobilizado por ano (depreciação)"); ws.write_number(4, 4, cfg.gerais_num("renovacao_imobilizado_ano", 0.1), fmt["inp"])
     wb.define_name("RENOV", f"='{ABA_PAR}'!$E$5")
-    ws.write(5, 3, "Último ano das receitas não recorrentes"); ws.write_number(5, 4, int(cfg.gerais_num("nao_recorrente_ate", 2026)), fmt["int"])
-    wb.define_name("ANO_NR", f"='{ABA_PAR}'!$E$6")
     ws.write(7, 0, "Alíquotas por ano (config/parametros_anos.csv)", fmt["sec"])
     pa = parametros_ano(cfg, anos)
     l0 = 8
@@ -258,7 +254,7 @@ def _aba_calc_demais(wb, fmt, calc, a0) -> tuple[int, int]:
         ws.write(i, 0, r.conta); ws.write(i, 1, r.descricao); ws.write(i, 2, r.grupo_dre); ws.write(i, 3, r.tratamento)
         ws.write_number(i, 4, r.ano, fmt["int"]); ws.write_number(i, 5, r.valor, fmt["rs"]); ws.write(i, 6, r.tipo)
         _f(ws, i, 7, "=" + _LOOK_P("E", "P_FICMS").format(n=n), fmt["pct"], r.fator_icms)
-        _f(ws, i, 8, f'=IF(G{n}="icms_custo",F{n}*H{n},IF(AND(G{n}="nao_recorrente",E{n}>ANO_NR),0,F{n}))', fmt["rs"], r.valor_A)
+        _f(ws, i, 8, f'=IF(G{n}="icms_custo",F{n}*H{n},F{n})', fmt["rs"], r.valor_A)
     if len(x):
         ws.autofilter(3, 0, 3 + len(x), len(cab) - 1)
     ws.freeze_panes(4, 2)
@@ -354,7 +350,7 @@ def _aba_operacao(wb, fmt, R, anos, a0) -> dict:
 
 
 def _aba_dre(wb, fmt, R, cen, anos, a0, L_op, faixas) -> dict:
-    """DRE do cenário com fórmulas: operação da aba Operação; grupos por SOMASES nas abas de cálculo; subtotais; IR/CSLL."""
+    """DRE com fórmulas: operação da aba Operação; grupos por SOMASES nas abas de cálculo; subtotais até o resultado operacional."""
     ws = wb.get_worksheet_by_name(ABA_DRE[cen])
     dre = R[cen]["dre"]
     ws.write(0, 0, f"DRE consolidada – {CENARIOS[cen]}", fmt["tit"])
@@ -393,15 +389,6 @@ def _aba_dre(wb, fmt, R, cen, anos, a0, L_op, faixas) -> dict:
                 f_ = f"={c}{L['lb'] + 1}" + "".join(f"+{c}{x + 1}" for x in linhas_g)
             elif k == "ebit":
                 f_ = f"={c}{L['ebitda'] + 1}+{c}{L['g:' + GRUPO_DEPREC] + 1}" if "g:" + GRUPO_DEPREC in L else f"={c}{L['ebitda'] + 1}"
-            elif k == "lair":
-                f_ = f"={c}{L['ebit'] + 1}" + "".join(f"+{c}{L['g:' + g] + 1}" for g in NAO_OPER if "g:" + g in L)
-            elif k == "ir":
-                if j == 1:
-                    f_ = None
-                else:
-                    f_ = f"=$B{i + 1}-ALIQ_IR*({c}{L['lair'] + 1}-$B{L['lair'] + 1})"
-            elif k == "ll":
-                f_ = f"={c}{L['lair'] + 1}+{c}{L['ir'] + 1}"
             else:
                 f_ = None
             ff = fmt["sub_rs"] if sub else fmt["rs"]
@@ -413,18 +400,18 @@ def _aba_dre(wb, fmt, R, cen, anos, a0, L_op, faixas) -> dict:
     # indicadores rápidos abaixo
     i = h + len(dre) + 2
     ws.write(i, 0, "Margens (% da receita líquida de vendas)", fmt["sec"])
-    for rot, k in (("Margem bruta", "lb"), ("Margem EBITDA", "ebitda"), ("Margem operacional (EBIT)", "ebit"), ("Margem líquida", "ll")):
+    for rot, k in (("Margem bruta", "lb"), ("Margem EBITDA", "ebitda"), ("Margem operacional (EBIT)", "ebit")):
         i += 1
         ws.write(i, 0, rot)
         for j, a in enumerate(anos, 1):
             c = xl_col_to_name(j)
             vv = dre.loc[dre["chave"] == k, a].iloc[0] / dre.loc[dre["chave"] == "rl", a].iloc[0]
             _f(ws, i, j, f"={c}{L[k] + 1}/{c}{L['rl'] + 1}", fmt["pct"], vv)
-    i += 1; ws.write(i, 0, "Variação do lucro líquido frente ao ano-base")
+    i += 1; ws.write(i, 0, "Variação do resultado operacional (EBIT) frente ao ano-base")
     for j, a in enumerate(anos, 1):
         c = xl_col_to_name(j)
-        vv = dre.loc[dre["chave"] == "ll", a].iloc[0] - dre.loc[dre["chave"] == "ll", anos[0]].iloc[0]
-        _f(ws, i, j, f"={c}{L['ll'] + 1}-$B{L['ll'] + 1}", fmt["rs"], vv)
+        vv = dre.loc[dre["chave"] == "ebit", a].iloc[0] - dre.loc[dre["chave"] == "ebit", anos[0]].iloc[0]
+        _f(ws, i, j, f"={c}{L['ebit'] + 1}-$B{L['ebit'] + 1}", fmt["rs"], vv)
     ws.freeze_panes(h + 1, 1)
     return L
 
@@ -505,23 +492,24 @@ def _aba_indicadores(wb, fmt, R, anos, a0, L_dre, L_ap, faixas):
         aref = lambda k, j: _ref(ABA_AP, La[k], j, abs_=False)
         grupos = [k for k in Ld if k.startswith("g:")]
         o0, o1 = faixas["CO"]
-        nr = lambda j: (f"SUMIFS({_colref(ABA_CO, 8, o0, o1)},{_colref(ABA_CO, 6, o0, o1)},\"nao_recorrente\",{_colref(ABA_CO, 4, o0, o1)},{anos[j - 1]})"
-                        f"-SUMIFS({_colref(ABA_CO, 5, o0, o1)},{_colref(ABA_CO, 6, o0, o1)},\"nao_recorrente\",{_colref(ABA_CO, 4, o0, o1)},{anos[j - 1]})")
         trib = [k for k in ("icms", "pc", "ipi", "cbs", "ibs") if k in Ld]
+        tv = lambda j: "(" + "+".join(dref(k, j) for k in trib) + ")"
         defs = [("Receita bruta de vendas", lambda j: dref("rb", j), "rs"),
+                ("Tributos sobre vendas", lambda j: tv(j), "rs"),
                 ("Receita líquida de vendas", lambda j: dref("rl", j), "rs"),
+                ("Variação da receita líquida frente ao ano-base", lambda j: f"{dref('rl', j)}-{d0('rl')}", "rs"),
+                ("Lucro bruto", lambda j: dref("lb", j), "rs"),
                 ("Margem bruta (% da receita líquida)", lambda j: f"{dref('lb', j)}/{dref('rl', j)}", "pct"),
+                ("Variação do lucro bruto frente ao ano-base", lambda j: f"{dref('lb', j)}-{d0('lb')}", "rs"),
                 ("EBITDA", lambda j: dref("ebitda", j), "rs"),
                 ("Margem EBITDA (% da receita líquida)", lambda j: f"{dref('ebitda', j)}/{dref('rl', j)}", "pct"),
+                ("Variação do EBITDA frente ao ano-base", lambda j: f"{dref('ebitda', j)}-{d0('ebitda')}", "rs"),
+                ("Resultado operacional (EBIT)", lambda j: dref("ebit", j), "rs"),
                 ("Margem operacional – EBIT (% da receita líquida)", lambda j: f"{dref('ebit', j)}/{dref('rl', j)}", "pct"),
-                ("Lucro líquido", lambda j: dref("ll", j), "rs"),
-                ("Margem líquida (% da receita líquida)", lambda j: f"{dref('ll', j)}/{dref('rl', j)}", "pct"),
-                ("Variação do lucro líquido frente ao ano-base", lambda j: f"{dref('ll', j)}-{d0('ll')}", "rs"),
+                ("Variação do EBIT frente ao ano-base", lambda j: f"{dref('ebit', j)}-{d0('ebit')}", "rs"),
                 ("Crédito de IBS/CBS sobre outras despesas", lambda j: f"-{aref('cred_d', j)}", "rs"),
-                ("Ganho no resultado das outras despesas e receitas (antes do IR)",
-                 lambda j: "+".join(dref(k, j) for k in grupos) + "-(" + "+".join(_ref(D, Ld[k], 1) for k in grupos) + ")-(" + nr(j) + ")", "rs"),
-                ("Receita não recorrente que sai (antes do IR)", lambda j: nr(j), "rs"),
-                ("Variação do lucro bruto frente ao ano-base", lambda j: f"{dref('lb', j)}-{d0('lb')}", "rs"),
+                ("Ganho no resultado das outras despesas e receitas",
+                 lambda j: "+".join(dref(k, j) for k in grupos) + "-(" + "+".join(_ref(D, Ld[k], 1) for k in grupos) + ")", "rs"),
                 ("Crédito adicional líquido sobre despesas – caixa (IBS/CBS − PIS/COFINS de hoje)", lambda j: aref("adic", j), "rs"),
                 ("Débito de IBS/CBS sobre outras receitas", lambda j: aref("deb_o", j), "rs"),
                 ("Tributos sobre o consumo recolhidos pela empresa (ICMS, PIS/COFINS, CBS, IBS)", lambda j: aref("tot", j), "rs"),
@@ -700,8 +688,8 @@ def gerar(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = Non
     _aba_vinculo(wb, fmt, cl, cfg, a0, rv)
     wb.get_worksheet_by_name(ABA_DRE["A"]).activate()
     wb.close()
-    ll = {a: float(R["A"]["dre"].loc[R["A"]["dre"]["chave"] == "ll", a].iloc[0]) for a in anos}
-    return dict(destino=str(destino), **rv, a_identificar=n_ai, lucro_liquido=ll)
+    ro = {a: float(R["A"]["dre"].loc[R["A"]["dre"]["chave"] == "ebit", a].iloc[0]) for a in anos}
+    return dict(destino=str(destino), **rv, a_identificar=n_ai, resultado_operacional=ro)
 
 
 def importar_revisao(pasta: Path | str, arquivo: Path | str) -> dict:

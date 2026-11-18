@@ -46,7 +46,7 @@ def test_nao_recorrente_e_depreciacao_gradual():
                        "grupo_dre": ["Outras receitas operacionais", "Depreciação e amortização"],
                        "tratamento": ["nao_recorrente", "deprec_bens"], "tipo": ["nao_recorrente", "despesa"], "valor": [100.0, -100.0]})
     x = calculo_contas(cl, cfg, [2025, 2026, 2027, 2033]).set_index(["conta", "ano"])
-    assert x.loc[("1", 2026), "valor_A"] == 100.0 and x.loc[("1", 2027), "valor_A"] == 0.0
+    assert x.loc[("1", 2026), "valor_A"] == 100.0 and x.loc[("1", 2027), "valor_A"] == 100.0     # não recorrente: sem efeito
     assert x.loc[("2", 2027), "frac"] == pytest.approx(0.1) and x.loc[("2", 2033), "frac"] == pytest.approx(0.7)
     pleno = x.loc[("2", 2033), "cred_ibs_cbs_pleno"]
     assert x.loc[("2", 2033), "cred_ibs_cbs"] == pytest.approx(0.7 * pleno)

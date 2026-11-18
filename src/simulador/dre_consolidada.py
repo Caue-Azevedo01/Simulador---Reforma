@@ -10,7 +10,8 @@ Peças:
     hoje, parte das despesas já gera crédito de PIS/COFINS (que acaba em 2027);
   • outras receitas: débito de IBS/CBS por fora; o valor cobrado do cliente é mantido (a receita líquida cai);
   • ICMS não recuperável nas despesas: × fator do ICMS do ano; demais contas sem efeito: valor contábil;
-  • IR/CSLL: contábil do ano-base − alíquota × variação do resultado antes dos tributos sobre o lucro.
+  • a DRE para no resultado operacional (EBIT), depois das outras despesas e receitas: foco nos tributos indiretos – sem resultado
+    financeiro, IR/CSLL e receitas não recorrentes (ficam pelo valor contábil, sem efeito).
 
 Tudo por conta e ano em `calculo_contas` (mesmas fórmulas do Excel, aba “Cálculo – despesas” / “Cálculo – outras receitas”).
 """
@@ -26,7 +27,7 @@ from .despesas import GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, PC_CHE
 
 CENARIOS = {"A": "Receita bruta estática (preço ao cliente mantido)"}
 GRUPO_DEPREC = "Depreciação e amortização"
-NAO_OPER = ("Resultado financeiro", "Não operacional")
+NAO_OPER = ("Resultado financeiro",)        # fora da DRE operacional (sem tributo indireto)
 
 
 # ------------------------------------------------------------------ operação: contas da ECD em receita / tributos / devoluções / CMV
@@ -131,9 +132,7 @@ def calculo_contas(cl: pd.DataFrame, cfg: Configuracao, anos: list[int]) -> pd.D
     x["deb_A"] = np.where(rec, k * x["base_A"] * (1 - ii * f), 0.0)
     x["liq_A"] = np.where(rec, x["base_A"] * (1 - pce * pcv - ii * f), 0.0)
     # valor no ano (sinal da DRE) e efeito
-    ate = int(cfg.gerais_num("nao_recorrente_ate", 2026))
-    outro = np.where(x["tipo"] == "icms_custo", x["valor"] * f,
-                     np.where((x["tipo"] == "nao_recorrente") & (x["ano"] > ate), 0.0, x["valor"]))
+    outro = np.where(x["tipo"] == "icms_custo", x["valor"] * f, x["valor"])      # não recorrente: valor contábil (sem efeito)
     x["valor_A"] = np.where(desp, -x["custo_ano"], np.where(rec, R + x["liq_A"] - x["liq_base"], outro))
     x["efeito_A"] = x["valor_A"] - x["valor"]
     return x
@@ -163,17 +162,13 @@ def _txt_grupo(g: str, calc: pd.DataFrame, a1: int, a0: int) -> str:
         ci = d["cred_ibs_cbs"].sum()
         if ci > 5e3:
             partes.append(f"IBS/CBS de {mi(ci)} pago ao fornecedor e recuperado como crédito (neutro)")
-    nr = x[x["tipo"] == "nao_recorrente"]
-    if len(nr):
-        partes.append(f"receita não recorrente de {mi(calc[(calc['grupo_dre'] == g) & (calc['ano'] == a0) & (calc['tipo'] == 'nao_recorrente')]['valor'].sum())}"
-                      " (recuperação de créditos do sistema atual) sai a partir de 2027")
     ic = x[x["tipo"] == "icms_custo"]["valor"].sum()
     if abs(ic) > 5e3:
         partes.append(f"ICMS não recuperável ({mi(-ic)}) some com o ICMS")
     rec = x[x["tipo"] == "receita"]
     if len(rec) and abs(rec["valor"].sum()) > 5e3:
-        partes.append(f"débito de IBS/CBS sobre {mi(rec['valor'].sum())} de receitas: A – preço mantido reduz a receita líquida; B – receita líquida mantida")
-    sem = x[x["tipo"] == "sem_efeito"]["valor"].sum()
+        partes.append(f"débito de IBS/CBS sobre {mi(rec['valor'].sum())} de receitas: o preço mantido reduz a receita líquida")
+    sem = x[x["tipo"].isin(["sem_efeito", "nao_recorrente"])]["valor"].sum()
     if abs(sem) > 5e3 and not partes:
         partes.append("sem efeito de IBS/CBS (folha, tributos, financeiro, provisões…)")
     elif abs(sem) > 5e3:
@@ -222,17 +217,8 @@ def montar_dre(cl: pd.DataFrame, calc: pd.DataFrame, op: dict, cfg: Configuracao
     dep = piv.loc[GRUPO_DEPREC] if GRUPO_DEPREC in piv.index else pd.Series(0.0, index=anos)
     add(GRUPO_DEPREC, dep, 2, "valor", "g:" + GRUPO_DEPREC, _txt_grupo(GRUPO_DEPREC, calc, a1, a0))
     ebit = ebitda + dep
-    add("(=) Resultado operacional (EBIT)", ebit, 0, "subtotal", "ebit", "")
-    nop = [g for g in NAO_OPER if g in piv.index]
-    for g in nop:
-        add(g, piv.loc[g], 2, "valor", "g:" + g, _txt_grupo(g, calc, a1, a0) or "Sem efeito (operações financeiras – conservador).")
-    lair = ebit + (piv.loc[nop].sum() if nop else 0.0)
-    add("(=) Resultado antes do IR e da CSLL", lair, 0, "subtotal", "lair", "")
-    ir0 = float(cl.loc[cl["grupo_dre"] == GRUPO_IR, "valor"].sum())
-    ir = ir0 - aliq * (lair - lair[a0])
-    add("(−) IR e CSLL", ir, 2, "valor", "ir", f"Contábil de {a0}; nos demais anos, {aliq:.0%} sobre a variação do resultado antes do IR/CSLL.")
-    ll = lair + ir
-    add("(=) Lucro líquido", ll, 0, "subtotal", "ll", "")
+    add("(=) Resultado operacional (EBIT)", ebit, 0, "subtotal", "ebit",
+        "Resultado depois das outras despesas e receitas. A DRE para aqui: resultado financeiro e IR/CSLL ficam fora (foco nos tributos indiretos).")
     return pd.DataFrame(lin)
 
 
@@ -260,27 +246,25 @@ def indicadores(dre: pd.DataFrame, ap: pd.DataFrame, op: dict, cenario: str, cal
     v = lambda k: L.loc[k, anos].astype(float)
     rl, rb = v("rl"), v("rb")
     grp = dre[dre["chave"].str.startswith("g:")]
-    nr = pd.Series(0.0, index=anos)                                     # receita não recorrente que sai (recuperação de créditos)
-    if calc is not None and len(calc):
-        x = calc[calc["tipo"] == "nao_recorrente"]
-        nr = (x[f"valor_{cenario}"] - x["valor"]).groupby(x["ano"]).sum().reindex(anos).fillna(0.0)
-    ganho = grp[anos].sum() - grp[anos[0]].sum() - nr                   # outras despesas e receitas, sem a receita não recorrente
+    ganho = grp[anos].sum() - grp[anos[0]].sum()                       # outras despesas e receitas frente ao ano-base
     trib_v = dre[dre["chave"].isin(["icms", "pc", "ipi", "cbs", "ibs"])][anos].sum()
     deb_preco = -trib_v + ap["deb_ibs_cbs_outras"].reindex(anos).fillna(0.0)
     out = [
         ("Receita bruta de vendas", rb, "rs"),
+        ("Tributos sobre vendas", trib_v, "rs"),
         ("Receita líquida de vendas", rl, "rs"),
+        ("Variação da receita líquida frente ao ano-base", rl - rl[a0], "rs"),
+        ("Lucro bruto", v("lb"), "rs"),
         ("Margem bruta (% da receita líquida)", v("lb") / rl, "pct"),
+        ("Variação do lucro bruto frente ao ano-base", v("lb") - v("lb")[a0], "rs"),
         ("EBITDA", v("ebitda"), "rs"),
         ("Margem EBITDA (% da receita líquida)", v("ebitda") / rl, "pct"),
+        ("Variação do EBITDA frente ao ano-base", v("ebitda") - v("ebitda")[a0], "rs"),
+        ("Resultado operacional (EBIT)", v("ebit"), "rs"),
         ("Margem operacional – EBIT (% da receita líquida)", v("ebit") / rl, "pct"),
-        ("Lucro líquido", v("ll"), "rs"),
-        ("Margem líquida (% da receita líquida)", v("ll") / rl, "pct"),
-        ("Variação do lucro líquido frente ao ano-base", v("ll") - v("ll")[a0], "rs"),
+        ("Variação do EBIT frente ao ano-base", v("ebit") - v("ebit")[a0], "rs"),
         ("Crédito de IBS/CBS sobre outras despesas", ap["cred_ibs_cbs_despesas"], "rs"),
-        ("Ganho no resultado das outras despesas e receitas (antes do IR)", ganho, "rs"),
-        ("Receita não recorrente que sai (antes do IR)", nr, "rs"),
-        ("Variação do lucro bruto frente ao ano-base", v("lb") - v("lb")[a0], "rs"),
+        ("Ganho no resultado das outras despesas e receitas", ganho, "rs"),
         ("Crédito adicional líquido sobre despesas – caixa (IBS/CBS − PIS/COFINS de hoje)", ap["credito_adicional"], "rs"),
         ("Débito de IBS/CBS sobre outras receitas", ap["deb_ibs_cbs_outras"], "rs"),
         ("Tributos sobre o consumo recolhidos pela empresa (ICMS, PIS/COFINS, CBS, IBS)", ap["total_recolher"], "rs"),

@@ -2862,10 +2862,10 @@ class Painel(QMainWindow):
         # cartões: lucro líquido e crédito adicional
         cards = QHBoxLayout()
         for a in a_cmp:
-            vll, vml = ind.at["Lucro líquido", a], ind.at["Margem líquida (% da receita líquida)", a]
-            dv = vll - ind.at["Lucro líquido", a0]
-            c = QLabel(f"<span style='color:{TEXTO2}'>Lucro líquido {a}</span><br><b style='font-size:14pt; color:{NAVY}'>{fmt_rs(vll)}</b>"
-                       f"<br><span style='color:{TEXTO2}'>margem líquida {fmt_pct(vml)}" + (f" · {fmt_rs(dv)} x {a0}" if a != a0 else "") + "</span>")
+            vll, vml = ind.at["Resultado operacional (EBIT)", a], ind.at["Margem operacional – EBIT (% da receita líquida)", a]
+            dv = vll - ind.at["Resultado operacional (EBIT)", a0]
+            c = QLabel(f"<span style='color:{TEXTO2}'>Resultado operacional (EBIT) {a}</span><br><b style='font-size:14pt; color:{NAVY}'>{fmt_rs(vll)}</b>"
+                       f"<br><span style='color:{TEXTO2}'>margem EBIT {fmt_pct(vml)}" + (f" · {fmt_rs(dv)} x {a0}" if a != a0 else "") + "</span>")
             c.setObjectName("cartao"); c.setStyleSheet("padding: 10px 14px;"); c.setWordWrap(True)
             c.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred); cards.addWidget(c, 1)
         c = QLabel(f"<span style='color:{TEXTO2}'>Crédito adicional sobre despesas {a1}</span><br><b style='font-size:14pt; color:{VERDE}'>"
@@ -3231,7 +3231,7 @@ class Painel(QMainWindow):
             QMessageBox.critical(self, "Resultado completo", f"Não foi possível gerar:\n{e}")
             return
         QApplication.restoreOverrideCursor()
-        ll = r["lucro_liquido"]
+        ll = r["resultado_operacional"]
         anos = sorted(ll)
         self._log_rc(f"Resultado completo gerado: {arq}")
         ppt = None
@@ -3256,7 +3256,7 @@ class Painel(QMainWindow):
                 QApplication.restoreOverrideCursor()
         self.proj["rc_gerado_em"] = _agora(); self._salva()
         self._rc_carrega()
-        if QMessageBox.question(self, "Resultado completo", f"Gerado em:\n{arq}" + (f"\n{ppt}" if ppt else "") + "\n\nLucro líquido (receita bruta estática): " + " · ".join(
+        if QMessageBox.question(self, "Resultado completo", f"Gerado em:\n{arq}" + (f"\n{ppt}" if ppt else "") + "\n\nResultado operacional – EBIT (receita bruta estática): " + " · ".join(
                 f"{a}: {fmt_rs(ll[a])}" for a in anos if a in (anos[0], 2027, anos[-1])) +
                 (f"\n\n{r['a_identificar']} conta(s) a identificar na aba “Contas a identificar”." if r.get("a_identificar") else "") +
                 "\n\nAbrir agora?") == QMessageBox.Yes:

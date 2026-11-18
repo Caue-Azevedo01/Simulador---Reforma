@@ -913,7 +913,8 @@ def test_modulo2_resultado_completo(tmp_path):
     assert "DRE – RL estática" not in wbv.sheetnames             # só a receita bruta estática
     for aba in ("DRE – RB estática",):
         linhas = {str(r[0]).strip(): r[1:] for r in wbv[aba].iter_rows(min_row=5, values_only=True) if r[0]}
-        assert linhas["(=) Lucro líquido"][0] == pytest.approx(5000 - 100 - 300 - 200 - 50 - 120 + 120 - 3000)
+        assert linhas["(=) Resultado operacional (EBIT)"][0] == pytest.approx(5000 - 100 - 300 - 200 - 50 - 120 + 120 - 3000)
+        assert "(=) Lucro líquido" not in linhas and "(−) IR e CSLL" not in linhas
     # cálculo por conta: crédito integral da energia em 2033 (cenário A = antigo cálculo)
     from simulador.resultado_completo import montar
     R = montar(pasta)
