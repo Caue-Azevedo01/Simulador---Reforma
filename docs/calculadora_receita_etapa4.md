@@ -108,3 +108,18 @@ compras governamentais, fórmulas em JEXL. Estão fora do objetivo do simulador 
 
 Em paralelo continua pendente a sua decisão sobre os blocos da revisão de métricas (ICMS-ST e monofásico no custo, escala da apuração,
 recuperação fiscal, depreciação). A água sanitária **sai** daquela lista: a NCM 2828.90.11 não tem redução.
+
+---
+
+## Execução (18/11/2026)
+| # | Situação | Commit |
+|---|---|---|
+| 1 | Resolvido de forma estrutural: as 12 "revisões erradas" eram revisões certas de outro produto com o mesmo código (jan–mar sem dígito verificador). Enquadramento passou a ser por código + NCM da venda (`beneficios_ncm`); revisão vale para a NCM revisada | `1bab1a2`, `491fbea` |
+| 2 | Crítica REG-011 na revisão, na aprovação em lote, no processamento e nas pendências | `fecb2fe` |
+| 3 | `scripts/atualizar_tabela_oficial.py` → `config/oficial` (V0059) | `fecb2fe` |
+| 4 | `config/ncm_suspeitas.csv` + aba "NCM a confirmar": 113 itens, R$ 40,6 mi no Cliente (água sanitária R$ 30,1 mi) | `1c92537` |
+| 5 | Aba "Enquadramento x LC 214" no Excel do módulo 1 | `1c92537` |
+| 6 | Versão da tabela oficial no `base_info`, nas premissas do Excel e da apresentação | `1c92537` |
+| 7 | 17 casos oficiais em `tests/dados_receita` + `oficial.calcular_item`; reduções do simulador = oficiais | `1c92537` |
+| 8 | Sem alteração: 0802 já segue o texto do Anexo VII ("ressalvadas as frutas de casca rija não regionais"); IS de 8704 e 2204.21.00 vêm da MP 1.399/2026, posterior à base da calculadora | — |
+| 9 | Premissa de manutenção do crédito citada no Excel e na apresentação do módulo 2 | `1c92537` |
