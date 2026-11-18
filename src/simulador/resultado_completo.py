@@ -490,7 +490,7 @@ def _aba_apuracao(wb, fmt, R, anos, a0, L_op, faixas) -> dict:
     return out
 
 
-def _aba_indicadores(wb, fmt, R, anos, a0, L_dre, L_ap):
+def _aba_indicadores(wb, fmt, R, anos, a0, L_dre, L_ap, faixas):
     ws = wb.get_worksheet_by_name(ABA_IND)
     ws.write(0, 0, "Indicadores do impacto da reforma – cenário A (receita bruta estática) x cenário B (receita líquida estática)", fmt["tit"])
     ws.set_column(0, 0, 66); ws.set_column(1, len(anos), 14)
@@ -507,6 +507,9 @@ def _aba_indicadores(wb, fmt, R, anos, a0, L_dre, L_ap):
         d0 = lambda k: _ref(D, Ld[k], 1)
         aref = lambda k, j: _ref(ABA_AP, La[k], j, abs_=False)
         grupos = [k for k in Ld if k.startswith("g:")]
+        o0, o1 = faixas["CO"]
+        nr = lambda j: (f"SUMIFS({_colref(ABA_CO, 8, o0, o1)},{_colref(ABA_CO, 6, o0, o1)},\"nao_recorrente\",{_colref(ABA_CO, 4, o0, o1)},{anos[j - 1]})"
+                        f"-SUMIFS({_colref(ABA_CO, 5, o0, o1)},{_colref(ABA_CO, 6, o0, o1)},\"nao_recorrente\",{_colref(ABA_CO, 4, o0, o1)},{anos[j - 1]})")
         trib = [k for k in ("icms", "pc", "ipi", "cbs", "ibs") if k in Ld]
         defs = [("Receita bruta de vendas", lambda j: dref("rb", j), "rs"),
                 ("Reajuste da receita bruta frente ao ano-base", lambda j: f"{dref('rb', j)}/{d0('rb')}-1", "pct"),
@@ -520,7 +523,9 @@ def _aba_indicadores(wb, fmt, R, anos, a0, L_dre, L_ap):
                 ("Variação do lucro líquido frente ao ano-base", lambda j: f"{dref('ll', j)}-{d0('ll')}", "rs"),
                 ("Crédito de IBS/CBS sobre outras despesas", lambda j: f"-{aref('cred_d', j)}", "rs"),
                 ("Ganho no resultado das outras despesas e receitas (antes do IR)",
-                 lambda j: "+".join(dref(k, j) for k in grupos) + "-(" + "+".join(_ref(D, Ld[k], 1) for k in grupos) + ")", "rs"),
+                 lambda j: "+".join(dref(k, j) for k in grupos) + "-(" + "+".join(_ref(D, Ld[k], 1) for k in grupos) + ")-(" + nr(j) + ")", "rs"),
+                ("Receita não recorrente que sai (antes do IR)", lambda j: nr(j), "rs"),
+                ("Variação do lucro bruto frente ao ano-base", lambda j: f"{dref('lb', j)}-{d0('lb')}", "rs"),
                 ("Crédito adicional líquido sobre despesas – caixa (IBS/CBS − PIS/COFINS de hoje)", lambda j: aref("adic", j), "rs"),
                 ("Débito de IBS/CBS sobre outras receitas", lambda j: aref("deb_o", j), "rs"),
                 ("Tributos sobre o consumo recolhidos pela empresa (ICMS, PIS/COFINS, CBS, IBS)", lambda j: aref("tot", j), "rs"),
@@ -653,7 +658,7 @@ def gerar(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = Non
     L_op = _aba_operacao(wb, fmt, R, anos, a0)
     L_dre = {c: _aba_dre(wb, fmt, R, c, anos, a0, L_op, faixas) for c in ("A", "B")}
     L_ap = _aba_apuracao(wb, fmt, R, anos, a0, L_op, faixas)
-    _aba_indicadores(wb, fmt, R, anos, a0, L_dre, L_ap)
+    _aba_indicadores(wb, fmt, R, anos, a0, L_dre, L_ap, faixas)
     _aba_grupos(wb, fmt, R, anos, a0, faixas)
     n_ai = _aba_contas_identificar(wb, fmt, cl, a0)
     _aba_vinculo(wb, fmt, cl, cfg, a0, rv)

@@ -269,14 +269,18 @@ def apuracao(calc: pd.DataFrame, op: dict, cenario: str) -> pd.DataFrame:
     return ap
 
 
-def indicadores(dre: pd.DataFrame, ap: pd.DataFrame, op: dict, cenario: str) -> pd.DataFrame:
+def indicadores(dre: pd.DataFrame, ap: pd.DataFrame, op: dict, cenario: str, calc: pd.DataFrame | None = None) -> pd.DataFrame:
     anos = [c for c in dre.columns if isinstance(c, (int, np.integer))]
     a0 = anos[0]
     L = dre.set_index("chave")
     v = lambda k: L.loc[k, anos].astype(float)
     rl, rb = v("rl"), v("rb")
     grp = dre[dre["chave"].str.startswith("g:")]
-    ganho = grp[anos].sum() - grp[anos[0]].sum()                        # outras despesas e receitas: variação frente ao ano-base
+    nr = pd.Series(0.0, index=anos)                                     # receita não recorrente que sai (recuperação de créditos)
+    if calc is not None and len(calc):
+        x = calc[calc["tipo"] == "nao_recorrente"]
+        nr = (x[f"valor_{cenario}"] - x["valor"]).groupby(x["ano"]).sum().reindex(anos).fillna(0.0)
+    ganho = grp[anos].sum() - grp[anos[0]].sum() - nr                   # outras despesas e receitas, sem a receita não recorrente
     trib_v = dre[dre["chave"].isin(["icms", "pc", "ipi", "cbs", "ibs"])][anos].sum()
     deb_preco = -trib_v + ap["deb_ibs_cbs_outras"].reindex(anos).fillna(0.0)
     out = [
@@ -292,6 +296,8 @@ def indicadores(dre: pd.DataFrame, ap: pd.DataFrame, op: dict, cenario: str) -> 
         ("Variação do lucro líquido frente ao ano-base", v("ll") - v("ll")[a0], "rs"),
         ("Crédito de IBS/CBS sobre outras despesas", ap["cred_ibs_cbs_despesas"], "rs"),
         ("Ganho no resultado das outras despesas e receitas (antes do IR)", ganho, "rs"),
+        ("Receita não recorrente que sai (antes do IR)", nr, "rs"),
+        ("Variação do lucro bruto frente ao ano-base", v("lb") - v("lb")[a0], "rs"),
         ("Crédito adicional líquido sobre despesas – caixa (IBS/CBS − PIS/COFINS de hoje)", ap["credito_adicional"], "rs"),
         ("Débito de IBS/CBS sobre outras receitas", ap["deb_ibs_cbs_outras"], "rs"),
         ("Tributos sobre o consumo recolhidos pela empresa (ICMS, PIS/COFINS, CBS, IBS)", ap["total_recolher"], "rs"),
@@ -310,5 +316,5 @@ def montar_tudo(cl: pd.DataFrame, m1: pd.DataFrame, cfg: Configuracao | None = N
     for c in ("A", "B"):
         dre = montar_dre(cl, calc, op, cfg, c)
         ap = apuracao(calc, op, c)
-        r[c] = dict(dre=dre, apuracao=ap, indicadores=indicadores(dre, ap, op, c))
+        r[c] = dict(dre=dre, apuracao=ap, indicadores=indicadores(dre, ap, op, c, calc))
     return r

@@ -22,6 +22,9 @@ from .dre_consolidada import CENARIOS
 from .resultado_completo import contas_a_identificar, montar
 
 
+GANHO = "Ganho no resultado das outras despesas e receitas (antes do IR)"
+
+
 def _corta(texto, n: int) -> str:
     t = str(texto or "").strip()
     return t if len(t) <= n else t[:n - 1].rsplit(" ", 1)[0].rstrip(" –-,;(") + "…"
@@ -176,8 +179,8 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
               ", ".join(f"{_corta(trat.loc[k, 'descricao'].split(':')[0], 40).lower()} (R$ {_m(v)} mi)" for k, v in top.items()) +
               f". Em {F} o crédito é só da CBS (IBS de 0,1%); cresce com o IBS de 2029 a 2033. O crédito é efeito de caixa (o fornecedor "
               f"cobra o IBS/CBS e a empresa recupera); o ganho no resultado vem do fim dos tributos embutidos no preço (PIS/COFINS cumulativo, "
-              f"ISS, ICMS): R$ {_m(IA.at['Ganho no resultado das outras despesas e receitas (antes do IR)', F])} mi em {F} e "
-              f"R$ {_m(IA.at['Ganho no resultado das outras despesas e receitas (antes do IR)', a1])} mi em {a1}, antes do IR.", rotulo="O que gera: ")
+              f"ISS, ICMS), menos o crédito de PIS/COFINS perdido no aluguel: R$ {_m(IA.at[GANHO, F])} mi em {F} e "
+              f"R$ {_m(IA.at[GANHO, a1])} mi em {a1}, antes do IR.", rotulo="O que gera: ")
 
     # ---- 4. débito sobre outras receitas
     rc = calc[calc["tipo"] == "receita"]
@@ -234,21 +237,28 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
                 "Margens sobre a receita líquida de vendas; carga sobre a receita bruta. Valores em R$ milhões.")
     sel = ["Reajuste da receita bruta frente ao ano-base", "Margem bruta (% da receita líquida)", "EBITDA", "Margem EBITDA (% da receita líquida)",
            "Margem operacional – EBIT (% da receita líquida)", "Lucro líquido", "Margem líquida (% da receita líquida)",
-           "Variação do lucro líquido frente ao ano-base", "Ganho no resultado das outras despesas e receitas (antes do IR)",
+           "Variação do lucro líquido frente ao ano-base", "Variação do lucro bruto frente ao ano-base", GANHO,
+           "Receita não recorrente que sai (antes do IR)",
            "Carga sobre o preço ao consumidor (débitos ÷ receita bruta)"]
     fmt_ = lambda I, n_, a: pp(I.at[n_, a]) if I.at[n_, "formato"] == "pct" else _m(I.at[n_, a])
     a_ = [a for a in A3 if a != a0]
     linhas = [[_corta(n_, 52), fmt_(IA, n_, a0)] + [fmt_(IA, n_, a) for a in a_] + [fmt_(IB, n_, a) for a in a_] for n_ in sel]
-    d.tabela(s, 0.6, 1.8, 12.1, 0.38 * (len(linhas) + 1),
-             ["Indicador", f"{a0} (atual)"] + [f"A · {a}" for a in a_] + [f"B · {a}" for a in a_], linhas,
-             [4.5] + [7.6 / (1 + 2 * len(a_))] * (1 + 2 * len(a_)), size=11)
+    tb_ = d.tabela(s, 0.6, 1.75, 12.1, 0.3 * (len(linhas) + 1),
+                   ["Indicador", f"{a0} (atual)"] + [f"A · {a}" for a in a_] + [f"B · {a}" for a in a_], linhas,
+                   [4.5] + [7.6 / (1 + 2 * len(a_))] * (1 + 2 * len(a_)), size=10)
+    from pptx.util import Inches
+    for row in tb_.rows:
+        row.height = Inches(0.3)
     rj = IB.at["Reajuste da receita bruta frente ao ano-base", a1]
-    d.leitura(s, 2.0 + 0.38 * (len(linhas) + 1),
+    d.leitura(s, 1.85 + 0.3 * (len(linhas) + 1),
               f"sem repasse (A), o lucro líquido vai de R$ {_m(IA.at['Lucro líquido', a0])} mi para R$ {_m(IA.at['Lucro líquido', F])} mi em {F} e "
               f"R$ {_m(IA.at['Lucro líquido', a1])} mi em {a1}. Mantendo a receita líquida (B), a receita bruta varia "
               f"{('+' if rj >= 0 else '−') + pp(abs(rj))} em {a1} e o lucro líquido fica em R$ {_m(IB.at['Lucro líquido', a1])} mi – a diferença "
-              f"frente a {a0} vem do fim dos tributos não recuperáveis embutidos nas despesas (PIS/COFINS cumulativo, ISS, ICMS de energia e "
-              "materiais), menos o crédito de PIS/COFINS perdido no aluguel e a receita não recorrente que sai.", rotulo="Leitura: ")
+              f"frente a {a0} vem do custo das mercadorias, que perde o ICMS-ST e o PIS/COFINS monofásico embutidos "
+              f"(lucro bruto {('+' if IB.at['Variação do lucro bruto frente ao ano-base', a1] >= 0 else '−')}R$ "
+              f"{_m(abs(IB.at['Variação do lucro bruto frente ao ano-base', a1]))} mi), das outras despesas e receitas "
+              f"(R$ {_m(IB.at[GANHO, a1])} mi) e da receita não recorrente que sai (R$ {_m(IB.at['Receita não recorrente que sai (antes do IR)', a1])} mi), "
+              "antes do IR.", rotulo="Leitura: ")
     if COMPLETO:
         for cen, I in (("A", IA), ("B", IB)):
             s = d.slide("Indicadores", f"Indicadores ano a ano – cenário {cen}", CENARIOS[cen] + ". Valores em R$ milhões.")
