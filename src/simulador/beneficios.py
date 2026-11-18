@@ -102,9 +102,17 @@ def ler_revisoes(con) -> pd.DataFrame:
     """Revisões do usuário (item -> cClassTrib); cClassTrib vazio = revisão desfeita, ainda não reaplicada."""
     if not banco.existe(con, "revisoes"):
         return pd.DataFrame(columns=["item", "cclasstrib", "observacao", "revisado_em"])
-    rev = banco.ler(con, "SELECT item, cclasstrib, observacao, revisado_em FROM revisoes WHERE COALESCE(cclasstrib, '') <> ''")
+    cols = {r[1] for r in con.execute("PRAGMA table_info(revisoes)")}
+    ncm = "COALESCE(ncm, '') AS ncm" if "ncm" in cols else "'' AS ncm"
+    rev = banco.ler(con, f"SELECT item, cclasstrib, observacao, revisado_em, {ncm} FROM revisoes WHERE COALESCE(cclasstrib, '') <> ''")
     rev["cclasstrib"] = rev["cclasstrib"].astype(str).str.zfill(6)
+    rev["ncm"] = rev["ncm"].astype(str).str.replace(r"\D", "", regex=True)
     return rev
+
+
+def _ncm_valida(s: pd.Series) -> pd.Series:
+    s = s.fillna("").astype(str)
+    return s.str.fullmatch(r"\d{8}") & (s != "00000000")
 
 
 def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: str | None = None) -> pd.DataFrame:
@@ -164,7 +172,11 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     # revisão do usuário: o cClassTrib escolhido prevalece sobre a política
     rev = ler_revisoes(con).drop_duplicates("item").set_index("item")
     ct_rev = df["item"].astype(str).map(rev["cclasstrib"])
-    revisado = ct_rev.notna() & ct_rev.isin(gi.index)
+    ncm_rev = df["item"].astype(str).map(rev["ncm"]).fillna("")
+    # códigos reaproveitados (ex.: jan–mar sem dígito verificador): a revisão vale para a NCM revisada; se ela não é a NCM principal
+    # do item, vai só para as vendas daquela NCM (tabela beneficios_ncm) e o item segue com o enquadramento do sistema
+    rev_outra_ncm = ct_rev.notna() & _ncm_valida(ncm_rev) & (ncm_rev != df["ncm"].astype(str))
+    revisado = ct_rev.notna() & ct_rev.isin(gi.index) & ~rev_outra_ncm
     final = np.where(revisado, ct_rev, final)
     sit[revisado] = "REVISADO"
     df["situacao"] = sit; df["descricao_situacao"] = sit.map(ROTULOS)
@@ -186,6 +198,8 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     df["revisao"] = np.where(revisado, "Revisado em " + data.str[8:10] + "/" + data.str[5:7] + "/" + data.str[:4] + ": cClassTrib "
                              + df["cclasstrib_final"].astype(str) + np.where(obs != "", " – " + obs, ""), "")
     df.loc[revisado, "mensagem"] = df.loc[revisado, "revisao"]
+    df.loc[rev_outra_ncm, "mensagem"] = [f"Revisão (cClassTrib {c}) aplicada só às vendas com NCM {n} – outro produto com o mesmo código"
+                                         for c, n in zip(ct_rev[rev_outra_ncm], ncm_rev[rev_outra_ncm])]
     # crítica oficial (tabela da Receita, config/oficial): o cClassTrib usado precisa admitir a NCM – como o erro REG-011 da calculadora
     from . import oficial
     df["critica_oficial"] = oficial.criticar(df, "ncm", "cclasstrib_final")
@@ -205,6 +219,9 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     out = df[cols].sort_values(["situacao", "faturamento"], ascending=[True, False])
     banco.gravar(con, "beneficios", out, substituir=True)
     con.execute("CREATE INDEX IF NOT EXISTS ix_benef_item ON beneficios(item)")
+    por_ncm = beneficios_por_ncm(con, out, cfg, rev.reset_index(), gi, regras, tis, par_is)
+    banco.gravar(con, "beneficios_ncm", por_ncm, substituir=True)
+    con.execute("CREATE INDEX IF NOT EXISTS ix_benef_ncm ON beneficios_ncm(item, ncm_venda)")
     n_crit = int((out["critica_oficial"] != "").sum())
     nota = f"{len(out):,} itens – política '{politica}'".replace(",", ".")
     if oficial.disponivel():
@@ -213,6 +230,58 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     if fechar:
         con.close()
     return out
+
+
+COLS_NCM = ["item", "ncm_venda", "ncm", "capitulo", "descricao", "faturamento", "cclasstrib_final", "grupo", "reducao_final", "categoria_is",
+            "aliquota_is", "base_is", "perc_base_is", "is_especifica", "situacao", "critica_oficial", "origem"]
+
+
+def beneficios_por_ncm(con, item: pd.DataFrame, cfg: Configuracao, rev: pd.DataFrame, gi: pd.DataFrame, regras: pd.DataFrame,
+                       tis: pd.DataFrame, par_is: pd.DataFrame) -> pd.DataFrame:
+    """Enquadramento de cada par código do item + NCM da venda (tabela beneficios_ncm, usada pelo motor).
+
+    Um mesmo código pode ser produtos diferentes (ex.: arquivos de jan–mar sem dígito verificador: 92592 = uísque em jan–mar e
+    brócolis em abr–dez). A NCM principal do item (a de `beneficios`) herda o enquadramento do item; cada outra NCM vendida com o
+    mesmo código é enquadrada pela regra do sistema para aquela NCM e a descrição daquelas vendas; a revisão do usuário vale para a
+    NCM gravada na revisão (sem NCM gravada, para o item todo).
+    """
+    from . import oficial
+    v = banco.ler(con, """SELECT item, COALESCE(ncm, '') AS ncm_venda, descricao, SUM(receita_bruta) AS fat FROM saidas
+                          GROUP BY item, COALESCE(ncm, ''), descricao""")
+    v["item"] = v["item"].astype(str)
+    v = (v.sort_values("fat", ascending=False).groupby(["item", "ncm_venda"])
+         .agg(descricao=("descricao", "first"), faturamento=("fat", "sum")).reset_index())
+    it = item.assign(item=item["item"].astype(str)).drop_duplicates("item").set_index("item")
+    v = v[v["item"].isin(it.index)]
+    ncm_item = v["item"].map(it["ncm"]).fillna("").astype(str)
+    v["ncm"] = np.where(_ncm_valida(v["ncm_venda"]), v["ncm_venda"], ncm_item)
+    herda = (v["ncm"] == ncm_item) | ~_ncm_valida(v["ncm_venda"])
+    herdar = ["cclasstrib_final", "grupo", "reducao_final", "categoria_is", "aliquota_is", "base_is", "perc_base_is", "is_especifica",
+              "situacao", "critica_oficial"]
+    for c in herdar:
+        v[c] = v["item"].map(it[c])
+    v["origem"] = np.where(herda, "item", "NCM secundária do código")
+    o = ~herda
+    if o.any():
+        cc, _ = regra_por_ncm(v.loc[o, "ncm"].astype(str), regras, v.loc[o, "descricao"].fillna(""))
+        cc = pd.Series(np.where(cc.isin(gi.index), cc, PADRAO), index=cc.index)
+        r = rev.drop_duplicates("item").set_index("item")
+        rv_cc = v.loc[o, "item"].map(r["cclasstrib"]) if len(r) else pd.Series(np.nan, index=cc.index)
+        rv_ncm = v.loc[o, "item"].map(r["ncm"]).fillna("") if len(r) else pd.Series("", index=cc.index)
+        usa_rev = rv_cc.notna() & rv_cc.isin(gi.index) & (rv_ncm == v.loc[o, "ncm"])
+        v.loc[o, "cclasstrib_final"] = np.where(usa_rev, rv_cc, cc)
+        v.loc[o, "situacao"] = np.where(usa_rev, "REVISADO", "SISTEMA_NCM_SECUNDARIA")
+        v.loc[o, "origem"] = np.where(usa_rev, "revisão da NCM", "NCM secundária do código")
+        v.loc[o, "grupo"] = v.loc[o, "cclasstrib_final"].map(gi["grupo"])
+        v.loc[o, "reducao_final"] = v.loc[o, "cclasstrib_final"].map(gi["reducao"])
+        cat, aliq = classificar_is(v.loc[o, "ncm"].astype(str), v.loc[o, "descricao"].fillna(""), tis)
+        v.loc[o, "categoria_is"] = cat.values; v.loc[o, "aliquota_is"] = aliq.values
+        v.loc[o, "base_is"] = v.loc[o, "categoria_is"].map(par_is["base_calculo"]).fillna("custo")
+        v.loc[o, "perc_base_is"] = v.loc[o, "categoria_is"].map(par_is["percentual_base"]).fillna(1.0)
+        v.loc[o, "is_especifica"] = v.loc[o, "categoria_is"].map(par_is["especifica_rs"]).fillna(0.0)
+        v.loc[o, "critica_oficial"] = oficial.criticar(v.loc[o], "ncm", "cclasstrib_final").values
+    v["capitulo"] = v["ncm"].astype(str).str[:2]
+    return v[COLS_NCM]
 
 
 def resumo_beneficios(df: pd.DataFrame) -> pd.DataFrame:

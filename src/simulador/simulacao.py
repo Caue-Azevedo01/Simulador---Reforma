@@ -61,8 +61,15 @@ def _ler_base(con, cfg: Configuracao, so_com_custo: bool = True, periodo: str | 
     cond = (["c.com_custo = 1"] if so_com_custo else []) + (["COALESCE(s.periodo, '') = ?"] if periodo is not None else [])
     filtro = (" WHERE " + " AND ".join(cond)) if cond else ""    # filtra no banco (sem copiar a base inteira na memória)
     b = banco.ler(con, f"SELECT {COLS_VENDA}, {ben} FROM saidas s JOIN custos_saidas c ON c.saida_id = s.id "
-                       f"LEFT JOIN beneficios b ON b.item = s.item{filtro}", (periodo,) if periodo is not None else ())
+                       f"LEFT JOIN {_junta_beneficio(con)}{filtro}", (periodo,) if periodo is not None else ())
     return arvore.aplicar(con, aplicar_importados(con, cfg, _prepara_base(b)))
+
+
+def _junta_beneficio(con) -> str:
+    """Enquadramento por código + NCM da venda (beneficios_ncm); projetos antigos, só por código (beneficios)."""
+    if banco.existe(con, "beneficios_ncm"):
+        return "beneficios_ncm b ON b.item = s.item AND b.ncm_venda = COALESCE(s.ncm, '')"
+    return "beneficios b ON b.item = s.item"
 
 
 def preparar_arvore(con) -> None:
@@ -76,7 +83,8 @@ def preparar_importados(con, cfg: Configuracao) -> None:
     """Parcela importada de todos os itens do IS com fator de importação (tabela importados_item, com a categoria do item)."""
     isel = cfg.imposto_seletivo()
     cats = [c for c, f in zip(isel["categoria"], isel["fator_importado"]) if abs(float(f) - 1) > 1e-9]
-    ben = banco.ler(con, "SELECT item, categoria_is FROM beneficios WHERE aliquota_is > 0") if banco.existe(con, "beneficios") else pd.DataFrame()
+    tab = "beneficios_ncm" if banco.existe(con, "beneficios_ncm") else "beneficios"
+    ben = banco.ler(con, f"SELECT item, categoria_is FROM {tab} WHERE aliquota_is > 0") if banco.existe(con, tab) else pd.DataFrame()
     ben = ben[ben["categoria_is"].isin(cats)].drop_duplicates("item") if len(ben) else ben
     sh = share_importado(con, cfg, ben["item"].tolist() if len(ben) else [])
     sh = sh.merge(ben, on="item", how="left") if len(sh) else sh.assign(categoria_is=pd.Series(dtype=object))
@@ -364,8 +372,15 @@ def atualizar_itens(con, cfg: Configuracao, antes: pd.DataFrame, depois: pd.Data
         raise RuntimeError("o resultado é de uma versão anterior do simulador – clique em Processar para refazê-lo.")
     partes = [agg[["dimensao", "chave", "ano"] + somas]]
     for k, (sinal, ben) in enumerate(((-1, antes), (1, depois))):
-        cols = ben[["item"] + list(COLS_BENEFICIO)].drop_duplicates("item").rename(columns=COLS_BENEFICIO)
-        b = arvore.aplicar(con, aplicar_importados(con, cfg, _prepara_base(vendas.merge(cols, on="item", how="inner"))))   # excluído: sem linha
+        if "ncm_venda" in ben:      # enquadramento por código + NCM da venda
+            cols = ben[["item", "ncm_venda"] + list(COLS_BENEFICIO)].drop_duplicates(["item", "ncm_venda"]).rename(columns=COLS_BENEFICIO)
+            cols = cols.rename(columns={"ncm_venda": "_ncm_venda"})
+            base_v = vendas.assign(_ncm_venda=vendas["ncm_venda"].fillna("").astype(str))
+            b = base_v.merge(cols, on=["item", "_ncm_venda"], how="inner").drop(columns="_ncm_venda")
+        else:
+            cols = ben[["item"] + list(COLS_BENEFICIO)].drop_duplicates("item").rename(columns=COLS_BENEFICIO)
+            b = vendas.merge(cols, on="item", how="inner")
+        b = arvore.aplicar(con, aplicar_importados(con, cfg, _prepara_base(b)))   # excluído: sem linha
         dims = _dimensoes(b)
         for i, (_, p) in enumerate(params.iterrows()):
             if progresso: progresso(0.1 + 0.4 * k + 0.4 * i / len(params), f"Recalculando {int(p['ano'])}…")

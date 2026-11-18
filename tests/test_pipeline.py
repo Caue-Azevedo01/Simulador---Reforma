@@ -956,3 +956,34 @@ def test_apresentacao_resumida_e_completa(tmp_path):
     for i, sl in enumerate(comp.slides, 1):                   # nada passa da borda do slide
         for sh in sl.shapes:
             assert sh.left + sh.width <= comp.slide_width + 10 and sh.top + sh.height <= comp.slide_height + 10, (i, sh.name)
+
+
+def test_codigo_reaproveitado_enquadra_por_ncm_da_venda(tmp_path):
+    """O mesmo código vendido como dois produtos (NCMs diferentes, ex.: jan–mar sem dígito verificador): cada NCM tem o seu
+    enquadramento (tabela beneficios_ncm) e a revisão vale só para a NCM revisada."""
+    import sqlite3
+    from gerar_exemplo import gerar as gerar_ex
+    from simulador import documentos, tarefas
+    pasta = tmp_path / "proj"
+    pasta.mkdir()
+    _projeto_importado(pasta, gerar_ex(tmp_path / "originais"))
+    assert tarefas.processar(pasta) == 0
+    con = sqlite3.connect(pasta / "simulador.db")
+    item, ncm = con.execute("SELECT item, ncm FROM beneficios WHERE cclasstrib_final = '000001' AND linhas > 2 "
+                            "ORDER BY faturamento DESC LIMIT 1").fetchone()
+    con.close()
+    d = sqlite3.connect(pasta / "dados.db")
+    ids = [r[0] for r in d.execute("SELECT rowid FROM saidas WHERE item = ? ORDER BY rowid", (item,)).fetchall()]
+    outra = ids[: max(1, len(ids) // 3)]                                   # a menor parte das vendas vira "brócolis"
+    d.executemany("UPDATE saidas SET ncm = '07041000', descricao = 'BROCOLIS UN' WHERE rowid = ?", [(i,) for i in outra])
+    d.commit(); d.close()
+    documentos.gravar_revisao(pasta, item, "200014", "hortícola", "BROCOLIS UN", "07041000")
+    assert tarefas.processar(pasta) == 0
+    con = sqlite3.connect(pasta / "simulador.db")
+    pares = {n: (cc, sit) for n, cc, sit in con.execute(
+        "SELECT ncm_venda, cclasstrib_final, situacao FROM beneficios_ncm WHERE item = ?", (item,))}
+    assert pares["07041000"] == ("200014", "REVISADO")                     # revisão vale para a NCM revisada
+    assert pares[ncm][0] == "000001"                                        # o produto principal segue o sistema
+    msg, cc_item = con.execute("SELECT mensagem, cclasstrib_final FROM beneficios WHERE item = ?", (item,)).fetchone()
+    assert cc_item == "000001" and "só às vendas com NCM 07041000" in msg
+    con.close()

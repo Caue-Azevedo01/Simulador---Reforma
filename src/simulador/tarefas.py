@@ -442,7 +442,8 @@ def _revisar(pasta: Path) -> int:
         if "is_importado" not in cols or "base_is" not in cols_b:     # resultado de versão anterior do simulador
             print("ERRO: VERSAO – o resultado é de uma versão anterior do simulador: clique em Processar (as revisões salvas são aplicadas).")
             return 9
-        antes = banco.ler(con, "SELECT * FROM beneficios")
+        por_ncm = banco.existe(con, "beneficios_ncm")
+        antes = banco.ler(con, "SELECT * FROM beneficios_ncm" if por_ncm else "SELECT * FROM beneficios")
         if banco.existe(con, "itens_excluidos"):     # item restaurado depois de excluído no processamento: não tem custo calculado
             rest = [r[0] for r in con.execute("SELECT item FROM itens_excluidos WHERE ativo = 0").fetchall()]
             rest = sorted(set(rest) - set(antes["item"].astype(str)))
@@ -451,16 +452,24 @@ def _revisar(pasta: Path) -> int:
                       "clique em Processar.")
                 return 8
         ben = processar_beneficios(con, cfg, resumo.get("politica"))
+        depois = banco.ler(con, "SELECT * FROM beneficios_ncm")
         chave = ["cclasstrib_final", "reducao_final", "grupo", "aliquota_is", "categoria_is"]
-        a = antes.drop_duplicates("item").set_index("item")[chave].fillna("").astype(str)
-        d = ben.drop_duplicates("item").set_index("item")[chave].fillna("").astype(str).reindex(a.index).fillna("<excluído>")
-        mudou = a.index[(a != d).any(axis=1)].tolist()
+        if por_ncm:                 # compara par a par (código + NCM da venda); o item muda se qualquer par mudou
+            k = ["item", "ncm_venda"]
+            a = antes.drop_duplicates(k).set_index(k)[chave].fillna("").astype(str)
+            d = depois.drop_duplicates(k).set_index(k)[chave].fillna("").astype(str).reindex(a.index).fillna("<excluído>")
+            mudou = sorted({i for i, _ in a.index[(a != d).any(axis=1)]})
+        else:                       # resultado de versão anterior (só por código): recalcula os itens que mudaram, já por código + NCM
+            a = antes.drop_duplicates("item").set_index("item")[chave].fillna("").astype(str)
+            d = ben.drop_duplicates("item").set_index("item")[chave].fillna("").astype(str).reindex(a.index).fillna("<excluído>")
+            mudou = a.index[(a != d).any(axis=1)].tolist()
+            mudou += sorted(set(depois.loc[depois["origem"] != "item", "item"].astype(str)) - set(mudou))
         if banco.existe(con, "itens_excluidos"):   # exclusões ainda não aplicadas (o item pode ter ficado só pelo cadastro)
             pend = {r[0] for r in con.execute("SELECT item FROM itens_excluidos WHERE aplicado_em IS NULL").fetchall()}
             mudou += sorted(pend & set(a.index) - set(mudou))
         print(f"   {len(mudou):,} item(ns) com enquadramento alterado".replace(",", "."))
         passo(20, f"Recalculando {len(mudou)} item(ns) em todos os anos…")
-        info = atualizar_itens(con, cfg, antes, ben, mudou, progresso=lambda p, m: passo(20 + 70 * p, m))
+        info = atualizar_itens(con, cfg, antes, depois, mudou, progresso=lambda p, m: passo(20 + 70 * p, m))
         print(f"   {info['linhas']:,} linhas de venda recalculadas".replace(",", "."))
         passo(95, "Gravando o resumo…")
         novo = montar_resumo(con, ben, resumo.get("importacao", {}), resumo.get("politica", ""), resumo.get("segundos", 0))
