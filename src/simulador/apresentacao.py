@@ -348,7 +348,7 @@ def _tributos_ano(p0, p1, casas: int = 1) -> str:
 
 
 def baloes_trajetoria(d, s, ch, anos, mg, tot, par, a0, X=0.5, Y=1.85, W=12.3, H=4.9) -> None:
-    """Modelo completo: um balão por ano no gráfico da margem, com o tributo que muda e o impacto na margem (p.p. contra o ano anterior).
+    """Um balão por ano no gráfico da margem, com o tributo que muda e o impacto na margem (p.p. contra o ano anterior).
     O eixo e a área de plotagem ficam fixos para o bico do balão apontar para o ponto da margem."""
     import math
     from lxml import etree
@@ -397,7 +397,7 @@ MODELOS = ("resumido", "completo")
 
 def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, cliente: str = "", politica: str = "",
                modelo: str = "resumido") -> Path:
-    """modelo = "resumido" (padrão) ou "completo": o completo põe balões por ano no gráfico da trajetória da margem, lista todos os
+    """modelo = "resumido" (padrão) ou "completo" (os dois põem balões por ano no gráfico da trajetória da margem); o completo lista todos os
     grupos e subgrupos nas subcategorias (várias páginas) e abre o preço para manter a margem até o subgrupo."""
     cfg = cfg or Configuracao(); destino = Path(destino)
     COMPLETO = modelo == "completo"
@@ -760,11 +760,10 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
     d.chave = "trajetoria"
     s = d.slide("Resultados da simulação", f"A margem bruta vai de {pp(mg[a0])} em {a0} a " + " e ".join(f"{pp(mg[a])} em {a}" for a in anos_cmp),
                 f"Margem bruta e carga tributária total (com IS), % da receita bruta – preço ao consumidor mantido; trajetória até {a1} como referência")
-    ch_t = d.grafico(s, XL_CHART_TYPE.LINE_MARKERS, 0.5, 1.85, 12.3, 4.72 if COMPLETO else 4.9, [str(a) for a in anos],
+    ch_t = d.grafico(s, XL_CHART_TYPE.LINE_MARKERS, 0.5, 1.85, 12.3, 4.72, [str(a) for a in anos],
                      {"Margem bruta": mg.values, "Carga tributária c/ IS": tot["carga_com_is"].values}, cores=[NAVY, GOLD])
-    if COMPLETO:
-        baloes_trajetoria(d, s, ch_t, anos, mg, tot, par, a0, H=4.72)
-    d.leitura(s, 6.57 if COMPLETO else 6.75, f"em {F} entram a CBS cheia e o IS, com o ICMS ainda integral; depois, a margem acompanha a troca do ICMS pelo IBS até {a1}. "
+    baloes_trajetoria(d, s, ch_t, anos, mg, tot, par, a0, H=4.72)          # balões por ano nos dois modelos
+    d.leitura(s, 6.57, f"em {F} entram a CBS cheia e o IS, com o ICMS ainda integral; depois, a margem acompanha a troca do ICMS pelo IBS até {a1}. "
                        "Margem sobre a ROB pós-reforma (sem CBS/IBS).")
 
     # ---------------------------------------------------------------- evolução ano a ano: o que muda e quanto pesa na margem
