@@ -376,6 +376,19 @@ Só o cenário de **receita bruta estática** (preço ao cliente mantido). Códi
     sobre o espaço publicitário, hotelaria, convenção coletiva da saúde e das bolsas, natureza das doações e das verbas de fornecedor a
     confirmar (aba "Premissas a confirmar" do Excel); estrutura de despesas e volume do ano-base constantes.
 
+### 16.0 DRE gerencial do cliente (estrutura da DRE)
+
+Quando o projeto tem o mapa da DRE gerencial (painel › Complementos › DRE gerencial; planilha do cliente, aba tb_bl_consolidado:
+A = sistema – RMS até março, Consinco depois –, B = conta contábil, I = empresa, N = detalhamento, T = grupo, U = bloco), a DRE
+do módulo 2 deixa de usar os grupos do vínculo da ECD e passa a seguir a estrutura do cliente (`src/simulador/dre_gerencial.py`):
+- linhas = detalhamento (N), agrupadas pelo grupo (T); o mesmo N em dois grupos vira duas linhas;
+- bloco do lucro bruto (U = Lucro Bruto): receita e tributos sobre vendas, o CMV aberto pelas linhas do cliente (conta do CMV ×
+  variação do custo do módulo 1), as demais contas do bloco (bonificações, quebras, deduções) e o estorno de crédito nas perdas;
+- despesas totais (U = Despesas Totais) → EBITDA; depreciação, holding e não operacionais (U = Lucro Líquido) → EBIT;
+- resultado financeiro, IR/CSLL, ajuste a valor presente, antecipação a fornecedores e "NÃO INCLUI" ficam fora (a DRE para no EBIT);
+- conta que o cliente abre em mais de um detalhamento (a ECD só tem o total) fica no mais frequente, com preferência pelo sistema atual;
+- o cálculo do IBS/CBS por conta (tratamento) não muda; só o agrupamento. Sem o mapa, vale a DRE pelos grupos do vínculo da ECD.
+
 ### 16.1 Tratamentos de despesa e de outra receita (alíquota, crédito e base legal)
 
 Fonte: `docs/tratamentos_despesas_LC214.xlsx` (LC 214/2025 com a LC 227/2026). "Hoje" = tributos embutidos no preço do fornecedor
