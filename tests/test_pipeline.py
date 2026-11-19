@@ -936,7 +936,7 @@ def test_modulo2_resultado_completo(tmp_path):
 
 
 def test_apresentacao_resumida_e_completa(tmp_path):
-    """Modelos da apresentação: resumido (padrão) e completo (balões por ano na trajetória da margem, todas as subcategorias e preço
+    """Modelos da apresentação: resumido (padrão) e completo (os dois com balões por ano na trajetória da margem; o completo com todas as subcategorias e preço
     por subcategoria); "ambos" gera os dois arquivos."""
     from pptx import Presentation
     from pptx.enum.shapes import MSO_SHAPE
@@ -951,7 +951,7 @@ def test_apresentacao_resumida_e_completa(tmp_path):
     res, comp = Presentation(str(tmp_path / "Rel.pptx")), Presentation(str(tmp_path / "Rel (completa).pptx"))
     baloes = lambda p: [sh for s in p.slides for sh in s.shapes
                         if sh.shape_type == 1 and sh.auto_shape_type in (MSO_SHAPE.ROUNDED_RECTANGULAR_CALLOUT, MSO_SHAPE.BALLOON)]
-    assert not baloes(res)
+    assert len(baloes(res)) == 9                       # balões por ano na trajetória também no resumido
     b = baloes(comp)
     assert len(b) == 9 and b[0].text_frame.text.startswith("2025") and "p.p." in b[2].text_frame.text   # um balão por ano, 2025 a 2033
     textos = [sh.text_frame.text for s in comp.slides for sh in s.shapes if sh.has_text_frame]
