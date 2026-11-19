@@ -51,3 +51,17 @@ def test_nao_recorrente_e_depreciacao_gradual():
     pleno = x.loc[("2", 2033), "cred_ibs_cbs_pleno"]
     assert x.loc[("2", 2033), "cred_ibs_cbs"] == pytest.approx(0.7 * pleno)
     assert x.loc[("2", 2025), "valor_A"] == pytest.approx(-100.0)
+
+
+def test_dre_abre_custo_nos_embutidos():
+    """Composição do CMV: custo de compra líquido = custo antes da reforma − ICMS-ST que sai − PIS/COFINS monofásico que sai."""
+    from simulador.simulacao import embutidos_por_ano
+    cfg = Configuracao()
+    par = cfg.parametros_anos().set_index("ano")
+    f, pc = par["fator_icms"], par["pis_cofins_vigente"]
+    t = pd.DataFrame({"custo_compra": 1000.0 - 200.0 * (1 - f) - 40.0 * (1 - pc)})
+    c0, st, mono = embutidos_por_ano(t, par)
+    assert np.allclose(c0, 1000.0)
+    assert st[2029] == pytest.approx(-20.0) and st[2033] == pytest.approx(-200.0) and st[2027] == pytest.approx(0.0)
+    assert mono[2025] == pytest.approx(0.0) and mono[2027] == pytest.approx(-40.0)
+    assert np.allclose(c0 + st + mono, t["custo_compra"])

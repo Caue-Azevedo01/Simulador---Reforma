@@ -400,7 +400,7 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
     validos = pd.Series([p_ for p_ in periodos if p_ not in ("", "INVALIDO")], dtype=object)
     meses = int(validos.nunique()) or 1
     fator = fator_dre(cfg, meses)
-    dre = montar_dre(agg[agg["dimensao"] == "total"], fator)
+    dre = montar_dre(agg[agg["dimensao"] == "total"], fator, cfg.parametros_anos().set_index("ano"))
     from . import oficial
     banco.gravar(con, "base_info", pd.DataFrame([dict(meses=meses, periodo_inicial=validos.min() if len(validos) else "",
                                                        periodo_final=validos.max() if len(validos) else "", fator_dre=fator,
@@ -464,7 +464,7 @@ def atualizar_itens(con, cfg: Configuracao, antes: pd.DataFrame, depois: pd.Data
     banco.gravar(con, "resultado_agregado", novo[agg.columns], substituir=True)
     con.execute("CREATE INDEX IF NOT EXISTS ix_res_dim ON resultado_agregado(dimensao, ano)")
     fator = float(banco.ler(con, "SELECT fator_dre FROM base_info")["fator_dre"].iloc[0])
-    banco.gravar(con, "dre", montar_dre(novo[novo["dimensao"] == "total"], fator), substituir=True)
+    banco.gravar(con, "dre", montar_dre(novo[novo["dimensao"] == "total"], fator, cfg.parametros_anos().set_index("ano")), substituir=True)
     if banco.existe(con, "conciliacao_base"):
         banco.gravar(con, "conciliacao_base", conciliar_base(con, cfg, novo), substituir=True)
     banco.marcar_etapa(con, "3_resultado", "concluída",
@@ -585,9 +585,30 @@ def fator_dre(cfg: Configuracao, meses: int) -> float:
     return cfg.gerais_num("fator_anualizacao", 1.0)
 
 
-def montar_dre(tot: pd.DataFrame, fator: float = 1.0) -> pd.DataFrame:
-    """DRE contábil + composição do CMV (reconciliação) + apuração fiscal (memória)."""
+def embutidos_por_ano(t: pd.DataFrame, par: pd.DataFrame | None) -> tuple[pd.Series, pd.Series, pd.Series]:
+    """Abre o custo de compra líquido do ano em: custo antes da reforma (C0), ICMS-ST embutido que sai (−E·(1 − fator do ICMS)) e
+    PIS/COFINS monofásico que sai (−M·(1 − PIS/COFINS vigente)). E e M são os totais da base (iguais em todos os anos), tirados
+    de custo_ano = C0 − E·(1 − f) − M·(1 − pc) pelos anos do cronograma (mínimos quadrados – exato com os dados do cálculo)."""
+    zero = pd.Series(0.0, index=t.index)
+    if par is None or t.empty:
+        return t["custo_compra"], zero, zero
+    p = par.reindex(t.index)
+    x1, x2 = (1 - p["fator_icms"].fillna(1.0)).to_numpy(float), (1 - p["pis_cofins_vigente"].fillna(1.0)).to_numpy(float)
+    y = t["custo_compra"].to_numpy(float)
+    A = np.column_stack([np.ones_like(y), -x1, -x2])
+    cols = [0] + [j for j, x in ((1, x1), (2, x2)) if np.abs(x).max() > 0]
+    sol = np.zeros(3)
+    sol[cols] = np.linalg.lstsq(A[:, cols], y, rcond=None)[0]
+    c0, e, m = sol
+    st = pd.Series(-e * x1, index=t.index); mono = pd.Series(-m * x2, index=t.index)
+    return t["custo_compra"] - st - mono, st, mono
+
+
+def montar_dre(tot: pd.DataFrame, fator: float = 1.0, par: pd.DataFrame | None = None) -> pd.DataFrame:
+    """DRE contábil + composição do CMV (reconciliação) + apuração fiscal (memória). par = parâmetros por ano (fator do ICMS e
+    PIS/COFINS vigente) para abrir o custo de compra nos tributos embutidos que saem com a reforma."""
     t = tot.set_index("ano")
+    c0, st_fora, mono_fora = embutidos_por_ano(t, par)
     linhas = [
         ("1. DRE (visão contábil)", None), ("Receita bruta de vendas", t["receita_bruta"]), ("(−) ICMS sobre vendas", -t["icms_debito"]),
         ("(−) PIS/COFINS sobre vendas", -t["pis_cofins_debito"]), ("(−) IPI sobre vendas", -t["ipi_debito"]), ("(−) CBS sobre vendas", -t["cbs_debito"]),
@@ -596,6 +617,9 @@ def montar_dre(tot: pd.DataFrame, fator: float = 1.0) -> pd.DataFrame:
         ("ROB pós-reforma (receita bruta sem CBS/IBS)", t["receita_bruta"] - t["cbs_debito"] - t["ibs_debito"]),
         ("Margem bruta (% ROB pós-reforma)", t["lucro_bruto"] / (t["receita_bruta"] - t["cbs_debito"] - t["ibs_debito"])),
         ("2. Composição do CMV (reconciliação)", None), ("Custo de compra líquido (sem os tributos embutidos que acabam)", t["custo_compra"]),
+        ("   Custo de compra antes da reforma (com ICMS-ST e PIS/COFINS monofásico embutidos)", c0),
+        ("   (−) ICMS-ST embutido que sai do custo (× (1 − fator do ICMS): 10% ao ano de 2029 a 2032, todo em 2033)", st_fora),
+        ("   (−) PIS/COFINS monofásico que sai do custo (a partir de 2027)", mono_fora),
         ("(+) ICMS + PIS/COFINS recuperáveis", t["icms_credito"] + t["pis_cofins_credito"]), ("(+) CBS + IBS recuperáveis", t["cbs_credito"] + t["ibs_credito"]),
         ("(+) IPI + Imposto Seletivo – não recuperáveis", t["ipi_custo"] + t["imposto_seletivo"]),
         ("(=) Valor bruto das compras", t["custo_compra"] + t["icms_credito"] + t["pis_cofins_credito"] + t["cbs_credito"] + t["ibs_credito"] + t["ipi_custo"] + t["imposto_seletivo"]),
