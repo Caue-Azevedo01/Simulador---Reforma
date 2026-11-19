@@ -420,12 +420,12 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
     ARV = DC == "arv_grupo"
     rotc = lambda c, desc, n: (curto(c, n + 6) if not str(desc or "").strip() else f"{c} – {curto(desc, n)}")
     # efeitos da ponte com a alíquota aberta por motivo (fim do PIS/COFINS, CBS, IBS) e o ajuste da ROB pós-reforma
-    CAB_EF = ["PIS/COF", "CBS", "IBS", "IPI", "IS", "ICMS/out.", "ROB"]
-    efs = lambda r, cs=1: [sg(r["ef_pis_cofins_pp"], cs)[:-1], sg(r["ef_cbs_pp"], cs)[:-1], sg(r["ef_ibs_pp"], cs)[:-1],
+    CAB_EF = ["PIS/COF", "Monof.", "CBS", "IBS", "IPI", "IS", "ICMS/out.", "ROB"]
+    efs = lambda r, cs=1: [sg(r["ef_pis_cofins_pp"], cs)[:-1], sg(r.get("ef_mono_pp", 0.0), cs)[:-1], sg(r["ef_cbs_pp"], cs)[:-1], sg(r["ef_ibs_pp"], cs)[:-1],
                            sg(r["ef_ipi_pp"], cs)[:-1], sg(r["ef_is_pp"], cs)[:-1], sg(r["ef_icms_pp"] + r["ef_outros_pp"], cs)[:-1],
                            sg(r["ef_rob_pp"], cs)[:-1]]
-    LEG_EF = ("PIS/COF = fim do PIS/COFINS; CBS e IBS = alíquota sobre a venda conforme o cClassTrib (padrão, redução de 60% ou zero); "
-              "IPI = fim do IPI; IS = Imposto Seletivo sem crédito; ICMS/out. = transição do ICMS (zero em 2027; extinto em 2033); "
+    LEG_EF = ("PIS/COF = fim do PIS/COFINS na venda; Monof. = PIS/COFINS monofásico que sai do custo de compra; CBS e IBS = alíquota sobre a venda conforme o cClassTrib (padrão, redução de 60% ou zero); "
+              "IPI = fim do IPI; IS = Imposto Seletivo sem crédito; ICMS/out. = transição do ICMS (zero em 2027; extinto em 2033), com o ICMS-ST que sai do custo; "
               "ROB = margem medida sobre a receita bruta sem CBS/IBS (por fora). Efeitos em p.p.; somam a variação da margem.")
     cor_pp = lambda v: RED if v.startswith(("−", "Aumento")) else (GREEN if v.startswith(("+", "Redução")) else None)
     escala = lambda ws, tot: [w_ * tot / sum(ws) for w_ in ws]
@@ -696,6 +696,7 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
     rs_ = lambda v: (("+" if v > 0 else "") + mi(v)) if abs(v) >= 0.05e6 else "–"
     ponte_lin = [[f"Margem bruta {a0}", "", pp(pg["margem_0"], 2)],
                  ["Troca de alíquota sobre a venda (sai PIS/COFINS, entra CBS/IBS)", rs_(pg["ef_aliquota"]), sg(pg["ef_aliquota_pp"], 2)[:-1] + " p.p."],
+                 ["PIS/COFINS monofásico que sai do custo de compra", rs_(pg.get("ef_mono", 0.0)), sg(pg.get("ef_mono_pp", 0.0), 2)[:-1] + " p.p."],
                  ["Fim do IPI no custo de compra", rs_(pg["ef_ipi"]), sg(pg["ef_ipi_pp"], 2)[:-1] + " p.p."],
                  ["Imposto Seletivo sem crédito" + (f" (dos quais {mi(-imp_F)} pelo fator 1,45 dos importados)" if imp_F else ""),
                   rs_(pg["ef_is"]), sg(pg["ef_is_pp"], 2)[:-1] + " p.p."]]

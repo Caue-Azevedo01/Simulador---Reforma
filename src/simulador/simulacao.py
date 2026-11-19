@@ -29,7 +29,7 @@ from .custo import calcular_custos
 
 SOMAS = ["receita_bruta", "icms_debito", "pis_cofins_debito", "ipi_debito", "cbs_debito", "ibs_debito", "receita_liquida", "custo_compra", "ipi_custo",
          "imposto_seletivo", "cmv", "icms_credito", "pis_cofins_credito", "cbs_credito", "ibs_credito", "tributo_recolher", "lucro_bruto",
-         "receita_req_preco", "receita_req_margem", "cbs_ibs_teste", "is_importado"]
+         "receita_req_preco", "receita_req_margem", "cbs_ibs_teste", "is_importado", "mono_fora", "st_fora"]
 ORIGEM_ESTRANGEIRA = ("1", "2", "6", "7")         # 1º dígito do CST do ICMS: mercadoria estrangeira (importação direta ou no mercado interno)
 TRATAMENTO_IS = "Imposto Seletivo"
 
@@ -304,6 +304,7 @@ def calcular_ano(b: pd.DataFrame, p: pd.Series) -> dict[str, np.ndarray]:
     return dict(receita_bruta=rb, icms_debito=icmsd, pis_cofins_debito=pcd, ipi_debito=ipis, cbs_debito=cbsd, ibs_debito=ibsd, receita_liquida=V,
                 custo_compra=custo, ipi_custo=ipic, imposto_seletivo=isv, cmv=cmv, icms_credito=icc, pis_cofins_credito=pcc, cbs_credito=cbsc,
                 ibs_credito=ibsc, tributo_recolher=rec, lucro_bruto=lb, receita_req_preco=rb_req, receita_req_margem=rb_marg,
+                mono_fora=mono * (1 - pc), st_fora=emb * (1 - f),
                 cbs_ibs_teste=(p["cbs"] + p["ibs"]) * (1 - red) * teste * V, is_importado=isimp * np.ones_like(rb), aliq_cbs=ac, aliq_ibs=ai)
 
 

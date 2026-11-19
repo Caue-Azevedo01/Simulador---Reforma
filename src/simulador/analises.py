@@ -5,9 +5,10 @@ Margem bruta = lucro bruto ÷ ROB pós-reforma (receita bruta sem a CBS e o IBS,
 
   ΔLucro bruto = − ΔPIS/COFINS débito        -> fim do PIS/COFINS
                  − CBS débito, − IBS débito   -> entrada da CBS e do IBS sobre a venda (alíquota por tratamento do cClassTrib)
+                 + ΔPIS/COFINS monofásico     -> o PIS/COFINS concentrado na indústria sai do custo de compra (a partir de 2027)
                  − ΔIPI (venda e custo)       -> fim do IPI (exceto janeiro/2027 nos produtos do IS)
                  − ΔImposto Seletivo          -> IS sem crédito no custo
-                 − ΔICMS débito               -> transição do ICMS (zero em 2027; extinto em 2033)
+                 − ΔICMS débito + ΔICMS-ST    -> transição do ICMS (zero em 2027; extinto em 2033), com o ICMS-ST que sai do custo
                  + outros (resíduo; ~0)
 Em p.p.: cada efeito ÷ ROB do ano-base; mais o ajuste da ROB (a margem do ano final é medida sobre uma ROB menor, sem CBS/IBS):
   efeito ROB = LB₁ ÷ ROB₁ − LB₁ ÷ ROB₀.   A soma dos efeitos é exatamente a variação da margem.
@@ -17,7 +18,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-EFEITOS = [("ef_pis_cofins", "Fim do PIS/COFINS"), ("ef_cbs", "CBS"), ("ef_ibs", "IBS"), ("ef_ipi", "Fim do IPI"),
+EFEITOS = [("ef_pis_cofins", "Fim do PIS/COFINS"), ("ef_mono", "PIS/COFINS monofásico fora do custo"), ("ef_cbs", "CBS"), ("ef_ibs", "IBS"), ("ef_ipi", "Fim do IPI"),
            ("ef_is", "Imposto Seletivo"), ("ef_icms", "ICMS"), ("ef_rob", "ROB sem CBS/IBS"), ("ef_outros", "Outros")]
 EFEITOS_RS = [(c, r) for c, r in EFEITOS if c != "ef_rob"]       # o ajuste da ROB só existe em p.p.
 
@@ -54,7 +55,8 @@ def ponte_margem(agg: pd.DataFrame, dim: str, a0: int, a1: int) -> pd.DataFrame:
     out["ef_aliquota"] = out["ef_pis_cofins"] + out["ef_cbs"] + out["ef_ibs"]
     out["ef_ipi"] = -(v(b1, "ipi_debito") - v(b0, "ipi_debito")) - (v(b1, "ipi_custo") - v(b0, "ipi_custo"))
     out["ef_is"] = -(v(b1, "imposto_seletivo") - v(b0, "imposto_seletivo"))
-    out["ef_icms"] = -(v(b1, "icms_debito") - v(b0, "icms_debito"))
+    out["ef_mono"] = v(b1, "mono_fora") - v(b0, "mono_fora")
+    out["ef_icms"] = -(v(b1, "icms_debito") - v(b0, "icms_debito")) + (v(b1, "st_fora") - v(b0, "st_fora"))
     out["ef_rob"] = 0.0
     out["variacao_lucro"] = out["lucro_bruto_1"] - out["lucro_bruto_0"]
     out["ef_outros"] = out["variacao_lucro"] - out[[c for c, _ in EFEITOS_RS if c != "ef_outros"]].sum(axis=1)
