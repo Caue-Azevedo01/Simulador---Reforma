@@ -15,10 +15,11 @@ import xlsxwriter
 from xlsxwriter.utility import xl_col_to_name, xl_rowcol_to_cell
 
 from . import banco
-from .config import Configuracao
-from .despesas import (A_IDENTIFICAR, GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, PC_CHEIO, resumo_vinculo, salvar_revisao,
-                       tratamentos, vinculo)
-from .dre_consolidada import CENARIOS, GRUPO_DEPREC, NAO_OPER, modulo1_anos, montar_tudo, parametros_ano
+from .config import Configuracao, _csv
+from .despesas import (A_IDENTIFICAR, GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, PC_CHEIO, chave_ligada, resumo_vinculo,
+                       salvar_revisao, tratamentos, vinculo)
+from .dre_consolidada import (CENARIOS, GRUPO_DEPREC, NAO_OPER, aliquotas_especificas, combustiveis, mix_credito, modulo1_anos, montar_tudo,
+                              parametros_ano)
 
 NAVY, GOLD = "#002366", "#E59A19"
 ABA_VINCULO = "Vínculo de contas"
@@ -26,6 +27,11 @@ COL_TRAT_REV, COL_GRUPO_REV = "Tratamento revisado", "Grupo DRE revisado"
 ABA_DRE = {"A": "DRE – RB estática"}
 ABA_PAR, ABA_OP, ABA_AP, ABA_IND = "Parâmetros", "Operação (módulo 1)", "Apuração IBS-CBS", "Indicadores"
 ABA_CD, ABA_CR, ABA_CO = "Cálculo – despesas", "Cálculo – outras receitas", "Cálculo – demais contas"
+ABA_PREM = "Premissas a confirmar"
+CHAVES_MODULO2 = ("servicos_financeiros_aliquota", "combustivel_ad_rem", "ibs_combustivel_fator", "tema69_pis_cofins_sem_icms", "imunidade_midia",
+                  "reducao_restaurante_hotelaria", "reducao_profissional", "tarifa_bancaria_separada", "frete_venda_credito_hoje", "brinde_debito",
+                  "estorno_credito_doacoes", "verbas_por_natureza", "estorno_credito_perdas", "estorno_icms_perdas_hoje", "convencao_saude",
+                  "parcela_empresa_saude", "convencao_educacao", "fracao_simples_ativa", "renovacao_imobilizado_ano")
 
 
 def _fmt(wb):
@@ -116,8 +122,9 @@ def _f(ws, lin, col, formula, fmt, valor):
 
 
 # ------------------------------------------------------------------ abas
-def _aba_parametros(wb, fmt, cfg, anos, a0) -> dict:
+def _aba_parametros(wb, fmt, cfg, anos, a0, m1=None) -> dict:
     ws = wb.get_worksheet_by_name(ABA_PAR)
+    _, mix0 = mix_credito(m1, cfg, anos)
     ws.write(0, 0, "Parâmetros do cálculo – alíquotas por ano e tratamento de cada tipo de conta", fmt["tit"])
     ws.write(1, 0, "Células amarelas são entradas: alterar aqui recalcula todo o arquivo (cálculo por conta, DRE, apuração e indicadores).", fmt["sub"])
     from . import oficial
@@ -129,36 +136,113 @@ def _aba_parametros(wb, fmt, cfg, anos, a0) -> dict:
     ws.write(4, 0, "PIS/COFINS cheio (não cumulativo)"); ws.write_number(4, 1, PC_CHEIO, fmt["inp"]); wb.define_name("PC_CHEIO", f"='{ABA_PAR}'!$B$5")
     ws.write(4, 3, "Renovação do imobilizado por ano (depreciação)"); ws.write_number(4, 4, cfg.gerais_num("renovacao_imobilizado_ano", 0.1), fmt["inp"])
     wb.define_name("RENOV", f"='{ABA_PAR}'!$E$5")
-    ws.write(7, 0, "Alíquotas por ano (config/parametros_anos.csv)", fmt["sec"])
-    pa = parametros_ano(cfg, anos)
+    ws.write(5, 0, "Mix de crédito de ICMS das compras no ano-base (módulo 1: ICMS ÷ CMV)"); ws.write_number(5, 1, mix0, fmt["inp"])
+    wb.define_name("MIX_ICMS0", f"='{ABA_PAR}'!$B$6")
+    ws.write(5, 3, "Estorno de ICMS nas perdas já no valor contábil (1 = sim)")
+    ws.write_number(5, 4, cfg.gerais_num("estorno_icms_perdas_hoje", 1.0), fmt["inp"])
+    wb.define_name("E_ICMS_PERDAS", f"='{ABA_PAR}'!$E$6")
+    ws.write(5, 6, "IBS dos combustíveis (fração do IBS do ano)"); ws.write_number(5, 7, cfg.gerais_num("ibs_combustivel_fator", 1.0), fmt["inp"])
+    wb.define_name("IBS_COMB_FATOR", f"='{ABA_PAR}'!$H$6")
+    ws.write(7, 0, "Alíquotas por ano (config/parametros_anos.csv) e mix de crédito das compras (módulo 1: CBS + IBS ÷ CMV)", fmt["sec"])
+    pa = parametros_ano(cfg, anos, m1)
+    ibs = cfg.parametros_anos().set_index("ano")["ibs"].reindex(anos)
     l0 = 8
-    for j, c in enumerate(["Ano", "CBS + IBS", "PIS/COFINS vigente (1 = sim)", "Fator do ICMS", "Ano de teste compensável (1 = sim)"]):
+    for j, c in enumerate(["Ano", "CBS + IBS", "PIS/COFINS vigente (1 = sim)", "Fator do ICMS", "Ano de teste compensável (1 = sim)",
+                           "Mix de crédito de IBS/CBS das compras (estorno)", "IBS do ano"]):
         ws.write(l0, j, c, fmt["hd"])
     for i, a in enumerate(anos, l0 + 1):
         ws.write_number(i, 0, a, fmt["int"])
         ws.write_number(i, 1, pa.at[a, "cbs_ibs"], fmt["inp"]); ws.write_number(i, 2, pa.at[a, "pis_cofins_vigente"], fmt["inp"])
         ws.write_number(i, 3, pa.at[a, "fator_icms"], fmt["inp"]); ws.write_number(i, 4, pa.at[a, "teste"], fmt["inp"])
+        ws.write_number(i, 5, pa.at[a, "mix_credito"], fmt["inp"]); ws.write_number(i, 6, float(ibs[a]), fmt["inp"])
     l1 = l0 + len(anos)
-    for nome, col in (("P_ANO", 0), ("P_CBSIBS", 1), ("P_PCV", 2), ("P_FICMS", 3), ("P_TESTE", 4)):
+    for nome, col in (("P_ANO", 0), ("P_CBSIBS", 1), ("P_PCV", 2), ("P_FICMS", 3), ("P_TESTE", 4), ("P_MIX", 5), ("P_IBS", 6)):
         wb.define_name(nome, "=" + _colref(ABA_PAR, col, l0 + 1, l1))
     t0 = l1 + 3
-    ws.write(t0 - 1, 0, "Tratamentos (config/despesas_tratamentos.csv)", fmt["sec"])
+    ws.write(t0 - 1, 0, "Tratamentos (config/despesas_tratamentos.csv) – já com as chaves de config/parametros_gerais.csv aplicadas "
+                        "(aba Premissas a confirmar)", fmt["sec"])
     trat = tratamentos(cfg).reset_index()
-    cab = ["Tratamento", "Tipo", "Creditável (IBS/CBS)", "Crédito PIS/COFINS hoje", "PIS/COFINS embutido", "ISS/ICMS embutido",
-           "Redução de alíquota", "Grupo padrão", "", "Descrição", "Base legal"]
+    cab = ["Tratamento", "Tipo", "Creditável (tabela)", "Fração do Simples", "Condição (convenção × parcela)", "Creditável efetivo",
+           "Crédito PIS/COFINS hoje", "PIS/COFINS embutido (tabela)", "ICMS fora da base do PIS/COFINS (Tema 69)", "ISS/ICMS embutido",
+           "PIS/COFINS embutido efetivo", "Base do crédito de PIS/COFINS (1 − ICMS)", "Redução de alíquota", "Estorno do crédito (1 = sim)",
+           "Estorno de ICMS hoje (1 = sim)", "Grupo padrão", "Situação", "Descrição", "Base legal"]
     for j, c in enumerate(cab):
-        if c:
-            ws.write(t0, j, c, fmt["hd"])
+        ws.write(t0, j, c, fmt["hd"])
+    ws.set_row(t0, 45)
     for i, r in enumerate(trat.itertuples(), t0 + 1):
+        n = i + 1
         ws.write(i, 0, r.tratamento); ws.write(i, 1, r.tipo)
-        for j, v in enumerate((r.creditavel, r.credito_pc_atual, r.pc_embutido, r.iss_icms_embutido, r.reducao), 2):
+        for j, v in ((2, r.creditavel_tabela), (3, r.fracao_simples), (4, r.condicao), (6, r.credito_pc_atual), (7, r.pc_embutido_tabela),
+                     (8, r.icms_na_base_pc), (9, r.iss_icms_embutido), (12, r.reducao), (13, r.estorno_mix), (14, r.estorno_icms_hoje)):
             ws.write_number(i, j, float(v), fmt["inp"])
-        ws.write(i, 7, r.grupo_padrao); ws.write(i, 9, r.descricao); ws.write(i, 10, r.base_legal)
+        _f(ws, i, 5, f"=C{n}*D{n}*E{n}", fmt["pct"], r.creditavel)
+        _f(ws, i, 10, f"=H{n}*(1-I{n}*J{n})", fmt["pct2"], r.pc_embutido)
+        _f(ws, i, 11, f"=1-I{n}*J{n}", fmt["pct"], r.base_cred_pc)
+        ws.write(i, 15, r.grupo_padrao); ws.write(i, 16, r.situacao); ws.write(i, 17, r.descricao); ws.write(i, 18, r.base_legal)
     t1 = t0 + len(trat)
-    for nome, col in (("T_NOME", 0), ("T_CRED", 2), ("T_CPA", 3), ("T_PCE", 4), ("T_II", 5), ("T_RED", 6)):
+    for nome, col in (("T_NOME", 0), ("T_CRED", 5), ("T_CPA", 6), ("T_PCE", 10), ("T_II", 9), ("T_RED", 12), ("T_BCP", 11), ("T_EST", 13),
+                      ("T_EICMS", 14)):
         wb.define_name(nome, "=" + _colref(ABA_PAR, col, t0 + 1, t1))
+    # combustíveis ad rem e alíquotas específicas (k no lugar de (CBS + IBS) × (1 − redução))
+    c0 = t1 + 3
+    ws.write(c0 - 1, 0, "Combustíveis no monofásico ad rem (config/combustiveis_ad_rem.csv – Portaria MF 3.074/2026)", fmt["sec"])
+    for j, c in enumerate(["Tratamento", "Combustível", "Unidade", "CBS (R$ por unidade)", "Preço médio por unidade (R$)",
+                           "CBS equivalente (% do preço)", "", "Fonte"]):
+        if c:
+            ws.write(c0, j, c, fmt["hd"])
+    cb = combustiveis(cfg)
+    lin_comb = {}
+    for i, r in enumerate(cb.itertuples(), c0 + 1):
+        n = i + 1; lin_comb[r.tratamento] = n
+        ws.write(i, 0, r.tratamento); ws.write(i, 1, r.combustivel); ws.write(i, 2, r.unidade)
+        ws.write_number(i, 3, r.cbs_rs_unidade, fmt["inp"]); ws.write_number(i, 4, r.preco_medio_unidade, fmt["inp"])
+        _f(ws, i, 5, f"=IF(E{n}=0,0,D{n}/E{n})", fmt["pct2"], r.cbs_rs_unidade / r.preco_medio_unidade if r.preco_medio_unidade else 0.0)
+        ws.write(i, 7, r.fonte)
+    e0 = c0 + len(cb) + 3
+    ws.write(e0 - 1, 0, "Alíquotas específicas por tratamento e ano (config/aliquotas_especificas.csv e combustíveis ad rem) – só nos anos com IBS/CBS",
+             fmt["sec"])
+    for j, c in enumerate(["Tratamento", "Ano", "Alíquota efetiva (k)", "Origem"]):
+        ws.write(e0, j, c, fmt["hd"])
+    esp = aliquotas_especificas(cfg, anos)
+    if esp.empty:
+        esp = pd.DataFrame([dict(tratamento="—", ano=0, aliquota=0.0, origem="sem alíquota específica")])
+    ad_rem = set(cb["tratamento"]) if chave_ligada(cfg, "combustivel_ad_rem") else set()
+    for i, r in enumerate(esp.itertuples(), e0 + 1):
+        n = i + 1
+        ws.write(i, 0, r.tratamento); ws.write_number(i, 1, r.ano, fmt["int"])
+        if r.tratamento in ad_rem and r.tratamento in lin_comb:
+            _f(ws, i, 2, f"=$F${lin_comb[r.tratamento]}+INDEX(P_IBS,MATCH(B{n},P_ANO,0))*IBS_COMB_FATOR", fmt["pct2"], r.aliquota)
+        else:
+            ws.write_number(i, 2, r.aliquota, fmt["inp"])
+        ws.write(i, 3, str(r.origem))
+    e1 = e0 + len(esp)
+    for nome, col in (("AE_TRAT", 0), ("AE_ANO", 1), ("AE_ALIQ", 2)):
+        wb.define_name(nome, "=" + _colref(ABA_PAR, col, e0 + 1, e1))
+    ws.set_column(0, 0, 30); ws.set_column(1, 14, 14); ws.set_column(15, 16, 26); ws.set_column(17, 18, 60)
     ws.freeze_panes(1, 1)
     return {}
+
+
+def _aba_premissas(wb, fmt, cfg):
+    """Chaves do módulo 2 (config/parametros_gerais.csv): valor, se está a confirmar e o que faz."""
+    ws = wb.get_worksheet_by_name(ABA_PREM)
+    ws.write(0, 0, "Premissas do tratamento das despesas (LC 214/2025 com a LC 227/2026) – chaves e pontos a confirmar", fmt["tit"])
+    ws.write(1, 0, "Cada ajuste tem uma chave em config/parametros_gerais.csv (1 = ligado, 0 = desligado: o tratamento calcula como o alternativo). "
+                   "Os marcados “A confirmar” entram com a premissa da planilha docs/tratamentos_despesas_LC214.xlsx.", fmt["sub"])
+    g = _csv("parametros_gerais.csv", cfg.pasta)
+    g = g[g["parametro"].isin(CHAVES_MODULO2)]
+    tab = pd.DataFrame({"Chave": g["parametro"], "Valor": g["valor"].map(lambda v: float(str(v).replace(",", ".") or 0)),
+                        "Status": g["descricao"].map(lambda d: "A confirmar" if "a confirmar" in d.lower() else "Premissa da planilha"),
+                        "O que faz": g["descricao"]})
+    _tabela(ws, tab, 3, fmt, {"Valor": "mult"}, {"Chave": 32, "Valor": 9, "Status": 20, "O que faz": 150})
+    t = tratamentos(cfg).reset_index()
+    t = t[(t["liga"] != "") | (t["condicao_credito"] != "") | (t["estorno_mix"] > 0)]
+    lin = 3 + len(tab) + 3
+    ws.write(lin - 1, 0, "Tratamentos ligados a uma chave", fmt["sec"])
+    tab2 = pd.DataFrame({"Tratamento": t["tratamento"], "Chave": t["liga"].where(t["liga"] != "", t["condicao_credito"]),
+                         "Alternativo (chave desligada)": t["alternativo"], "Situação": t["situacao"].replace("", "ligado"), "Base legal": t["base_legal"]})
+    _tabela(ws, tab2, lin, fmt)
+    ws.freeze_panes(4, 1)
 
 
 _LOOK_T = lambda col, nome: f"INDEX({nome},MATCH(${col}{{n}},T_NOME,0))"
@@ -178,14 +262,16 @@ def _aba_calc_despesas(wb, fmt, calc, a0) -> tuple[int, int]:
     ws.write(0, 0, "Cálculo por conta e ano – despesas (o fornecedor mantém o preço líquido de tributos; o IBS/CBS cobrado gera crédito "
                    "conforme o tratamento)", fmt["tit"])
     ws.write(1, 0, "Custo no ano = despesa + (pago no ano + IBS/CBS cobrado − crédito de IBS/CBS − crédito de PIS/COFINS do ano − despesa) × "
-                   "fração renovada (1, exceto depreciação: 10% ao ano a partir de 2027). Pago no ano = preço líquido ÷ (1 − PIS/COFINS embutido × "
+                   "fração renovada (1, exceto depreciação: 10% ao ano a partir de 2027) + estorno (doação: despesa × mix de crédito das compras). Pago no ano = preço líquido ÷ (1 − PIS/COFINS embutido × "
                    "vigente − ISS/ICMS embutido × fator do ICMS). Em laranja, as colunas calculadas.", fmt["sub"])
     cab = ["Conta", "Descrição", "Grupo da DRE", "Tratamento", "Ano", f"Valor contábil {a0} (DRE)", "Creditável", "Crédito PIS/COFINS hoje",
            "PIS/COFINS embutido", "ISS/ICMS embutido", "Redução", "CBS + IBS do ano", "PIS/COFINS vigente", "Fator do ICMS", "Teste (1 = sim)",
            "k = alíquota efetiva", "Despesa (positiva)", "G0 = 1 ÷ (1 − 9,25% × créd. hoje)", "Pago hoje (bruto)", "Crédito PIS/COFINS hoje",
            "Preço líquido do fornecedor", "Pago no ano", "IBS/CBS cobrado", "Crédito de IBS/CBS", "Crédito PIS/COFINS no ano", "Custo no ano",
-           "Valor no ano (DRE)", "Efeito no resultado", "Fração renovada (depreciação)", "Crédito de IBS/CBS apropriado"]
-    _cabecalho_calculo(ws, fmt, cab, [13, 34, 24, 20, 6, 15] + [10] * 10 + [14] * 14)
+           "Valor no ano (DRE)", "Efeito no resultado", "Fração renovada (depreciação)", "Crédito de IBS/CBS apropriado",
+           "Base do crédito de PIS/COFINS (Tema 69)", "Estorno do crédito (1 = sim)", "Estorno de ICMS hoje (1 = sim)", "Mix de crédito IBS/CBS do ano",
+           "Estorno de crédito (custo)", "Estorno – IBS/CBS", "Estorno – variação do ICMS"]
+    _cabecalho_calculo(ws, fmt, cab, [13, 34, 24, 20, 6, 15] + [10] * 10 + [14] * 21)
     x = calc[calc["tipo"] == "despesa"].reset_index(drop=True)
     for i, r in enumerate(x.itertuples(), 4):
         n = i + 1
@@ -195,15 +281,19 @@ def _aba_calc_despesas(wb, fmt, calc, a0) -> tuple[int, int]:
              (8, _LOOK_T("D", "T_PCE"), r.pc_embutido, "pct2"), (9, _LOOK_T("D", "T_II"), r.iss_icms_embutido, "pct2"),
              (10, _LOOK_T("D", "T_RED"), r.reducao, "pct"), (11, _LOOK_P("E", "P_CBSIBS"), r.cbs_ibs, "pct2"),
              (12, _LOOK_P("E", "P_PCV"), r.pis_cofins_vigente, "int"), (13, _LOOK_P("E", "P_FICMS"), r.fator_icms, "pct"),
-             (14, _LOOK_P("E", "P_TESTE"), r.teste, "int"), (15, "IF(O{n}=1,0,L{n}*(1-K{n}))", r.k, "pct2"),
-             (16, "-F{n}", -r.valor, "rs"), (17, "1/(1-PC_CHEIO*H{n})", r.g0, "mult"), (18, "Q{n}*R{n}", r.pago_hoje, "rs"),
-             (19, "S{n}*PC_CHEIO*H{n}", r.cred_pc_hoje, "rs"), (20, "S{n}*(1-I{n}-J{n})", r.preco_liquido, "rs"),
+             (14, _LOOK_P("E", "P_TESTE"), r.teste, "int"), (15, "IF(O{n}=1,0,IF(COUNTIFS(AE_TRAT,D{n},AE_ANO,E{n})>0,SUMIFS(AE_ALIQ,AE_TRAT,D{n},AE_ANO,E{n}),L{n}*(1-K{n})))", r.k, "pct2"),
+             (16, "-F{n}", -r.valor, "rs"), (17, "1/(1-PC_CHEIO*H{n}*AE{n})", r.g0, "mult"), (18, "Q{n}*R{n}", r.pago_hoje, "rs"),
+             (19, "S{n}*PC_CHEIO*H{n}*AE{n}", r.cred_pc_hoje, "rs"), (20, "S{n}*(1-I{n}-J{n})", r.preco_liquido, "rs"),
              (21, "U{n}/(1-I{n}*M{n}-J{n}*N{n})", r.pago_ano, "rs"), (22, "P{n}*V{n}*(1-J{n}*N{n})", r.ibs_cbs_cobrado_pleno, "rs"),
-             (23, "G{n}*W{n}", r.cred_ibs_cbs_pleno, "rs"), (24, "PC_CHEIO*H{n}*M{n}*V{n}", r.cred_pc_ano, "rs"),
-             (25, "Q{n}+(V{n}+W{n}-X{n}-Y{n}-Q{n})*AC{n}", r.custo_ano, "rs"), (26, "-Z{n}", r.valor_A, "rs"),
+             (23, "G{n}*W{n}", r.cred_ibs_cbs_pleno, "rs"), (24, "PC_CHEIO*H{n}*M{n}*V{n}*AE{n}", r.cred_pc_ano, "rs"),
+             (25, "Q{n}+(V{n}+W{n}-X{n}-Y{n}-Q{n})*AC{n}+AI{n}", r.custo_ano, "rs"), (26, "-Z{n}", r.valor_A, "rs"),
              (27, "AA{n}-F{n}", r.efeito_A, "rs"),
              (28, 'IF(OR(D{n}="deprec_bens",D{n}="deprec_benfeitorias",D{n}="deprec_software"),MIN(MAX(E{n}-2026,0)*RENOV,1),1)', r.frac, "pct"),
-             (29, "X{n}*AC{n}", r.cred_ibs_cbs, "rs")]
+             (29, "X{n}*AC{n}", r.cred_ibs_cbs, "rs"),
+             (30, _LOOK_T("D", "T_BCP"), r.base_cred_pc, "pct"), (31, _LOOK_T("D", "T_EST"), r.estorno_mix, "int"),
+             (32, _LOOK_T("D", "T_EICMS"), r.estorno_icms_hoje, "int"), (33, _LOOK_P("E", "P_MIX"), r.mix_credito, "pct2"),
+             (34, "AJ{n}+AK{n}", r.estorno, "rs"), (35, "Q{n}*AF{n}*AH{n}", r.estorno_ibs_cbs, "rs"),
+             (36, "-Q{n}*AF{n}*AG{n}*MIX_ICMS0*(1-N{n})", r.estorno_icms_var, "rs")]
         for j, f_, v, fm in F:
             _f(ws, i, j, "=" + f_.format(n=n), fmt[fm], v)
     if len(x):
@@ -219,8 +309,8 @@ def _aba_calc_receitas(wb, fmt, calc, a0) -> tuple[int, int]:
     cab = ["Conta", "Descrição", "Grupo da DRE", "Tratamento", "Ano", f"Valor contábil {a0} (receita)", "Creditável", "Crédito PIS/COFINS hoje",
            "PIS/COFINS embutido", "ISS embutido", "Redução", "CBS + IBS do ano", "PIS/COFINS vigente", "Fator do ICMS/ISS", "Teste (1 = sim)",
            "k = alíquota efetiva", f"Líquido no ano-base", "Base sem IBS/CBS", "Débito de IBS/CBS", "Líquido no ano",
-           "Valor no ano (DRE)"]
-    _cabecalho_calculo(ws, fmt, cab, [13, 34, 24, 20, 6, 15] + [10] * 10 + [14] * 5)
+           "Valor no ano (DRE)", "Estorno do crédito (1 = sim)", "Mix de crédito IBS/CBS do ano", "Redução do crédito das compras (verba-desconto)"]
+    _cabecalho_calculo(ws, fmt, cab, [13, 34, 24, 20, 6, 15] + [10] * 10 + [14] * 8)
     x = calc[calc["tipo"] == "receita"].reset_index(drop=True)
     for i, r in enumerate(x.itertuples(), 4):
         n = i + 1
@@ -230,10 +320,11 @@ def _aba_calc_receitas(wb, fmt, calc, a0) -> tuple[int, int]:
              (8, _LOOK_T("D", "T_PCE"), r.pc_embutido, "pct2"), (9, _LOOK_T("D", "T_II"), r.iss_icms_embutido, "pct2"),
              (10, _LOOK_T("D", "T_RED"), r.reducao, "pct"), (11, _LOOK_P("E", "P_CBSIBS"), r.cbs_ibs, "pct2"),
              (12, _LOOK_P("E", "P_PCV"), r.pis_cofins_vigente, "int"), (13, _LOOK_P("E", "P_FICMS"), r.fator_icms, "pct"),
-             (14, _LOOK_P("E", "P_TESTE"), r.teste, "int"), (15, "IF(O{n}=1,0,L{n}*(1-K{n}))", r.k, "pct2"),
+             (14, _LOOK_P("E", "P_TESTE"), r.teste, "int"), (15, "IF(O{n}=1,0,IF(COUNTIFS(AE_TRAT,D{n},AE_ANO,E{n})>0,SUMIFS(AE_ALIQ,AE_TRAT,D{n},AE_ANO,E{n}),L{n}*(1-K{n})))", r.k, "pct2"),
              (16, "F{n}*(1-I{n}-J{n})", r.liq_base, "rs"), (17, "F{n}/(1+P{n}*(1-J{n}*N{n}))", r.base_A, "rs"),
              (18, "P{n}*R{n}*(1-J{n}*N{n})", r.deb_A, "rs"), (19, "R{n}*(1-I{n}*M{n}-J{n}*N{n})", r.liq_A, "rs"),
-             (20, "F{n}+T{n}-Q{n}", r.valor_A, "rs")]
+             (20, "F{n}+T{n}-Q{n}-X{n}", r.valor_A, "rs"), (21, _LOOK_T("D", "T_EST"), r.estorno_mix, "int"),
+             (22, _LOOK_P("E", "P_MIX"), r.mix_credito, "pct2"), (23, "F{n}*V{n}*W{n}", r.estorno_receita, "rs")]
         for j, f_, v, fm in F:
             _f(ws, i, j, "=" + f_.format(n=n), fmt[fm], v)
     if len(x):
@@ -312,11 +403,14 @@ def _aba_operacao(wb, fmt, R, anos, a0) -> dict:
     val("s_cmv", "CMV (líquido de créditos)", None, m1["cmv"])
     val("s_cred_ic", "Créditos de CBS + IBS nas compras", None, m1["cbs_credito"] + m1["ibs_credito"])
     val("s_cred_at", "Créditos de ICMS + PIS/COFINS nas compras", None, m1["icms_credito"] + m1["pis_cofins_credito"])
+    val("s_cred_icms", "   dos quais: créditos de ICMS nas compras", None, m1["icms_credito"])
     sec(f"2 · Contas de operação da ECD de {a0} (aba Vínculo de contas: tratamento “operacao”)")
     for k, rot in (("c_rb", "Receita bruta de vendas (contábil)"), ("c_trib", "Tributos sobre vendas (contábil)"),
-                   ("c_dev", "Devoluções e cancelamentos (contábil)"), ("c_cmv", "CMV (contábil, com perdas e bonificações)")):
+                   ("c_dev", "Devoluções e cancelamentos (contábil)"), ("c_cmv", "CMV (contábil, com perdas e bonificações)"),
+                   ("c_perdas", "   das quais: perdas de estoque (base do estorno de crédito; 0 = estorno desligado)")):
         i = lin[0]; L[k] = i; ws.write(i, 0, rot)
-        ws.write_number(i, 1, {"c_rb": base["receita"], "c_trib": base["tributo"], "c_dev": base["devolucao"], "c_cmv": base["cmv"]}[k], fmt["rs"])
+        ws.write_number(i, 1, {"c_rb": base["receita"], "c_trib": base["tributo"], "c_dev": base["devolucao"], "c_cmv": base["cmv"],
+                               "c_perdas": base.get("perdas", 0.0)}[k], fmt["rs"])
         lin[0] += 1
     sec(f"3 · Fatores de variação (simulado do ano ÷ simulado de {a0})")
     frm("f_rb", "Receita bruta", lambda c: f"{C('s_rb', c)}/{C0('s_rb')}", fat["f_rb"], "mult")
@@ -333,7 +427,14 @@ def _aba_operacao(wb, fmt, R, anos, a0) -> dict:
         frm(p + "dev", "(−) Devoluções e cancelamentos", lambda c: f"{B_('c_dev')}*{C('f_rb', c)}", O["devolucao"])
         frm(p + "rl", "(=) Receita líquida de vendas", lambda c, p=p: f"SUM({C(p + 'rb', c)}:{C(p + 'dev', c)})", O["receita_liquida"], sub=True)
         frm(p + "cmv", "(−) CMV", lambda c: f"{B_('c_cmv')}*{C('f_cmv', c)}", O["cmv"])
-        frm(p + "lb", "(=) Lucro bruto", lambda c, p=p: f"{C(p + 'rl', c)}+{C(p + 'cmv', c)}", O["lucro_bruto"], sub=True)
+        ano_ = lambda c: f"{c}$4"
+        frm(p + "est_ic", "   Estorno de crédito de IBS/CBS sobre as perdas (perdas × mix do ano)",
+            lambda c: f"{B_('c_perdas')}*INDEX(P_MIX,MATCH({ano_(c)},P_ANO,0))", O["estorno_perdas_ibs_cbs"])
+        frm(p + "est_icms", "   Estorno de ICMS de hoje que cai com o ICMS (perdas × mix de ICMS do ano-base × (1 − fator do ICMS))",
+            lambda c: f"-{B_('c_perdas')}*E_ICMS_PERDAS*MIX_ICMS0*(1-INDEX(P_FICMS,MATCH({ano_(c)},P_ANO,0)))", O["estorno_perdas_icms_var"])
+        frm(p + "est", "(−) Estorno de crédito sobre perdas de estoque", lambda c, p=p: f"{C(p + 'est_ic', c)}+{C(p + 'est_icms', c)}",
+            O["estorno_perdas"])
+        frm(p + "lb", "(=) Lucro bruto", lambda c, p=p: f"{C(p + 'rl', c)}+{C(p + 'cmv', c)}+{C(p + 'est', c)}", O["lucro_bruto"], sub=True)
     sec("5 · Apuração da operação na escala contábil (débitos pela escala dos tributos; créditos pela escala do CMV)")
     frm("esc_deb", "Escala dos débitos = receita contábil ÷ receita simulada", lambda c: f"{B_('c_rb')}/{C0('s_rb')}",
         pd.Series(op["esc_deb"], index=anos), "mult")
@@ -363,7 +464,8 @@ def _aba_dre(wb, fmt, R, cen, anos, a0, L_op, faixas) -> dict:
         ws.write_number(h, j, a, fmt["hd"])
     ws.write(h, len(anos) + 1, "O que gera o impacto", fmt["hd"])
     p = cen.lower() + "_"
-    mapa_op = {"rb": "rb", "icms": "icms", "pc": "pc", "ipi": "ipi", "cbs": "cbs", "ibs": "ibs", "dev": "dev", "rl": "rl", "cmv": "cmv", "lb": "lb"}
+    mapa_op = {"rb": "rb", "icms": "icms", "pc": "pc", "ipi": "ipi", "cbs": "cbs", "ibs": "ibs", "dev": "dev", "rl": "rl", "cmv": "cmv", "est": "est",
+               "lb": "lb"}
     L = {}
     (d0, d1), (r0, r1), (o0, o1) = faixas["CD"], faixas["CR"], faixas["CO"]
     col_cr = 20 if cen == "A" else 24
@@ -454,14 +556,21 @@ def _aba_apuracao(wb, fmt, R, anos, a0, L_op, faixas) -> dict:
             -ap["cred_ibs_cbs_compras"])
         row("cred_d", "(−) Créditos de CBS + IBS sobre outras despesas",
             lambda c, j: f"-SUMIFS({_colref(ABA_CD, 29, d0, d1)},{_colref(ABA_CD, 4, d0, d1)},{cab(c)})", -ap["cred_ibs_cbs_despesas"])
-        row("ic", "(=) CBS + IBS a recolher", lambda c, j: f"SUM({c}{L['deb_v'] + 1}:{c}{L['cred_d'] + 1})", ap["ibs_cbs_recolher"], sub=True)
+        row("est_ic", "(+) Estorno de créditos de CBS + IBS (perdas de estoque, doações, verbas-desconto)",
+            lambda c, j: (f"-{_ref(ABA_OP, L_op['a_est_ic'], j + 1, abs_=False)}"
+                          f"+SUMIFS({_colref(ABA_CD, 35, d0, d1)},{_colref(ABA_CD, 4, d0, d1)},{cab(c)})"
+                          f"+SUMIFS({_colref(ABA_CR, 23, r0, r1)},{_colref(ABA_CR, 4, r0, r1)},{cab(c)})"), ap["estorno_ibs_cbs"])
+        row("ic", "(=) CBS + IBS a recolher", lambda c, j: f"SUM({c}{L['deb_v'] + 1}:{c}{L['est_ic'] + 1})", ap["ibs_cbs_recolher"], sub=True)
         row("deb_at", "Débitos de ICMS + PIS/COFINS sobre vendas", lambda c, j: _ref(ABA_OP, L_op["ap_deb_at"], j + 1, abs_=False) + fb(c, j),
             ap["deb_atual_vendas"])
         row("cred_at", "(−) Créditos de ICMS + PIS/COFINS nas compras", lambda c, j: "-" + _ref(ABA_OP, L_op["ap_cred_at"], j + 1, abs_=False),
             -ap["cred_atual_compras"])
         row("cred_pc", "(−) Créditos de PIS/COFINS sobre despesas (enquanto existir)",
             lambda c, j: f"-SUMIFS({_colref(ABA_CD, 24, d0, d1)},{_colref(ABA_CD, 4, d0, d1)},{cab(c)})", -ap["cred_pc_despesas_ano"])
-        row("at", "(=) ICMS + PIS/COFINS a recolher", lambda c, j: f"SUM({c}{L['deb_at'] + 1}:{c}{L['cred_pc'] + 1})", ap["atual_recolher"], sub=True)
+        row("est_icms", "(−) Estorno de ICMS de hoje que cai com o ICMS (perdas e doações)",
+            lambda c, j: (f"-{_ref(ABA_OP, L_op['a_est_icms'], j + 1, abs_=False)}"
+                          f"+SUMIFS({_colref(ABA_CD, 36, d0, d1)},{_colref(ABA_CD, 4, d0, d1)},{cab(c)})"), ap["estorno_icms_var"])
+        row("at", "(=) ICMS + PIS/COFINS a recolher", lambda c, j: f"SUM({c}{L['deb_at'] + 1}:{c}{L['est_icms'] + 1})", ap["atual_recolher"], sub=True)
         row("tot", "(=) Total de tributos sobre o consumo a recolher", lambda c, j: f"{c}{L['ic'] + 1}+{c}{L['at'] + 1}", ap["total_recolher"], sub=True)
         lin += 1
         row("hoje", "Crédito de PIS/COFINS que as despesas geram hoje (referência)",
@@ -672,10 +781,11 @@ def gerar(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = Non
     wb = xlsxwriter.Workbook(str(destino), {"nan_inf_to_errors": True})
     fmt = _fmt(wb)
     ordem = [ABA_DRE["A"], ABA_IND, ABA_AP, "Tributos no balanço", "Crédito e débito por grupo", ABA_OP, ABA_CD, ABA_CR, ABA_CO, ABA_PAR,
-             "Contas a identificar", ABA_VINCULO]
+             ABA_PREM, "Contas a identificar", ABA_VINCULO]
     for nome in ordem:                      # abas criadas na ordem de leitura; preenchidas depois (fórmulas entre abas)
         wb.add_worksheet(nome)
-    _aba_parametros(wb, fmt, cfg, anos, a0)
+    _aba_parametros(wb, fmt, cfg, anos, a0, R["m1"])
+    _aba_premissas(wb, fmt, cfg)
     faixas = {"CD": _aba_calc_despesas(wb, fmt, R["calc"], a0), "CR": _aba_calc_receitas(wb, fmt, R["calc"], a0),
               "CO": _aba_calc_demais(wb, fmt, R["calc"], a0)}
     L_op = _aba_operacao(wb, fmt, R, anos, a0)

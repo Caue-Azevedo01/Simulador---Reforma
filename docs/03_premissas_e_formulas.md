@@ -326,31 +326,101 @@ empresa, UF e grupo de cClassTrib; nos rankings por categoria, "Sem classificaç
 
 ## 16. Módulo 2 – resultado completo (despesas e outras receitas da ECD)
 
-O módulo 1 simula a operação (vendas e compras). O módulo 2 leva o efeito da reforma até o lucro líquido, a partir do balancete
-da ECD do ano-base (o mesmo arquivo de "Balancete contábil (ECD)…"; as contas de natureza 04 – resultado ficam na tabela
-`contabil_resultado` do dados.db).
+O módulo 1 simula a operação (vendas e compras). O módulo 2 leva o efeito da reforma até o **resultado operacional (EBIT)**, a
+partir do balancete da ECD do ano-base (contas de natureza 04 – resultado, tabela `contabil_resultado` do dados.db). A DRE para no
+EBIT (foco nos tributos indiretos): resultado financeiro, IR/CSLL e receitas não recorrentes ficam pelo valor contábil, sem efeito.
+Só o cenário de **receita bruta estática** (preço ao cliente mantido). Código: `dre_consolidada.py`; Excel com fórmulas vivas:
+`resultado_completo.py` (a conferência Python × Excel tem de dar diferença zero).
 
 1. **Contas e hierarquia.** Cada conta analítica de resultado, somada no ano, com a cadeia de contas sintéticas acima dela no mesmo
-   mês (o plano de contas pode mudar no ano: códigos de 11 dígitos com zeros à direita e códigos curtos convivem; a compensação
-   "5/51" não captura as despesas "51xxxxxxxxx").
-2. **Vínculo (fase intermediária).** `config/despesas_regras.csv`: a primeira regra que casa vale (palavras na descrição – `A+B`
-   = todas, `|` = alternativas, termos de até 4 letras só como palavra inteira; contexto nas contas superiores; exceto). Cada regra
-   dá o tratamento, o grupo da DRE e a **confiança**. Abaixo de `confianca_minima_despesas` (70%) a conta é marcada para
-   **revisão manual** – no painel (aba "4 · Resultado completo", coluna Tratamento) ou no Excel (aba "Vínculo de contas", colunas
-   "Tratamento revisado"/"Grupo DRE revisado", depois "Importar revisão"). A revisão fica em `despesas_revisao` (confiança 100%).
-3. **Tratamentos** (`config/despesas_tratamentos.csv`): tipo (despesa, receita, icms_custo, sem_efeito, operacao, fora), se gera
-   crédito de CBS/IBS, se gera crédito de PIS/COFINS hoje, PIS/COFINS e ISS/ICMS embutidos no preço do fornecedor, redução de alíquota.
-4. **Multiplicador por ano** (valor do ano = valor contábil × multiplicador):
-   - despesa – o fornecedor mantém o preço líquido de tributos: G0 = 1/(1 − 9,25%·créd. atual); B = G0·(1 − PC embutido − ISS/ICMS
-     embutido); V = B/(1 − PC·vigente − ISS/ICMS·fator ICMS); CBS/IBS = k·V·(1 − ISS/ICMS·fator), k = (CBS+IBS)·(1 − redução), zero no
-     teste compensável; despesa = V + CBS/IBS·(1 − creditável) − 9,25%·créd. atual·PC vigente·V;
-   - outra receita – preço ao cliente mantido: V = 1/(1 + k·(1 − ISS·fator)); multiplicador = 1 + V·(1 − PC·vigente − ISS·fator) − (1 − PC − ISS);
-   - ICMS não recuperável (crédito de ICMS do imobilizado, DIFAL): × fator do ICMS; sem efeito: × 1.
-5. **DRE completa.** Lucro bruto = contábil do ano-base (vendas − deduções − CMV, com bonificações e perdas) + variação do lucro
-   bruto do módulo 1 + extrapolação proporcional às vendas sem custo (`extrapolar_cobertura_resultado`, fator = receita contábil ÷
-   receita simulada − 1); demais grupos = valor contábil ajustado; IR/CSLL = contábil − `aliquota_ir_csll` (34%) × variação do
-   resultado antes do IR/CSLL. No ano-base, o lucro líquido é igual ao resultado da ECD (conferência).
-6. **Limites (piloto).** Depreciação em estado estacionário (o efeito real é gradual, conforme a reposição dos bens); benefícios a
-   empregados (alimentação, saúde, educação) com crédito condicionado a acordo/convenção coletiva; serviços financeiros e seguros
-   com crédito a confirmar; verbas de fornecedor tratadas como receita de serviço; perdas de estoque no lucro bruto contábil (o
-   estorno do crédito na reforma não é modelado); estrutura de despesas e volume do ano-base constantes.
+   mês (o plano de contas pode mudar no ano).
+2. **Vínculo.** `config/despesas_regras.csv`: a primeira regra que casa vale (`A+B` = todas, `|` = alternativas, termos de até 4
+   letras só como palavra inteira; contexto nas contas superiores; exceto). Abaixo de `confianca_minima_despesas` a conta vai para
+   revisão manual (painel ou aba "Vínculo de contas" do Excel), gravada em `despesas_revisao`. **A revisão manual prevalece sobre a
+   regra**: um tratamento novo só chega às contas revisadas se a revisão for refeita.
+3. **Tratamentos** (`config/despesas_tratamentos.csv`): tipo, creditável, crédito de PIS/COFINS hoje, PIS/COFINS e ISS/ICMS
+   embutidos, redução e as colunas da revisão LC 214 (19/11/2026):
+   - `icms_na_base_pc` (Tema 69): PIS/COFINS embutido efetivo = PC × (1 − ICMS) e crédito de PIS/COFINS de hoje = 9,25% × (1 − ICMS)
+     × pago (Lei 14.592/2023), só onde o embutido é ICMS (energia, telecom, materiais, uniformes, gás, frete, brinde);
+   - `fracao_simples`: fração do crédito quando o fornecedor é do Simples (art. 47, §9º, II; padrão 1);
+   - `condicao_credito`: produto de parâmetros gerais que multiplica o crédito (saúde: `convencao_saude × parcela_empresa_saude`;
+     bolsas: `convencao_educacao`);
+   - `estorno_mix` / `estorno_icms_hoje`: estorno do crédito das compras (doação de mercadorias, verba-desconto);
+   - `liga` / `alternativo`: chave em `config/parametros_gerais.csv`; desligada, o tratamento calcula como o alternativo (regressão).
+   Creditável efetivo = creditável × fração do Simples × condição.
+4. **Alíquota efetiva k** = alíquota específica do tratamento e ano, se houver; senão (CBS + IBS) × (1 − redução); zero no ano de
+   teste compensável. Alíquotas específicas: `config/aliquotas_especificas.csv` (cada linha com a sua chave) – serviços financeiros e
+   seguros pela alíquota conjunta do art. 233 (10,85% em 2027–2028, 11,00%, 11,15%, 11,30%, 11,50% e 12,50% em 2033), mídia imune,
+   doação e verba-desconto com k = 0 – e combustíveis ad rem (`config/combustiveis_ad_rem.csv`): k = CBS em R$ por unidade (Portaria
+   MF 3.074/2026) ÷ preço médio por unidade + IBS do ano × `ibs_combustivel_fator`.
+5. **Despesa** (D = valor da despesa; o fornecedor mantém o preço líquido de tributos): G0 = 1/(1 − 9,25% · créd. hoje · base);
+   pago hoje = D · G0; preço líquido = pago hoje · (1 − PC − ISS/ICMS); pago no ano = preço líquido ÷ (1 − PC · vigente − ISS/ICMS ·
+   fator do ICMS); IBS/CBS cobrado = k · pago no ano · (1 − ISS/ICMS · fator); crédito = creditável efetivo × cobrado; custo no ano =
+   D + (pago no ano + cobrado − crédito − crédito de PIS/COFINS do ano − D) × fração renovada (depreciação: 10% ao ano a partir de
+   2027) + estorno. Estorno = D × estorno × (mix do ano − estorno ICMS hoje × mix de ICMS do ano-base × (1 − fator do ICMS)).
+   Com a despesa creditável, a alíquota não muda o resultado – só a apuração (crédito e tributo a recolher).
+6. **Outra receita** (preço ao cliente mantido): base = R ÷ (1 + k · (1 − ISS · fator)); débito = k · base · (1 − ISS · fator);
+   líquido no ano = base · (1 − PC · vigente − ISS · fator); valor no ano = R + líquido no ano − líquido no ano-base − R × estorno ×
+   mix do ano (verba-desconto: reduz o crédito das compras).
+7. **Mix de crédito das compras** (módulo 1): CBS + IBS ÷ CMV do ano (zero no ano de teste) e ICMS ÷ CMV do ano-base.
+8. **Estorno sobre as perdas de estoque** (art. 47, §§6º e 7º; chave `estorno_credito_perdas`): linha própria na DRE, depois do CMV =
+   perdas do CMV (contas PERDA, sem as provisões) × (mix do ano − `estorno_icms_perdas_hoje` × mix de ICMS do ano-base × (1 − fator
+   do ICMS)). Na apuração, a parte de IBS/CBS soma ao CBS + IBS a recolher e a de ICMS reduz o ICMS a recolher.
+9. **Apuração.** CBS + IBS a recolher = débitos (vendas + outras receitas) − créditos (compras + despesas) + estornos; ICMS + PIS/COFINS
+   a recolher = débitos − créditos das compras − crédito de PIS/COFINS das despesas − estorno de ICMS que cai com o ICMS.
+10. **Regressão.** Com as chaves desligadas, cada tratamento novo calcula igual ao alternativo e o EBIT do Cliente é igual ao do
+    código anterior em todos os anos (com as revisões manuais antigas). O ano-base nunca muda: a única diferença em 2025 é a
+    apuração estimada (crédito de PIS/COFINS de hoje sem o ICMS na base – Tema 69).
+11. **Limites.** Preço médio dos combustíveis e do GLP é premissa (preencher com o do cliente); IBS ad rem de 2029 em diante ainda não
+    definido; crédito dos vales pelo regime de serviços financeiros ainda a regulamentar (redução usada como proxy); imunidade da mídia
+    sobre o espaço publicitário, hotelaria, convenção coletiva da saúde e das bolsas, natureza das doações e das verbas de fornecedor a
+    confirmar (aba "Premissas a confirmar" do Excel); estrutura de despesas e volume do ano-base constantes.
+
+### 16.1 Tratamentos de despesa e de outra receita (alíquota, crédito e base legal)
+
+Fonte: `docs/tratamentos_despesas_LC214.xlsx` (LC 214/2025 com a LC 227/2026). "Hoje" = tributos embutidos no preço do fornecedor
+e se a despesa gera crédito de PIS/COFINS no sistema atual.
+
+| Tratamento | Tipo | Alíquota (k) | Crédito de IBS/CBS | Hoje (PIS/COFINS · ISS/ICMS embutidos; crédito PIS/COFINS) | Chave | Base legal |
+|---|---|---|---|---|---|---|
+| `beneficio_bens` | despesa | padrão | integral | 9,25% (sem ICMS na base) · 20,5%; não | — | LC 214/2025, art. 57 (exceções ao uso e consumo pessoal) |
+| `beneficio_alimentacao` | despesa | padrão com redução de 40% | integral | 3,65% · 4%; não | — | LC 214/2025, art. 57, §3º, IV, 'h' (redação da LC 227/2026) – valor do crédito a regulamentar (Decreto 12.955/2026) |
+| `beneficio_alimentacao_va` | despesa | padrão com redução de 60% | integral | 3,65% · 4%; não | — | LC 214/2025, art. 57, §3º, IV, 'h' (LC 227/2026) – a regulamentar |
+| `beneficio_refeicao_coletiva` | despesa | padrão | integral | 3,65% · 4%; não | — | LC 214/2025, arts. 273 a 276 – a confirmar |
+| `beneficio_saude` | despesa | padrão com redução de 60% | integral × convencao_saude × parcela_empresa_saude | 3,65% · 2%; não | — | LC 214/2025, arts. 238 e 57, §3º, IV, 'f' – a confirmar |
+| `beneficio_educacao` | despesa | padrão | integral | 3,65% · 5%; não | — | LC 214/2025, art. 129 e Anexo II; art. 57, §3º |
+| `beneficio_bolsa` | despesa | padrão com redução de 60% | integral × convencao_educacao | 3,65% · 5%; não | — | LC 214/2025, art. 57, §3º, IV, 'g' e art. 129 |
+| `beneficio_sem_credito` | despesa | padrão | vedado/sem crédito | 3,65% · 5%; não | — | LC 214/2025, art. 57 (uso e consumo pessoal) |
+| `refeicao_restaurante` | despesa | padrão com redução de 40% | vedado/sem crédito | 3,65% · 4%; não | reducao_restaurante_hotelaria | LC 214/2025, arts. 275 e 276 |
+| `hospedagem` | despesa | padrão com redução de 40% | vedado/sem crédito | 3,65% · 5%; não | reducao_restaurante_hotelaria | LC 214/2025, arts. 277 e seguintes – a confirmar |
+| `brinde` | despesa | padrão | vedado/sem crédito | 9,25% (sem ICMS na base) · 20,5%; não | brinde_debito | LC 214/2025, art. 5º, II e §§1º e 9º |
+| `aluguel_imovel_pj` | despesa | padrão com redução de 70% | integral | 3,65% · 0%; sim | — | Lei 10.833/2003, art. 3º, IV e LC 214/2025, art. 261 (locação de imóveis) |
+| `energia` | despesa | padrão | integral | 9,25% (sem ICMS na base) · 20%; sim | — | Lei 10.833/2003, art. 3º, III e LC 214/2025, art. 47 |
+| `agua` | despesa | padrão | integral | 9,25% · 0%; não | — | LC 214/2025, art. 47 |
+| `gas` | despesa | ad rem: CBS R$/unidade ÷ preço médio + IBS do ano | integral | 9,25% (sem ICMS na base) · 18%; não | — | LC 214/2025, art. 172, V e art. 180; Portaria MF 3.074/2026 |
+| `combustivel` | despesa | ad rem: CBS R$/unidade ÷ preço médio + IBS do ano | integral | 6% · 18%; não | — | LC 214/2025, arts. 172 a 180; Portaria MF 3.074/2026 |
+| `combustivel_gasolina` | despesa | ad rem: CBS R$/unidade ÷ preço médio + IBS do ano | integral | 6% · 18%; não | — | LC 214/2025, arts. 172 a 180; Portaria MF 3.074/2026 |
+| `combustivel_etanol` | despesa | ad rem: CBS R$/unidade ÷ preço médio + IBS do ano | integral | 3% · 18%; não | — | LC 214/2025, arts. 172 a 180; Portaria MF 3.074/2026 |
+| `telecom` | despesa | padrão | integral | 3,65% (sem ICMS na base) · 20,5%; não | — | LC 214/2025, art. 47 |
+| `servico_pj` | despesa | padrão | integral | 3,65% · 5%; não | — | LC 214/2025, art. 47 (crédito amplo) |
+| `servico_profissional` | despesa | padrão com redução de 30% | integral | 3,65% · 5%; não | reducao_profissional | LC 214/2025, art. 127 – a confirmar requisitos |
+| `servico_ti` | despesa | padrão | integral | 3,65% · 2,9%; não | — | LC 214/2025, art. 47 |
+| `midia_imune` | despesa | 0 (imune/não incidência) | vedado/sem crédito | 3,65% · 0%; não | imunidade_midia | LC 214/2025, art. 9º – alcance da imunidade sobre o espaço publicitário a confirmar |
+| `locacao_bens_moveis` | despesa | padrão | integral | 3,65% · 0%; sim | — | Lei 10.833/2003, art. 3º, IV e LC 214/2025, art. 47 |
+| `material_consumo` | despesa | padrão | integral | 9,25% (sem ICMS na base) · 20,5%; não | — | LC 214/2025, art. 47 (fim da restrição ao uso e consumo) |
+| `frete` | despesa | padrão | integral | 3,65% (sem ICMS na base) · 12%; não | — | LC 214/2025, art. 47 |
+| `frete_venda` | despesa | padrão | integral | 3,65% (sem ICMS na base) · 12%; sim | frete_venda_credito_hoje | Lei 10.833/2003, art. 3º, IX e LC 214/2025, art. 47 |
+| `cartao_financeiro` | despesa | 10,85% (2027) → 12,5% (2033) | integral | 4,65% · 2%; não | — | LC 214/2025, arts. 182, IX, 214 a 219 e 233 |
+| `tarifa_bancaria` | despesa | padrão | integral | 4,65% · 5%; não | tarifa_bancaria_separada | LC 214/2025, art. 184 |
+| `seguro` | despesa | 10,85% (2027) → 12,5% (2033) | integral | 4,65% · 0%; não | — | LC 214/2025, arts. 182, XI, 223 e 233 |
+| `deprec_bens` | despesa | padrão | integral | 9,25% · 0%; não | — | LC 214/2025, art. 47 (crédito imediato do ativo imobilizado) – efeito gradual |
+| `deprec_benfeitorias` | despesa | padrão | integral | 3,65% · 10%; sim | — | Lei 10.833/2003, art. 3º, VII e LC 214/2025, art. 47 – efeito gradual |
+| `deprec_software` | despesa | padrão | integral | 3,65% · 2,9%; não | — | LC 214/2025, art. 47 – efeito gradual |
+| `doacao` | despesa | 0 (imune/não incidência) | vedado/sem crédito · estorno do crédito (× mix) | 0% · 0%; não | estorno_credito_doacoes | LC 214/2025, art. 6º, VIII e §2º – natureza da doação a confirmar |
+| `receita_servico` | receita | padrão | — (débito por fora) | 9,25% · 5%; não | — | LC 214/2025, art. 4º |
+| `receita_aluguel` | receita | padrão com redução de 70% | — (débito por fora) | 9,25% · 0%; não | — | LC 214/2025, art. 261 |
+| `receita_sucata` | receita | padrão | — (débito por fora) | 0% · 0%; não | — | Lei 11.196/2005, art. 48 e LC 214/2025 |
+| `receita_verbas` | receita | padrão | — (débito por fora) | 9,25% · 0%; não | — | LC 214/2025, art. 4º |
+| `verba_desconto` | receita | 0 (imune/não incidência) | — (débito por fora) · reduz o crédito das compras (× mix) | 9,25% · 0%; não | verbas_por_natureza | LC 214/2025, arts. 5º, §1º e 12 – mecânica do ajuste posterior a confirmar |
+| `verba_ressarcimento` | receita | padrão | — (débito por fora) | 0% · 0%; não | verbas_por_natureza | LC 214/2025, art. 4º – natureza a confirmar pelo contrato |
+| `receita_venda_imobilizado` | receita | padrão | — (débito por fora) | 0% · 0%; não | — | LC 214/2025, art. 4º |

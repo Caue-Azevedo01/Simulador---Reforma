@@ -856,8 +856,9 @@ def test_modulo2_multiplicadores():
     """Módulo 2: multiplicador por tratamento e ano (fornecedor mantém o preço líquido; preço ao cliente mantido nas receitas)."""
     from simulador.despesas import multiplicadores
     m = multiplicadores(anos=[2025, 2026, 2027, 2029, 2033]).set_index(["tratamento", "ano"])["multiplicador"]
-    assert m.xs(2025, level="ano").dropna().eq(1).all() and m.xs(2026, level="ano").dropna().eq(1).all()   # ano-base e teste compensável
-    assert m["energia", 2033] == pytest.approx((1 - 0.0925 - 0.2) / (1 - 0.0925))             # sem PIS/COFINS e ICMS embutidos, crédito integral
+    assert np.allclose(m.xs(2025, level="ano").dropna(), 1) and np.allclose(m.xs(2026, level="ano").dropna(), 1)   # ano-base e teste compensável
+    # sem PIS/COFINS e ICMS embutidos, crédito integral; PIS/COFINS sem o ICMS na base (Tema 69 / Lei 14.592/2023)
+    assert m["energia", 2033] == pytest.approx((1 - 0.0925 * 0.8 - 0.2) / (1 - 0.0925 * 0.8))
     assert m["aluguel_imovel_pj", 2033] == pytest.approx((1 - 0.0365) / (1 - 0.0925))         # perde o crédito de 9,25% sobre o bruto
     assert m["servico_pj", 2027] == pytest.approx((1 - 0.0365 - 0.05) / (1 - 0.05))           # ISS ainda embutido em 2027
     assert m["beneficio_sem_credito", 2033] == pytest.approx((1 - 0.0365 - 0.05) * 1.29)      # IBS/CBS sem crédito vira custo
@@ -908,7 +909,7 @@ def test_modulo2_resultado_completo(tmp_path):
     destino = tmp_path / "Resultado completo.xlsx"
     assert tarefas.resultado_completo(pasta, destino) == 0
     calc = despesas.calcular(cl.reset_index(), anos=[2025, 2033]).set_index(["conta", "ano"])
-    assert calc.loc[("51130100001", 2033), "efeito"] == pytest.approx(200 * (1 - (1 - 0.0925 - 0.2) / (1 - 0.0925)))
+    assert calc.loc[("51130100001", 2033), "efeito"] == pytest.approx(200 * (1 - (1 - 0.0925 * 0.8 - 0.2) / (1 - 0.0925 * 0.8)))
     wbv = openpyxl.load_workbook(destino, data_only=True)
     assert "DRE – RL estática" not in wbv.sheetnames             # só a receita bruta estática
     for aba in ("DRE – RB estática",):

@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 from .config import Configuracao
-from .despesas import GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, PC_CHEIO, normaliza, tratamentos
+from .despesas import GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, PC_CHEIO, chave_ligada, normaliza, tratamentos
 
 CENARIOS = {"A": "Receita bruta estática (preço ao cliente mantido)"}
 GRUPO_DEPREC = "Depreciação e amortização"
@@ -56,11 +56,20 @@ def modulo1_anos(con_sim) -> pd.DataFrame:
     return t
 
 
-def operacao(cl: pd.DataFrame, m1: pd.DataFrame) -> dict:
+def contas_perdas(cl: pd.DataFrame, lo: pd.Series | None = None) -> pd.Series:
+    """Contas de perdas de estoque dentro do CMV (perecimento, avaria, furto, ajuste de inventário) – não as provisões."""
+    lo = linha_operacao(cl) if lo is None else lo
+    des = cl["descricao"].map(normaliza)
+    return (lo == "cmv") & des.str.contains(r"\bPERDAS?\b", regex=True) & ~des.str.contains("PROVIS", regex=False)
+
+
+def operacao(cl: pd.DataFrame, m1: pd.DataFrame, cfg: Configuracao | None = None) -> dict:
     """Linhas da operação por ano nos dois cenários, já na escala contábil."""
+    cfg = cfg or Configuracao()
     anos = list(m1.index); a0 = anos[0]
     lo = linha_operacao(cl)
     base = {k: float(cl.loc[lo == k, "valor"].sum()) for k in ("receita", "tributo", "devolucao", "cmv")}
+    base["perdas"] = float(cl.loc[contas_perdas(cl, lo), "valor"].sum()) if chave_ligada(cfg, "estorno_credito_perdas") else 0.0
     trib_sim = m1[["icms_debito", "pis_cofins_debito", "ipi_debito", "cbs_debito", "ibs_debito"]].sum(axis=1)
     r = pd.DataFrame(index=anos)
     r["rb_sim"], r["trib_sim"], r["rl_sim"], r["cmv_sim"] = m1["receita_bruta"], trib_sim, m1["receita_liquida"], m1["cmv"]
@@ -75,7 +84,15 @@ def operacao(cl: pd.DataFrame, m1: pd.DataFrame) -> dict:
     A["devolucao"] = base["devolucao"] * r["f_rb"]
     A["receita_liquida"] = A["receita_bruta"] + trib + A["devolucao"]
     A["cmv"] = base["cmv"] * r["f_cmv"]
-    A["lucro_bruto"] = A["receita_liquida"] + A["cmv"]
+    # estorno do crédito sobre as perdas de estoque (art. 47, §§6º e 7º): perdas × mix de IBS/CBS do ano; o estorno de ICMS de hoje
+    # (já no valor contábil, se estorno_icms_perdas_hoje = 1) cai com o ICMS
+    mix, mix0 = mix_credito(m1, cfg, anos)
+    f_icms = cfg.parametros_anos().set_index("ano")["fator_icms"].reindex(anos).fillna(1.0)
+    e_icms = cfg.gerais_num("estorno_icms_perdas_hoje", 1.0)
+    A["estorno_perdas_ibs_cbs"] = base["perdas"] * mix
+    A["estorno_perdas_icms_var"] = -base["perdas"] * e_icms * mix0 * (1 - f_icms)
+    A["estorno_perdas"] = A["estorno_perdas_ibs_cbs"] + A["estorno_perdas_icms_var"]
+    A["lucro_bruto"] = A["receita_liquida"] + A["cmv"] + A["estorno_perdas"]
     # apuração da operação (escala contábil): débitos pela escala dos tributos sobre vendas; créditos pela escala do CMV
     # escala única (cobertura de receita contábil ÷ simulada) para débitos e créditos – revisão de métricas 7.2
     esc_deb = esc_cred = base["receita"] / r.at[a0, "rb_sim"] if r.at[a0, "rb_sim"] else 1.0
@@ -84,44 +101,109 @@ def operacao(cl: pd.DataFrame, m1: pd.DataFrame) -> dict:
     ap["deb_atual_vendas"] = (m1["icms_debito"] + m1["pis_cofins_debito"]) * esc_deb
     ap["cred_ibs_cbs_compras"] = (m1["cbs_credito"] + m1["ibs_credito"]) * esc_cred
     ap["cred_atual_compras"] = (m1["icms_credito"] + m1["pis_cofins_credito"]) * esc_cred
-    return dict(A=A, fatores=r, base=base, linha=lo, apuracao=ap, esc_deb=esc_deb, esc_cred=esc_cred)
+    ap["estorno_perdas_ibs_cbs"] = -A["estorno_perdas_ibs_cbs"]
+    ap["estorno_perdas_icms_var"] = -A["estorno_perdas_icms_var"]
+    return dict(A=A, fatores=r, base=base, linha=lo, apuracao=ap, esc_deb=esc_deb, esc_cred=esc_cred, mix=mix, mix0=mix0)
 
 
 # ------------------------------------------------------------------ despesas e outras receitas: cálculo por conta e ano
-def parametros_ano(cfg: Configuracao, anos: list[int]) -> pd.DataFrame:
+def mix_credito(m1: pd.DataFrame | None, cfg: Configuracao, anos: list[int]) -> tuple[pd.Series, float]:
+    """Alíquota média de crédito das compras de mercadorias (módulo 1): CBS + IBS ÷ CMV do ano (zero no ano de teste) e
+    ICMS ÷ CMV do ano-base. Base do estorno de crédito nas perdas, doações e verbas-desconto (LC 214, art. 47, §§6º e 7º)."""
+    if m1 is None or m1.empty:
+        return pd.Series(0.0, index=anos), 0.0
+    m = m1.reindex(anos)
+    cmv = m["cmv"].abs().replace(0, np.nan)
+    teste = cfg.parametros_anos().set_index("ano")["teste_compensavel"].reindex(anos).fillna(0)
+    mix = ((m["cbs_credito"] + m["ibs_credito"]) / cmv).fillna(0.0).where(teste == 0, 0.0)
+    a0 = anos[0]
+    mix0 = float(m.at[a0, "icms_credito"] / cmv[a0]) if pd.notna(cmv[a0]) else 0.0
+    return mix.astype(float), mix0
+
+
+def parametros_ano(cfg: Configuracao, anos: list[int], m1: pd.DataFrame | None = None) -> pd.DataFrame:
     p = cfg.parametros_anos().set_index("ano").reindex(anos)
+    mix, _ = mix_credito(m1, cfg, anos)
     return pd.DataFrame({"cbs_ibs": p["cbs"] + p["ibs"], "pis_cofins_vigente": p["pis_cofins_vigente"], "fator_icms": p["fator_icms"],
-                         "teste": p["teste_compensavel"].astype(int)}, index=anos)
+                         "teste": p["teste_compensavel"].astype(int), "mix_credito": mix}, index=anos)
 
 
-def calculo_contas(cl: pd.DataFrame, cfg: Configuracao, anos: list[int]) -> pd.DataFrame:
+def combustiveis(cfg: Configuracao) -> pd.DataFrame:
+    """config/combustiveis_ad_rem.csv: CBS em R$ por unidade e preço médio por unidade de cada tratamento de combustível."""
+    p = cfg.pasta / "combustiveis_ad_rem.csv"
+    if not p.exists():
+        return pd.DataFrame(columns=["tratamento", "combustivel", "unidade", "cbs_rs_unidade", "preco_medio_unidade", "fonte"])
+    from .config import _csv, _num
+    c = _csv("combustiveis_ad_rem.csv", cfg.pasta)
+    c["cbs_rs_unidade"], c["preco_medio_unidade"] = _num(c["cbs_rs_unidade"]), _num(c["preco_medio_unidade"])
+    return c
+
+
+def aliquotas_especificas(cfg: Configuracao, anos: list[int]) -> pd.DataFrame:
+    """Alíquota efetiva k por tratamento e ano no lugar de (CBS + IBS) × (1 − redução): config/aliquotas_especificas.csv (serviços
+    financeiros, imunes, não incidência) e combustíveis ad rem (CBS = R$ por unidade ÷ preço médio + IBS do ano × fator).
+    Só nos anos com IBS/CBS (fora do ano de teste). Colunas: tratamento, ano, aliquota, origem."""
+    from .config import _csv, _num
+    par = cfg.parametros_anos().set_index("ano").reindex(anos)
+    vale = [a for a in anos if (par.at[a, "cbs"] + par.at[a, "ibs"]) > 0 and not par.at[a, "teste_compensavel"]]
+    out = []
+    if (cfg.pasta / "aliquotas_especificas.csv").exists():
+        e = _csv("aliquotas_especificas.csv", cfg.pasta)
+        e["ano"] = _num(e["ano"]).astype(int); e["aliquota"] = _num(e["aliquota"])
+        liga = e["liga"] if "liga" in e.columns else pd.Series("", index=e.index)
+        e = e[e["ano"].isin(vale) & liga.map(lambda n: chave_ligada(cfg, str(n).strip()))]
+        out.append(pd.DataFrame({"tratamento": e["tratamento"], "ano": e["ano"], "aliquota": e["aliquota"], "origem": e.get("fonte", "")}))
+    if chave_ligada(cfg, "combustivel_ad_rem"):
+        fib = cfg.gerais_num("ibs_combustivel_fator", 1.0)
+        for r in combustiveis(cfg).itertuples():
+            if r.preco_medio_unidade > 0:
+                for a in vale:
+                    out.append(pd.DataFrame([dict(tratamento=r.tratamento, ano=a,
+                                                  aliquota=r.cbs_rs_unidade / r.preco_medio_unidade + float(par.at[a, "ibs"]) * fib,
+                                                  origem=f"Ad rem: CBS R$ {r.cbs_rs_unidade:.4f}/{r.unidade} ÷ R$ {r.preco_medio_unidade:.2f} + IBS do ano × {fib:g}")]))
+    if not out:
+        return pd.DataFrame(columns=["tratamento", "ano", "aliquota", "origem"])
+    e = pd.concat(out, ignore_index=True)
+    return e.drop_duplicates(["tratamento", "ano"], keep="last").reset_index(drop=True)
+
+
+def calculo_contas(cl: pd.DataFrame, cfg: Configuracao, anos: list[int], m1: pd.DataFrame | None = None) -> pd.DataFrame:
     """Uma linha por conta (despesa, outra receita, ICMS não recuperável, sem efeito) e ano, com todos os passos do cálculo."""
     trat = tratamentos(cfg)
-    pa = parametros_ano(cfg, anos)
+    pa = parametros_ano(cfg, anos, m1)
+    _, mix0 = mix_credito(m1, cfg, anos)
     c = cl[~cl["tipo"].isin(["operacao", "fora"])][["conta", "descricao", "grupo_dre", "tratamento", "tipo", "valor"]]
     x = c.merge(pd.DataFrame({"ano": anos}), how="cross")
-    x = x.join(trat[["creditavel", "credito_pc_atual", "pc_embutido", "iss_icms_embutido", "reducao"]], on="tratamento")
+    x = x.join(trat[["creditavel", "credito_pc_atual", "pc_embutido", "iss_icms_embutido", "reducao", "base_cred_pc", "estorno_mix",
+                     "estorno_icms_hoje"]], on="tratamento")
     x = x.join(pa, on="ano")
-    x["k"] = np.where(x["teste"] == 1, 0.0, x["cbs_ibs"] * (1 - x["reducao"]))
-    cr, cpa, pce, ii, pcv, f, k = (x[c_] for c_ in ("creditavel", "credito_pc_atual", "pc_embutido", "iss_icms_embutido", "pis_cofins_vigente",
-                                                   "fator_icms", "k"))
+    esp = {(t_, int(a_)): v_ for t_, a_, v_ in aliquotas_especificas(cfg, anos)[["tratamento", "ano", "aliquota"]].itertuples(index=False)}
+    x["aliq_especifica"] = [esp.get((t_, int(a_)), np.nan) for t_, a_ in zip(x["tratamento"], x["ano"])]
+    x["k"] = np.where(x["teste"] == 1, 0.0, np.where(x["aliq_especifica"].notna(), x["aliq_especifica"], x["cbs_ibs"] * (1 - x["reducao"])))
+    cr, cpa, pce, ii, pcv, f, k, bcp = (x[c_] for c_ in ("creditavel", "credito_pc_atual", "pc_embutido", "iss_icms_embutido",
+                                                        "pis_cofins_vigente", "fator_icms", "k", "base_cred_pc"))
     desp = x["tipo"] == "despesa"; rec = x["tipo"] == "receita"
-    # despesa (D = valor da despesa, positivo)
+    # despesa (D = valor da despesa, positivo); crédito de PIS/COFINS sobre o valor sem o ICMS quando há ICMS embutido (Tema 69)
     D = -x["valor"]
-    x["g0"] = 1 / (1 - PC_CHEIO * cpa)
+    x["g0"] = 1 / (1 - PC_CHEIO * cpa * bcp)
     x["pago_hoje"] = np.where(desp, D * x["g0"], 0.0)
-    x["cred_pc_hoje"] = np.where(desp, x["pago_hoje"] * PC_CHEIO * cpa, 0.0)
+    x["cred_pc_hoje"] = np.where(desp, x["pago_hoje"] * PC_CHEIO * cpa * bcp, 0.0)
     x["preco_liquido"] = np.where(desp, x["pago_hoje"] * (1 - pce - ii), 0.0)
     x["pago_ano"] = np.where(desp, x["preco_liquido"] / (1 - pce * pcv - ii * f), 0.0)
     x["ibs_cbs_cobrado"] = np.where(desp, k * x["pago_ano"] * (1 - ii * f), 0.0)
     x["cred_ibs_cbs_pleno"] = cr * x["ibs_cbs_cobrado"]
-    x["cred_pc_ano"] = np.where(desp, PC_CHEIO * cpa * pcv * x["pago_ano"], 0.0)
+    x["cred_pc_ano"] = np.where(desp, PC_CHEIO * cpa * bcp * pcv * x["pago_ano"], 0.0)
+    # estorno do crédito das compras (doação de mercadorias): IBS/CBS = D × mix do ano; ICMS de hoje (se estornado) cai com o ICMS
+    em, ei, mix = x["estorno_mix"], x["estorno_icms_hoje"], x["mix_credito"]
+    x["estorno_ibs_cbs"] = np.where(desp, D * em * mix, 0.0)
+    x["estorno_icms_var"] = np.where(desp, -D * em * ei * mix0 * (1 - f), 0.0)
+    x["estorno"] = x["estorno_ibs_cbs"] + x["estorno_icms_var"]
     # depreciação: o efeito entra conforme o imobilizado é renovado (bens comprados antes de 2027 não tiveram IBS/CBS) – revisão 9.2
     renov = cfg.gerais_num("renovacao_imobilizado_ano", 0.1)
     deprec = x["tratamento"].isin(["deprec_bens", "deprec_benfeitorias", "deprec_software"])
     x["frac"] = np.where(deprec, np.clip((x["ano"] - 2026) * renov, 0, 1), 1.0)
     custo_pleno = x["pago_ano"] + x["ibs_cbs_cobrado"] - x["cred_ibs_cbs_pleno"] - x["cred_pc_ano"]
-    x["custo_ano"] = np.where(desp, D + (custo_pleno - D) * x["frac"], 0.0)
+    x["custo_ano"] = np.where(desp, D + (custo_pleno - D) * x["frac"] + x["estorno"], 0.0)
     x["cred_ibs_cbs"] = x["cred_ibs_cbs_pleno"] * x["frac"]
     x["ibs_cbs_cobrado_pleno"] = x["ibs_cbs_cobrado"]
     x["ibs_cbs_cobrado"] = x["ibs_cbs_cobrado"] * x["frac"]
@@ -131,9 +213,12 @@ def calculo_contas(cl: pd.DataFrame, cfg: Configuracao, anos: list[int]) -> pd.D
     x["base_A"] = np.where(rec, R / (1 + k * (1 - ii * f)), 0.0)
     x["deb_A"] = np.where(rec, k * x["base_A"] * (1 - ii * f), 0.0)
     x["liq_A"] = np.where(rec, x["base_A"] * (1 - pce * pcv - ii * f), 0.0)
+    # verba-desconto: reduz o crédito das compras (R × mix do ano)
+    x["estorno_receita"] = np.where(rec, R * em * mix, 0.0)
+    x["estorno_ibs_cbs"] = x["estorno_ibs_cbs"] + x["estorno_receita"]
     # valor no ano (sinal da DRE) e efeito
     outro = np.where(x["tipo"] == "icms_custo", x["valor"] * f, x["valor"])      # não recorrente: valor contábil (sem efeito)
-    x["valor_A"] = np.where(desp, -x["custo_ano"], np.where(rec, R + x["liq_A"] - x["liq_base"], outro))
+    x["valor_A"] = np.where(desp, -x["custo_ano"], np.where(rec, R + x["liq_A"] - x["liq_base"] - x["estorno_receita"], outro))
     x["efeito_A"] = x["valor_A"] - x["valor"]
     return x
 
@@ -161,13 +246,22 @@ def _txt_grupo(g: str, calc: pd.DataFrame, a1: int, a0: int) -> str:
             partes.append(f"perde-se o crédito de PIS/COFINS de hoje ({mi(perda_pc)})")
         ci = d["cred_ibs_cbs"].sum()
         if ci > 5e3:
-            partes.append(f"IBS/CBS de {mi(ci)} pago ao fornecedor e recuperado como crédito (neutro)")
+            partes.append(f"IBS/CBS de {mi(ci)} pago ao fornecedor e recuperado como crédito: muda só a apuração (neutro no resultado)")
+        sem_cred = (d["ibs_cbs_cobrado"] - d["cred_ibs_cbs"]).sum()
+        if sem_cred > 5e3:
+            partes.append(f"IBS/CBS de {mi(sem_cred)} sem crédito (vedação, benefício sem convenção ou uso pessoal) vira custo")
+        est = d["estorno"].sum()
+        if abs(est) > 5e3:
+            partes.append(f"estorno do crédito das mercadorias doadas ({mi(est)})")
     ic = x[x["tipo"] == "icms_custo"]["valor"].sum()
     if abs(ic) > 5e3:
         partes.append(f"ICMS não recuperável ({mi(-ic)}) some com o ICMS")
     rec = x[x["tipo"] == "receita"]
     if len(rec) and abs(rec["valor"].sum()) > 5e3:
         partes.append(f"débito de IBS/CBS sobre {mi(rec['valor'].sum())} de receitas: o preço mantido reduz a receita líquida")
+        er = rec["estorno_receita"].sum()
+        if abs(er) > 5e3:
+            partes.append(f"verbas-desconto reduzem o crédito das compras em {mi(er)}")
     sem = x[x["tipo"].isin(["sem_efeito", "nao_recorrente"])]["valor"].sum()
     if abs(sem) > 5e3 and not partes:
         partes.append("sem efeito de IBS/CBS (folha, tributos, financeiro, provisões…)")
@@ -182,7 +276,8 @@ def montar_dre(cl: pd.DataFrame, calc: pd.DataFrame, op: dict, cfg: Configuracao
     O = op[cenario]
     anos = list(O.index); a0, a1 = anos[0], anos[-1]
     col = f"valor_{cenario}"
-    aliq = cfg.gerais_num("aliquota_ir_csll", 0.34)
+    from .apresentacao import mi as _mi
+    _mi2 = lambda v: _mi(v, 2)
     piv = calc[~calc["grupo_dre"].isin([GRUPO_IR, GRUPO_FORA, GRUPO_OPERACAO])].pivot_table(
         index="grupo_dre", columns="ano", values=col, aggfunc="sum").reindex(columns=anos).fillna(0.0)
     # contas de operação (tipo operacao) com grupo fora da operação não existem; contas sem efeito com grupo "operação" ficam aqui
@@ -206,6 +301,10 @@ def montar_dre(cl: pd.DataFrame, calc: pd.DataFrame, op: dict, cfg: Configuracao
         "Varia com a troca de ICMS e PIS/COFINS por CBS e IBS.")
     add("(−) Custo das mercadorias vendidas", O["cmv"], 2, "valor", "cmv",
         "Créditos de CBS/IBS nas compras substituem os de ICMS e PIS/COFINS; IPI e Imposto Seletivo ficam no custo – módulo 1.")
+    if op["base"].get("perdas", 0.0):
+        add("(−) Estorno de crédito sobre perdas de estoque", O["estorno_perdas"], 2, "valor", "est",
+            f"Perdas de estoque do CMV ({_mi2(-op['base']['perdas'])}) × alíquota média de crédito de IBS/CBS das compras do ano "
+            "(LC 214, art. 47, §§6º e 7º); o estorno de ICMS de hoje cai com o ICMS.")
     lb = O["lucro_bruto"]
     add("(=) Lucro bruto", lb, 0, "subtotal", "lb", "")
     grupos = [g for g in ORDEM_GRUPOS if g in piv.index] + [g for g in piv.index if g not in ORDEM_GRUPOS]
@@ -233,8 +332,12 @@ def apuracao(calc: pd.DataFrame, op: dict, cenario: str) -> pd.DataFrame:
     ap["cred_pc_despesas_ano"] = calc[d].groupby("ano")["cred_pc_ano"].sum().reindex(anos).fillna(0.0)
     ap["deb_ibs_cbs_outras"] = g[f"deb_{cenario}"].sum().reindex(anos).fillna(0.0)
     ap["credito_adicional"] = ap["cred_ibs_cbs_despesas"] + ap["cred_pc_despesas_ano"] - ap["cred_pc_despesas_hoje"]
-    ap["ibs_cbs_recolher"] = ap["deb_ibs_cbs_vendas"] + ap["deb_ibs_cbs_outras"] - ap["cred_ibs_cbs_compras"] - ap["cred_ibs_cbs_despesas"]
-    ap["atual_recolher"] = ap["deb_atual_vendas"] - ap["cred_atual_compras"] - ap["cred_pc_despesas_ano"]
+    # estorno de créditos (perdas de estoque, doações, verbas-desconto): IBS/CBS a mais; ICMS estornado hoje cai com o ICMS
+    ap["estorno_ibs_cbs"] = ap["estorno_perdas_ibs_cbs"] + calc.groupby("ano")["estorno_ibs_cbs"].sum().reindex(anos).fillna(0.0)
+    ap["estorno_icms_var"] = ap["estorno_perdas_icms_var"] + calc[d].groupby("ano")["estorno_icms_var"].sum().reindex(anos).fillna(0.0)
+    ap["ibs_cbs_recolher"] = (ap["deb_ibs_cbs_vendas"] + ap["deb_ibs_cbs_outras"] - ap["cred_ibs_cbs_compras"] - ap["cred_ibs_cbs_despesas"]
+                              + ap["estorno_ibs_cbs"])
+    ap["atual_recolher"] = ap["deb_atual_vendas"] - ap["cred_atual_compras"] - ap["cred_pc_despesas_ano"] + ap["estorno_icms_var"]
     ap["total_recolher"] = ap["ibs_cbs_recolher"] + ap["atual_recolher"]
     return ap
 
@@ -277,8 +380,8 @@ def indicadores(dre: pd.DataFrame, ap: pd.DataFrame, op: dict, cenario: str, cal
 def montar_tudo(cl: pd.DataFrame, m1: pd.DataFrame, cfg: Configuracao | None = None) -> dict:
     cfg = cfg or Configuracao()
     anos = [int(a) for a in m1.index]
-    op = operacao(cl, m1)
-    calc = calculo_contas(cl, cfg, anos)
+    op = operacao(cl, m1, cfg)
+    calc = calculo_contas(cl, cfg, anos, m1)
     r = dict(anos=anos, op=op, calc=calc)
     for c in CENARIOS:
         dre = montar_dre(cl, calc, op, cfg, c)

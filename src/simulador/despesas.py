@@ -140,12 +140,54 @@ def contas_resultado(pasta: Path | str, ano: int | None = None) -> pd.DataFrame:
 
 
 # ------------------------------------------------------------------ 2. vínculo (classificação) com confiança
-def tratamentos(cfg: Configuracao | None = None) -> pd.DataFrame:
+PARAM_TRAT = ("creditavel", "credito_pc_atual", "pc_embutido", "iss_icms_embutido", "reducao", "icms_na_base_pc", "fracao_simples",
+              "estorno_mix", "estorno_icms_hoje")
+
+
+def chave_ligada(cfg: Configuracao, nome: str) -> bool:
+    """Parâmetro geral 0/1 (ausente = ligado)."""
+    return not nome or cfg.gerais_num(nome, 1.0) != 0
+
+
+def tratamentos(cfg: Configuracao | None = None, efetivo: bool = True) -> pd.DataFrame:
+    """Tratamentos de config/despesas_tratamentos.csv. Com efetivo=True, já com as chaves de parametros_gerais aplicadas:
+    • tratamento com `liga` desligado usa os parâmetros (e o tipo) do `alternativo`;
+    • creditavel = creditável da tabela × fração do Simples × condição (produto dos parâmetros de `condicao_credito`, ex.:
+      convenção coletiva × parcela da empresa no plano de saúde);
+    • Tema 69: com icms_na_base_pc = 1, o PIS/COFINS embutido sai da base do ICMS (pc_embutido × (1 − ICMS)) e o crédito de
+      PIS/COFINS de hoje também (base_cred_pc = 1 − ICMS, Lei 14.592/2023)."""
     cfg = cfg or Configuracao()
     t = _csv("despesas_tratamentos.csv", cfg.pasta)
-    for c in ("creditavel", "credito_pc_atual", "pc_embutido", "iss_icms_embutido", "reducao"):
+    for c, pad in (("icms_na_base_pc", "0"), ("fracao_simples", "1"), ("estorno_mix", "0"), ("estorno_icms_hoje", "0"),
+                   ("condicao_credito", ""), ("liga", ""), ("alternativo", "")):
+        if c not in t.columns:
+            t[c] = pad
+    t["fracao_simples"] = t["fracao_simples"].replace("", "1")
+    for c in PARAM_TRAT:
         t[c] = _num(t[c])
-    return t.set_index("tratamento")
+    t = t.set_index("tratamento")
+    if not efetivo:
+        return t
+    t["situacao"] = ""
+    for k in t.index:
+        lg, alt = str(t.at[k, "liga"]).strip(), str(t.at[k, "alternativo"]).strip()
+        if lg and alt in t.index and not chave_ligada(cfg, lg):
+            for c in PARAM_TRAT + ("tipo",):
+                t.at[k, c] = t.at[alt, c]
+            t.at[k, "condicao_credito"] = t.at[alt, "condicao_credito"]
+            t.at[k, "situacao"] = f"desligado ({lg} = 0): calcula como {alt}"
+    if not chave_ligada(cfg, "tema69_pis_cofins_sem_icms"):
+        t["icms_na_base_pc"] = 0.0
+    t["pc_embutido_tabela"] = t["pc_embutido"]
+    t["base_cred_pc"] = np.where(t["icms_na_base_pc"] == 1, 1 - t["iss_icms_embutido"], 1.0)
+    t["pc_embutido"] = t["pc_embutido_tabela"] * t["base_cred_pc"]
+    if not chave_ligada(cfg, "fracao_simples_ativa"):
+        t["fracao_simples"] = 1.0
+    t["condicao"] = [float(np.prod([cfg.gerais_num(p_.strip(), 1.0) for p_ in str(cc).split("*") if p_.strip()])) if str(cc).strip() else 1.0
+                     for cc in t["condicao_credito"]]
+    t["creditavel_tabela"] = t["creditavel"]
+    t["creditavel"] = t["creditavel_tabela"] * t["fracao_simples"] * t["condicao"]
+    return t
 
 
 def regras(cfg: Configuracao | None = None) -> pd.DataFrame:
@@ -269,7 +311,7 @@ def multiplicadores(cfg: Configuracao | None = None, anos: list[int] | None = No
             p = par.loc[a]
             f, pcv = float(p["fator_icms"]), float(p["pis_cofins_vigente"])
             k = 0.0 if p["teste_compensavel"] else (float(p["cbs"]) + float(p["ibs"])) * (1 - r["reducao"])
-            pce, ii, cpa, cr = r["pc_embutido"], r["iss_icms_embutido"], r["credito_pc_atual"], r["creditavel"]
+            pce, ii, cpa, cr = r["pc_embutido"], r["iss_icms_embutido"], r["credito_pc_atual"] * r["base_cred_pc"], r["creditavel"]
             mult = {"sem_efeito": 1.0, "icms_custo": f}.get(r["tipo"], np.nan)
             cred = deb = 0.0
             if r["tipo"] == "despesa":

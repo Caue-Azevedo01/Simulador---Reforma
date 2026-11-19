@@ -5,32 +5,39 @@ ordem;palavras;contexto;exceto;tratamento;grupo_dre;confianca;observacao
 21;ICMS+VENDAS|PIS+VENDAS|COFINS+VENDAS|ICMS BENEF;;;operacao;Lucro bruto (operação);0,98;Dedução sobre vendas – módulo 1
 22;DEVOLUCAO+VENDA|VENDAS CANCELADAS;;;operacao;Lucro bruto (operação);0,97;Devoluções e cancelamentos – módulo 1
 23;ICMS CREDITADO|CUSTOS DAS MERCADORIAS|CMV|BONIFICAC;;;operacao;Lucro bruto (operação);0,97;CMV – módulo 1
-24;PERDAS|PROVISAO PERDAS DE ESTOQUE;CUSTO;;operacao;Lucro bruto (operação);0,6;Perdas de estoque ficam no lucro bruto contábil. Na reforma, o crédito das mercadorias perdidas (furto, perecimento) é estornado – revisar risco
-30;COMISSAO+CARTAO|COMISSOES DE CARTAO|ALUGUEL DE POS|ALUGUEL POS|DESPESAS BANCARIAS|CUSTO DE OPERACOES;;;cartao_financeiro;Despesas comerciais;0,6;Serviço financeiro – confirmar o crédito ao adquirente
+24;PERDAS|PROVISAO PERDAS DE ESTOQUE;CUSTO;;operacao;Lucro bruto (operação);0,6;Perdas de estoque ficam no lucro bruto contábil. Na reforma, o crédito das mercadorias perdidas (perecimento, furto, extravio) é estornado – linha própria na DRE (LC 214, art. 47, §§6º e 7º)
+29;TARIFA|DESPESAS BANCARIAS;;;tarifa_bancaria;Despesas comerciais;0,8;Tarifa bancária: regra geral (art. 184) – alíquota padrão com crédito
+30;COMISSAO+CARTAO|COMISSOES DE CARTAO|ALUGUEL DE POS|ALUGUEL POS|CUSTO DE OPERACOES;;;cartao_financeiro;Despesas comerciais;0,6;Serviço financeiro (MDR, POS): alíquota conjunta do art. 233, com crédito ao adquirente
 31;COMISSAO+VENDAS|COMISSAO IFOOD|COMISSAO SOBRE;;;servico_pj;Despesas comerciais;0,75;Comissão paga a terceiro (marketplace, representante)
 32;PIS+SERVICO|COFINS+SERVICO|ISS|PIS/COFINS S/ OUTRAS;;;tributo_outras_receitas;Outras receitas operacionais;0,9;Tributo sobre outras receitas – efeito calculado na receita
 33;HONORARIOS S/ RECUPERACAO;;;servico_pj;Serviços de terceiros;0,75;Honorários de êxito (serviço tomado)
 40;RECEITA+ALUGUE|RECEITA DE ALUGUEIS;;;receita_aluguel;Outras receitas operacionais;0,85;Receita de aluguel
 41;SUCATA;;;receita_sucata;Outras receitas operacionais;0,65;Venda de sucata
-42;VERBAS COMERCIAIS|RESSARCIMENTO DESPESAS DE MARKETING|ACORDO DE CRESCIMENTO|RECOMPOSICAO DE MARGEM;;;receita_verbas;Outras receitas operacionais;0,45;Natureza da verba de fornecedor a confirmar (serviço x desconto)
+41,5;ACORDO DE CRESCIMENTO|RECOMPOSICAO DE MARGEM|REBATE|BONIFICACAO FINANCEIRA;;;verba_desconto;Outras receitas operacionais;0,6;Ajuste posterior de preço: reduz o crédito das compras (art. 5º, §1º e art. 12) – confirmar
+41,6;RESSARCIMENTO DESPESAS DE MARKETING|RESSARCIMENTO DE MARKETING|PROPAGANDA COOPERADA;;;verba_ressarcimento;Outras receitas operacionais;0,5;Ressarcimento de marketing como serviço (débito padrão) – confirmar pelo contrato
+42;VERBAS COMERCIAIS;;;receita_verbas;Outras receitas operacionais;0,45;Verba de fornecedor: tratada como serviço (débito padrão) – confirmar a natureza (serviço, desconto ou ajuste posterior)
 43;RECEITA COM SERVICOS|SERVICOS PRESTADOS;RECEITA;;receita_servico;Outras receitas operacionais;0,8;Receita de serviço
 44;PORTAL DE FORNECEDORES;;;receita_servico;Outras receitas operacionais;0,5;Portal de fornecedores – receita de serviço (revisar)
 45;RECUPERACAO DE IMPOSTOS|RECUPERACAO FISCAL|CREDITOS TRIBUTARIOS|RECUPERACAO DE DESPESA|DOACOES RECEBIDAS;;;recuperacao_tributos;Outras receitas operacionais;0,85;Recuperação – sem efeito
 46;VALOR DA VENDA|VENDA DE IMOBILIZADO;;;receita_venda_imobilizado;Não operacional;0,6;Venda de imobilizado
 47;VALOR LIQUIDO DO BEM|BAIXA DO BEM;;;outras_sem_efeito;Não operacional;0,85;Baixa de imobilizado (custo contábil)
+49;JUROS S/ ARRENDAMENTOS;;;ajuste_ifrs16;Resultado financeiro;0,9;Juros do arrendamento (IFRS 16)
 50;IMPOSTO DE RENDA|CONTRIBUICAO SOCIAL;IMPOSTO DE RENDA;;ir_csll;IR e CSLL;0,98;IR/CSLL
 51;IFRS;;;ajuste_ifrs16;Ocupação;0,9;Ajuste IFRS 16
 52;DIREITO DE USO|CESSAO DE USO|REAVALIACAO|VALOR JUSTO;DEPRECIACAO;;deprec_sem_efeito;Depreciação e amortização;0,85;Sem efeito (IFRS 16 / reavaliação)
-49;JUROS S/ ARRENDAMENTOS;;;ajuste_ifrs16;Resultado financeiro;0,9;Juros do arrendamento (IFRS 16)
 60;JUROS|RENDIMENTO|DESCONTOS OBTIDOS|DESCONTOS CONCEDIDOS|ATUALIZACAO MONETARIA|ANTECIPACAO DE TITULOS|ANTECIPACAO CONTAS|ANTECIPACAO CARTAO|IOF|EQUIVALENCIA|VARIACAO CAMBIAL;;;financeiro;Resultado financeiro;0,85;Resultado financeiro
 70;PRO LABORE|ORDENADOS|SALARIO|HORAS EXTRAS|ADICIONAL NOTURNO|PARTICIPACAO NOS LUCROS|PROV P/FERIAS|PROV S/13|PROVISAO PARA 13|PROVISAO PARA FERIAS|FERIAS|AVISO PREVIO|PREMIO ASSIDUIDADE|AJUDA DE CUSTO|REEMBOLSO DESPESA COM PESSOAL|INSS|FGTS|INDENIZACOES TRABALHISTAS;;;pessoal;Despesas com pessoal;0,95;Folha e encargos
 71;COMISSOES;PESSOAL;;pessoal;Despesas com pessoal;0,9;Comissão de empregados
 72;FARDAMENTO|EPI|UNIFORME;;;beneficio_bens;Despesas com pessoal;0,85;Uniformes/EPI
-73;ALIMENTACAO DO TRABALHADOR|ALIMENTACAO AO TRABALHADOR;;;beneficio_alimentacao;Despesas com pessoal;0,5;Crédito depende de previsão em convenção coletiva
-74;ASSISTENCIA MEDICA|ASSISTENCIA ODONTOLOGICA;;;beneficio_saude;Despesas com pessoal;0,5;Crédito depende de previsão em convenção coletiva
-75;TREINAMENTO|CURSOS|BOLSAS DE ESTUDO;;;beneficio_educacao;Despesas com pessoal;0,5;Crédito a confirmar
+72,5;ALIMENTACAO+TICKET|VALE REFEICAO|VALE-REFEICAO|VALE ALIMENTACAO REFEICAO;;;beneficio_alimentacao;Despesas com pessoal;0,7;Vale-refeição: crédito informado pela emissora (proxy de redução de 40%)
+72,6;VALE ALIMENTACAO|VALE-ALIMENTACAO|CESTA BASICA;;;beneficio_alimentacao_va;Despesas com pessoal;0,7;Vale-alimentação: crédito informado pela emissora (proxy de redução de 60%)
+72,7;REFEICAO COLETIVA|REFEICOES COLETIVAS|COZINHA TERCEIRIZADA|FORNECIMENTO DE REFEICOES;;;beneficio_refeicao_coletiva;Despesas com pessoal;0,6;Refeição coletiva sob contrato: alíquota padrão com crédito (a confirmar)
+73;ALIMENTACAO DO TRABALHADOR|ALIMENTACAO AO TRABALHADOR;;;beneficio_alimentacao;Despesas com pessoal;0,5;Alimentação do trabalhador: crédito sem exigir convenção desde a LC 227/2026 – separar vale-refeição, vale-alimentação e refeição coletiva
+74;ASSISTENCIA MEDICA|ASSISTENCIA ODONTOLOGICA;;;beneficio_saude;Despesas com pessoal;0,5;Crédito condicionado à convenção coletiva e proporcional à parte da empresa (convencao_saude, parcela_empresa_saude)
+74,5;BOLSAS DE ESTUDO|BOLSA DE ESTUDO|AUXILIO EDUCACAO;;;beneficio_bolsa;Despesas com pessoal;0,6;Bolsa de estudo: redução de 60% e crédito condicionado à convenção (convencao_educacao)
+75;TREINAMENTO|CURSOS;;;beneficio_educacao;Despesas com pessoal;0,5;Treinamento ligado à atividade: alíquota padrão com crédito
 76;VALE TRANSPORTE;;;pessoal;Despesas com pessoal;0,6;Vale-transporte: transporte coletivo urbano com redução de alíquota – sem efeito relevante
-76,5;TRANSPORTE DE FUNCIONARIO;;;servico_pj;Despesas com pessoal;0,5;Fretamento de empregados: crédito a confirmar (art. 57)
+76,5;TRANSPORTE DE FUNCIONARIO;;;beneficio_sem_credito;Despesas com pessoal;0,5;Fretamento de empregados: premissa conservadora sem crédito (art. 57)
 77;ESTAGIARIOS|SEGURO DE VIDA;;;pessoal;Despesas com pessoal;0,7;Bolsa de estágio / seguro de vida
 78;EVENTOS SOCIAIS|ACIDENTE ASSOCIADOS;;;beneficio_sem_credito;Despesas com pessoal;0,55;Uso e consumo pessoal – sem crédito
 80;ALUGUEL PF;;;aluguel_imovel_pf;Ocupação;0,8;Locador pessoa física
@@ -40,7 +47,9 @@ ordem;palavras;contexto;exceto;tratamento;grupo_dre;confianca;observacao
 84;RESSARCIMENTO IPTU;;;tributo;Ocupação;0,9;Ressarcimento de IPTU
 90;ENERGIA;;;energia;Utilidades e energia;0,95;Energia elétrica (inclui provisões, reversões e ressarcimentos)
 91;AGUA;;;agua;Utilidades e energia;0,9;Água e esgoto
-92;GAS;;;gas;Utilidades e energia;0,85;Gás
+92;GAS;;;gas;Utilidades e energia;0,85;Gás (GLP): monofásico ad rem – gás natural fica na alíquota padrão até sair a alíquota
+92,5;GASOLINA;;;combustivel_gasolina;Utilidades e energia;0,85;Gasolina: monofásico ad rem
+92,6;ETANOL|ALCOOL COMBUSTIVEL;;;combustivel_etanol;Utilidades e energia;0,85;Etanol: monofásico ad rem
 93;OLEO DIESEL|COMBUSTIVEL;;;combustivel;Utilidades e energia;0,85;Combustível
 94;TELEFONIA|INTERNET|COMUNICACAO DE DADOS|COMUNICACOES;;;telecom;Utilidades e energia;0,85;Telecomunicações
 95;CORREIOS|MALOTES;;;servico_pj;Utilidades e energia;0,7;Serviço postal
@@ -50,16 +59,23 @@ ordem;palavras;contexto;exceto;tratamento;grupo_dre;confianca;observacao
 103;HOLDING;;;servico_pj;Serviços de terceiros;0,6;Serviço da holding (parte relacionada) – confirmar nota fiscal e regime
 104;ECAD|ROYALTIES|DIREITOS AUTORAIS;;;servico_pj;Serviços de terceiros;0,6;Direitos autorais
 105;PROTECAO AO CREDITO|GARANTIA ESTENDIDA;;;servico_pj;Outras despesas;0,55;Serviço
-106;ASSESSORIA|CONSULTORIA|AUDITORIA|SEGURANCA E VIGILANCIA|RECRUTAMENTO|SERVICOS TEMPORARIOS|INVENTARIO|CONTROLE PRAGAS|COLETA DE LIXO|TRANSPORTE DE VALORES|SERVICOS PRESTADOS PJ|SERVICOS DE ENGENHARIA|SERVICOS DE AUDITORIA|PESQUISA DE MERCADO|AFERICAO;;;servico_pj;Serviços de terceiros;0,85;Serviço tomado de PJ
+105,5;AFERICAO+IPEM|AFERICAO+INMETRO|IPEM|INMETRO|TAXA DE AFERICAO;;;tributo;Tributos e taxas;0,8;Aferição pelo IPEM/INMETRO é taxa (fora do campo do IBS/CBS) – a aferição por empresa privada continua serviço
+105,8;ASSESSORIA JURIDICA|ASSESSORIA CONTABIL|ASSESSORIA FISCAL|AUDITORIA|HONORARIOS ADVOCATICIOS|SERVICOS DE ENGENHARIA|CONSULTORIA;;;servico_profissional;Serviços de terceiros;0,6;Profissão intelectual: redução de 30% (art. 127) – confirmar requisitos do §1º
+106;ASSESSORIA|CONSULTORIA|AUDITORIA|SEGURANCA E VIGILANCIA|RECRUTAMENTO|SERVICOS TEMPORARIOS|INVENTARIO|CONTROLE PRAGAS|COLETA DE LIXO|TRANSPORTE DE VALORES|SERVICOS PRESTADOS PJ|SERVICOS DE ENGENHARIA|SERVICOS DE AUDITORIA|PESQUISA DE MERCADO|AFERICAO;;;servico_pj;Serviços de terceiros;0,85;"Serviço tomado de PJ (a aferição por empresa privada fica aqui; a do IPEM/INMETRO é taxa)"
 107;MATERIAL;;;material_consumo;Manutenção e materiais;0,85;Material de uso e consumo / manutenção
 108;MANUTENCAO|CONTRATOS DE MANUTENCAO;;;servico_pj;Manutenção e materiais;0,8;Serviço de manutenção
-109;REPRODUCOES|REVISTAS E PUBLICACOES|LANCHES|BRINDES;;;material_consumo;Outras despesas;0,6;Bens de consumo
-110;REFEICOES;;;beneficio_sem_credito;Outras despesas;0,45;Refeições em viagem – crédito a confirmar
-111;HOSPEDAGEM|PASSAGENS|CONDUCAO|ESTACIONAMENTO|PEDAGIO|DIARIAS|OUTRAS DESPESAS DE VIAGENS|DESPESAS COM VIAGENS;;;servico_pj;Outras despesas;0,6;Viagens a serviço
+108,5;BRINDES;;;brinde;Outras despesas;0,7;Brinde: débito sobre o valor de mercado na saída (≈ custo sem crédito)
+108,7;REFEICOES|REFEICAO EM VIAGEM;;;refeicao_restaurante;Outras despesas;0,6;Refeição em restaurante: redução de 40% e crédito vedado (arts. 275–276)
+109;REPRODUCOES|REVISTAS E PUBLICACOES|LANCHES;;;material_consumo;Outras despesas;0,6;Bens de consumo (lanches servidos na empresa: creditáveis)
+110,5;HOSPEDAGEM|HOTEL;;;hospedagem;Outras despesas;0,7;Hotelaria: redução de 40% e crédito vedado (a confirmar)
+110,6;DIARIAS|REEMBOLSO DE KM|REEMBOLSO KM|QUILOMETRAGEM;;;pessoal;Despesas com pessoal;0,7;Diárias e reembolso de quilometragem ao empregado: não são aquisição de bem ou serviço (art. 6º)
+111;PASSAGENS|CONDUCAO|ESTACIONAMENTO|PEDAGIO|OUTRAS DESPESAS DE VIAGENS|DESPESAS COM VIAGENS;;;servico_pj;Outras despesas;0,6;Viagens a serviço
 112;LICENCIAMENTO;;;tributo;Tributos e taxas;0,9;Licenciamento de veículos (taxa)
+112,5;FRETES ENTREGAS|FRETE S/ VENDAS|FRETES S/ VENDAS|FRETES SOBRE VENDAS|ENTREGAS A DOMICILIO|FRETE NA VENDA;;;frete_venda;Despesas comerciais;0,75;Frete na venda/entrega: já gera crédito de PIS/COFINS hoje (Lei 10.833, art. 3º, IX)
 113;FRETES;;;frete;Despesas comerciais;0,65;Frete – confirmar se é na venda (já dá crédito hoje)
 114;ARMAZENAGEM;;;servico_pj;Despesas comerciais;0,7;Armazenagem
-115;TELEVISAO|RADIO|OUTDOOR|JORNAIS|REVISTAS / JORNAIS|INFLUENCIADORES|ENCARTE|COMUNICACAO VISUAL|DISTRIBUICAO - GUERRILHA|CRM|PROPAGANDA|MARKETING;;;servico_pj;Marketing;0,8;Marketing e publicidade
+114,5;TELEVISAO|RADIO|JORNAIS|REVISTAS / JORNAIS;;ASSINATURA|CABO|DIGITAL|STREAMING;midia_imune;Marketing;0,7;Mídia imune (TV aberta, rádio, jornais e revistas – art. 9º): alcance sobre o espaço publicitário a confirmar
+115;OUTDOOR|INFLUENCIADORES|ENCARTE|COMUNICACAO VISUAL|DISTRIBUICAO - GUERRILHA|CRM|PROPAGANDA|MARKETING;;;servico_pj;Marketing;0,8;Marketing e publicidade
 120;CRED ICMS IMOBILIZADO|DIF. ALIQUOTA|DIF ALIQUOTA|DIFAL;;;icms_nao_recuperavel;Tributos e taxas;0,85;ICMS não recuperável
 121;AUTO DE INFRACAO|MULTAS;;;contingencia;Tributos e taxas;0,85;Multa
 122;OUTROS IMPOSTOS;;;tributo;Tributos e taxas;0,45;Natureza a confirmar
@@ -69,7 +85,7 @@ ordem;palavras;contexto;exceto;tratamento;grupo_dre;confianca;observacao
 132;;DEPRECIACAO;;deprec_bens;Depreciação e amortização;0,5;Efeito gradual (estado estacionário) – revisar
 140;CONTINGENCIA|CONTIGENCIA|INDENIZAC|DEVEDORES DUVIDOSOS|JUDICIAIS;;;contingencia;Provisões e contingências;0,9;Contingências e indenizações
 141;QUEBRA|SOBRAS|FALTAS;;;outras_sem_efeito;Outras despesas;0,85;Diferenças de caixa e quebras
-142;DOACOES;;;outras_sem_efeito;Outras despesas;0,55;Doação – fornecimento não oneroso pode ter débito (revisar)
+142;DOACOES;;RECEBIDAS;doacao;Outras despesas;0,55;Doação de mercadorias: estorno do crédito (art. 6º, VIII e §2º) – se for em dinheiro, revisar para outras_sem_efeito
 143;ASSOC|ASSOCIACAO DE CLASSE|CONTRIB. ASSOC;;;outras_sem_efeito;Outras despesas;0,7;Associação de classe
 150;;PESSOAL|ENCARGOS;;pessoal;Despesas com pessoal;0,6;Pelo grupo da conta
 151;;MARKETING|PROPAGANDA;;servico_pj;Marketing;0,55;Pelo grupo da conta

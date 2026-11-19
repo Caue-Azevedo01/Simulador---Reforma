@@ -317,11 +317,12 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
                             values=["valor", "pc_hoje", "iss_hoje", "pc_ano", "iss_ano", "deb_A", "efeito_A"]).fillna(0.0)
         pr = pr[(pr[("valor", a0)].abs() >= 0.0005e6) | (pr[("deb_A", a1)].abs() >= 0.0005e6)]
         m2 = lambda v: ("−" if v < -0.0005e6 else "") + br(abs(v) / 1e6, 3)
-        k_ = lambda a, red: (par.at[a, "cbs"] + par.at[a, "ibs"]) * (1 - red)
+        kk = rc.groupby(["tratamento", "ano"])["k"].first()                       # alíquota efetiva (inclui as específicas)
         v_ = lambda t_, c, a: float(pr.at[t_, (c, a)])
 
         def muda(t_):
             r = trat.loc[t_]
+            k_ = lambda a, red: float(kk.get((t_, a), (par.at[a, "cbs"] + par.at[a, "ibs"]) * (1 - red)))
             hoje_ = []
             if r["pc_embutido"] > 0:
                 hoje_.append(f"PIS/COFINS {pp(r['pc_embutido'], 2)}")
