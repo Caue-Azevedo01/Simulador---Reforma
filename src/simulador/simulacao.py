@@ -619,7 +619,7 @@ def montar_dre(tot: pd.DataFrame, fator: float = 1.0, par: pd.DataFrame | None =
         ("Margem bruta (% ROB pós-reforma)", t["lucro_bruto"] / (t["receita_bruta"] - t["cbs_debito"] - t["ibs_debito"])),
         ("2. Composição do CMV (reconciliação)", None), ("Custo de compra líquido (sem os tributos embutidos que acabam)", t["custo_compra"]),
         ("   Custo de compra antes da reforma (com ICMS-ST e PIS/COFINS monofásico embutidos)", c0),
-        ("   (−) ICMS-ST embutido que sai do custo (× (1 − fator do ICMS): 10% ao ano de 2029 a 2032, todo em 2033)", st_fora),
+        ("   (−) ICMS-ST embutido que sai do custo (cai com o ICMS: um décimo por ano de 2029 a 2032, todo em 2033)", st_fora),
         ("   (−) PIS/COFINS monofásico que sai do custo (a partir de 2027)", mono_fora),
         ("(+) ICMS + PIS/COFINS recuperáveis", t["icms_credito"] + t["pis_cofins_credito"]), ("(+) CBS + IBS recuperáveis", t["cbs_credito"] + t["ibs_credito"]),
         ("(+) IPI + Imposto Seletivo – não recuperáveis", t["ipi_custo"] + t["imposto_seletivo"]),

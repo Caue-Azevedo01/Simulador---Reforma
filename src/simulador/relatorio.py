@@ -195,7 +195,7 @@ FORMULAS_DRE = {
     "(=) CMV levado à DRE": ["(=) Valor bruto das compras", "(−) Créditos recuperáveis (ativo fiscal)"],
     "Custo de compra líquido (sem os tributos embutidos que acabam)": [
         "   Custo de compra antes da reforma (com ICMS-ST e PIS/COFINS monofásico embutidos)",
-        "   (−) ICMS-ST embutido que sai do custo (× (1 − fator do ICMS): 10% ao ano de 2029 a 2032, todo em 2033)",
+        "   (−) ICMS-ST embutido que sai do custo (cai com o ICMS: um décimo por ano de 2029 a 2032, todo em 2033)",
         "   (−) PIS/COFINS monofásico que sai do custo (a partir de 2027)"],
     "(=) Tributo líquido a recolher": ["Débitos sobre vendas", "(−) Créditos sobre compras"],
     "ROB pós-reforma (receita bruta sem CBS/IBS)": ["Receita bruta de vendas", "(−) CBS sobre vendas", "(−) IBS sobre vendas"],
