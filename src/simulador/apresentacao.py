@@ -420,12 +420,13 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
     ARV = DC == "arv_grupo"
     rotc = lambda c, desc, n: (curto(c, n + 6) if not str(desc or "").strip() else f"{c} – {curto(desc, n)}")
     # efeitos da ponte com a alíquota aberta por motivo (fim do PIS/COFINS, CBS, IBS) e o ajuste da ROB pós-reforma
-    CAB_EF = ["PIS/COF", "Monof.", "CBS", "IBS", "IPI", "IS", "ICMS/out.", "ROB"]
+    CAB_EF = ["PIS/COF", "Monof.", "CBS", "IBS", "IPI", "IS", "ICMS-ST", "ICMS/out.", "ROB"]
     efs = lambda r, cs=1: [sg(r["ef_pis_cofins_pp"], cs)[:-1], sg(r.get("ef_mono_pp", 0.0), cs)[:-1], sg(r["ef_cbs_pp"], cs)[:-1], sg(r["ef_ibs_pp"], cs)[:-1],
-                           sg(r["ef_ipi_pp"], cs)[:-1], sg(r["ef_is_pp"], cs)[:-1], sg(r["ef_icms_pp"] + r["ef_outros_pp"], cs)[:-1],
+                           sg(r["ef_ipi_pp"], cs)[:-1], sg(r["ef_is_pp"], cs)[:-1], sg(r.get("ef_st_pp", 0.0), cs)[:-1],
+                           sg(r["ef_icms_pp"] + r["ef_outros_pp"], cs)[:-1],
                            sg(r["ef_rob_pp"], cs)[:-1]]
     LEG_EF = ("PIS/COF = fim do PIS/COFINS na venda; Monof. = PIS/COFINS monofásico que sai do custo de compra; CBS e IBS = alíquota sobre a venda conforme o cClassTrib (padrão, redução de 60% ou zero); "
-              "IPI = fim do IPI; IS = Imposto Seletivo sem crédito; ICMS/out. = transição do ICMS (zero em 2027; extinto em 2033), com o ICMS-ST que sai do custo; "
+              "IPI = fim do IPI; IS = Imposto Seletivo sem crédito; ICMS-ST = ICMS-ST embutido no preço do fornecedor que sai do custo com o ICMS (2029–2033); ICMS/out. = transição do ICMS sobre a venda (zero em 2027; extinto em 2033); "
               "ROB = margem medida sobre a receita bruta sem CBS/IBS (por fora). Efeitos em p.p.; somam a variação da margem.")
     cor_pp = lambda v: RED if v.startswith(("−", "Aumento")) else (GREEN if v.startswith(("+", "Redução")) else None)
     escala = lambda ws, tot: [w_ * tot / sum(ws) for w_ in ws]
@@ -700,6 +701,8 @@ def gerar_pptx(con, destino: str | Path, cfg: Configuracao | None = None, client
                  ["Fim do IPI no custo de compra", rs_(pg["ef_ipi"]), sg(pg["ef_ipi_pp"], 2)[:-1] + " p.p."],
                  ["Imposto Seletivo sem crédito" + (f" (dos quais {mi(-imp_F)} pelo fator 1,45 dos importados)" if imp_F else ""),
                   rs_(pg["ef_is"]), sg(pg["ef_is_pp"], 2)[:-1] + " p.p."]]
+    if abs(float(pg.get("ef_st_pp", 0.0))) >= 0.00005:
+        ponte_lin.append(["ICMS-ST embutido que sai do custo de compra", rs_(pg["ef_st"]), sg(pg["ef_st_pp"], 2)[:-1] + " p.p."])
     if abs(float(pg["ef_icms_pp"] + pg["ef_outros_pp"])) >= 0.00005:
         ponte_lin.append(["ICMS e outros", rs_(pg["ef_icms"] + pg["ef_outros"]), sg(pg["ef_icms_pp"] + pg["ef_outros_pp"], 2)[:-1] + " p.p."])
     ponte_lin += [["Ajuste da ROB (receita sem a CBS/IBS cobrada por fora)", "", sg(pg["ef_rob_pp"], 2)[:-1] + " p.p."],
