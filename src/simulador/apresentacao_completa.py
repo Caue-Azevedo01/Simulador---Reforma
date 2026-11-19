@@ -69,16 +69,35 @@ def _esquerda(tb_, col: int, n: int) -> None:
         tb_.cell(i, col).text_frame.paragraphs[0].alignment = PP_ALIGN.LEFT
 
 
+POR_PAGINA_DRE = 28
+
+
 def _slide_dre(d: Deck, R: dict, cen: str, anos_mostra: list[int], titulo: str, com_expl: bool = True) -> None:
+    """DRE em uma ou mais páginas (até POR_PAGINA_DRE linhas cada; a página não termina num grupo sem as linhas dele)."""
     dre = R[cen]["dre"]
-    s = d.slide("DRE consolidada", titulo, f"{CENARIOS[cen]}. R$ milhões. ECD de {R['anos'][0]} = cenário atual.")
+    pags, atual = [], []
+    for i in range(len(dre)):
+        atual.append(i)
+        prox_grupo = i + 1 < len(dre) and dre.iloc[i + 1]["nivel"] != 2
+        if len(atual) >= POR_PAGINA_DRE - 6 and prox_grupo or len(atual) >= POR_PAGINA_DRE:
+            pags.append(atual); atual = []
+    if atual:
+        pags.append(atual)
+    for n_p, idx in enumerate(pags, 1):
+        tit = titulo + (f" ({n_p}/{len(pags)})" if len(pags) > 1 else "")
+        _slide_dre_pag(d, R, cen, anos_mostra, tit, com_expl, dre.iloc[idx])
+
+
+def _slide_dre_pag(d: Deck, R: dict, cen: str, anos_mostra: list[int], titulo: str, com_expl: bool, dre) -> None:
+    sub = "DRE gerencial do cliente (grupo e detalhamento de cada conta). " if "ger" in str(R.get("estrutura", "")) else ""
+    s = d.slide("DRE consolidada", titulo, f"{sub}{CENARIOS[cen]}. R$ milhões. ECD de {R['anos'][0]} = cenário atual.")
     linhas, dest = [], []
     for x in dre.itertuples():
         rot = ("   " if x.nivel == 2 else "") + _corta(x.linha.replace("(=) ", "= ").replace("(−) ", "− "), 44)
         lin = [rot] + [_m(float(dre.at[x.Index, a])) for a in anos_mostra]
         if com_expl:
             lin.append(_corta(x.explicacao, 100) or " ")
-        linhas.append(lin); dest.append(x.tipo == "subtotal")
+        linhas.append(lin); dest.append(x.tipo in ("subtotal", "grupo"))
     n = len(linhas)
     wn = 1.05 if com_expl else 1.45
     larg = [3.2] + [wn] * len(anos_mostra)
@@ -246,7 +265,11 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
     cat[cl["tipo"] == "icms_custo"] = "ICMS não recuperável (acaba com o ICMS)"
     cat[cl["tratamento"] == A_IDENTIFICAR] = "A identificar com a empresa"
     cat[cl["tipo"] == "fora"] = "Compensação (fora do resultado)"
-    cat[cl["grupo_dre"].isin([GRUPO_IR, "Resultado financeiro"])] = ""          # fora da DRE operacional
+    if "ger_grupo" in cl.columns:                                               # DRE gerencial: financeiro e IR pelo grupo do cliente
+        from .dre_gerencial import FORA_DA_DRE
+        cat[cl["ger_grupo"].isin(FORA_DA_DRE) & (cl["tipo"] != "operacao")] = ""
+    else:
+        cat[cl["grupo_dre"].isin([GRUPO_IR, "Resultado financeiro"])] = ""          # fora da DRE operacional
     ordem = ["Operação – vendas, tributos e CMV (módulo 1)", "Despesa que gera crédito de IBS/CBS", "Despesa sem crédito (uso e consumo pessoal)",
              "Outra receita que gera débito de IBS/CBS", "ICMS não recuperável (acaba com o ICMS)",
              "Sem efeito de IBS/CBS", "A identificar com a empresa", "Compensação (fora do resultado)"]
@@ -266,14 +289,24 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
 
     # ---- crédito sobre despesas (só grupos de despesa; abaixo de cada grupo, o que há nele)
     fora = [GRUPO_IR, GRUPO_FORA, GRUPO_OPERACAO, "Outras receitas operacionais"]
-    de = calc[(calc["tipo"] == "despesa") & ~calc["grupo_dre"].isin(fora)]
-    pv = de.pivot_table(index="grupo_dre", columns="ano", values="cred_ibs_cbs", aggfunc="sum").fillna(0.0)
-    hoje = de[de["ano"] == a0].groupby("grupo_dre")["cred_pc_hoje"].sum()
-    base_g = de[de["ano"] == a0].groupby("grupo_dre")["valor"].sum()
-    grupos = [x for x in ORDEM_GRUPOS if x in pv.index] + [x for x in pv.index if x not in ORDEM_GRUPOS]
+    gcol = "grupo_dre"
+    if "ger_grupo" in calc.columns:                       # DRE gerencial: crédito por grupo do cliente (T)
+        from .dre_gerencial import FORA_DA_DRE
+        gcol, fora = "ger_grupo", list(FORA_DA_DRE)
+    de = calc[(calc["tipo"] == "despesa") & ~calc[gcol].isin(fora)]
+    pv = de.pivot_table(index=gcol, columns="ano", values="cred_ibs_cbs", aggfunc="sum").fillna(0.0)
+    hoje = de[de["ano"] == a0].groupby(gcol)["cred_pc_hoje"].sum()
+    base_g = de[de["ano"] == a0].groupby(gcol)["valor"].sum()
+    if gcol == "ger_grupo":
+        from .dre_gerencial import ORDEM_T
+        ordem_g = [g for b in ORDEM_T.values() for g in b]
+        grupos = [x for x in ordem_g if x in pv.index] + sorted(x for x in pv.index if x not in ordem_g)
+        grupos = [x for x in grupos if abs(float(base_g.get(x, 0))) >= 0.5e3 or float(pv.loc[x].abs().max()) >= 0.5e3]
+    else:
+        grupos = [x for x in ORDEM_GRUPOS if x in pv.index] + [x for x in pv.index if x not in ORDEM_GRUPOS]
     contas_g = cl[(cl["tipo"] == "despesa")].assign(av=lambda t: t["valor"].abs()).sort_values("av", ascending=False)
     def _principais(g_):
-        x = contas_g[(contas_g["grupo_dre"] == g_) & (contas_g["valor"] < 0)]["descricao"].astype(str).str.strip()
+        x = contas_g[(contas_g[gcol] == g_) & (contas_g["valor"] < 0)]["descricao"].astype(str).str.strip()
         x = x[~x.str.match(r"^\s*\(\s*-\s*\)|^\s*\(-")]
         x = x[~x.map(lambda v: normaliza(v).replace(" ", "")[:8]).duplicated()].head(4)
         return ", ".join(_corta(v[:1].upper() + v[1:].lower(), 30) for v in x)

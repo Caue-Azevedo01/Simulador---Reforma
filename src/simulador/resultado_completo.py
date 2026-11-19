@@ -79,6 +79,10 @@ def montar(pasta: Path | str, cfg: Configuracao | None = None, cl: pd.DataFrame 
     cl = vinculo(pasta, cfg) if cl is None else cl
     if cl.empty:
         raise ValueError("o projeto não tem o balancete contábil (ECD) importado – use “Balancete contábil (ECD)…” no painel")
+    from . import dre_gerencial
+    mapa = dre_gerencial.ler(pasta)
+    if not mapa.empty and "ger_linha" not in cl.columns:          # DRE gerencial do cliente: linhas pelo N, grupos pelo T
+        cl = dre_gerencial.aplicar(cl, mapa)
     if not (pasta / "simulador.db").exists():
         raise ValueError("processe o projeto no módulo 1 antes: o resultado completo parte das vendas e compras")
     con = banco.conectar(pasta / "simulador.db", base=False)
@@ -87,7 +91,7 @@ def montar(pasta: Path | str, cfg: Configuracao | None = None, cl: pd.DataFrame 
     finally:
         con.close()
     r = montar_tudo(cl, m1, cfg)
-    r.update(cl=cl, m1=m1)
+    r.update(cl=cl, m1=m1, estrutura='gerencial' if 'ger_linha' in cl.columns else 'ecd')
     # tributos sobre o consumo no balanço (a recuperar / a recolher): posição da ECD e projeção
     from .tributos_balanco import contas_ecd, projetar
     try:
@@ -114,6 +118,12 @@ def _ref(aba: str, lin: int, col: int, abs_=True) -> str:
 def _colref(aba: str, col: int, l0: int, l1: int) -> str:
     c = xl_col_to_name(col)
     return f"'{aba}'!${c}${l0 + 1}:${c}${l1 + 1}"
+
+
+def _crit(txt: str) -> str:
+    """Critério literal do SOMASES (sem curinga e com aspas escapadas)."""
+    t = str(txt).replace("~", "~~").replace("*", "~*").replace("?", "~?").replace('"', '""')
+    return f'"{t}"'
 
 
 def _f(ws, lin, col, formula, fmt, valor):
@@ -427,6 +437,14 @@ def _aba_operacao(wb, fmt, R, anos, a0) -> dict:
         frm(p + "dev", "(−) Devoluções e cancelamentos", lambda c: f"{B_('c_dev')}*{C('f_rb', c)}", O["devolucao"])
         frm(p + "rl", "(=) Receita líquida de vendas", lambda c, p=p: f"SUM({C(p + 'rb', c)}:{C(p + 'dev', c)})", O["receita_liquida"], sub=True)
         frm(p + "cmv", "(−) CMV", lambda c: f"{B_('c_cmv')}*{C('f_cmv', c)}", O["cmv"])
+        for lab, dl in op.get("cmv_linhas", {}).items():          # DRE gerencial: CMV contábil por linha do cliente × variação do CMV
+            i = lin[0]; L[p + "c:" + lab] = i
+            ws.write(i, 0, f"   CMV – {dl['grupo']} / {dl.get('rotulo') or lab}")
+            ws.write_number(i, 1, dl["base"], fmt["rs"])
+            for j, a in enumerate(anos, 2):
+                c = xl_col_to_name(j)
+                _f(ws, i, j, f"=$B${i + 1}*{C('f_cmv', c)}", fmt["rs"], O["c:" + lab][a])
+            lin[0] += 1
         ano_ = lambda c: f"{c}$4"
         frm(p + "est_ic", "   Estorno de crédito de IBS/CBS sobre as perdas (perdas × mix do ano)",
             lambda c: f"{B_('c_perdas')}*INDEX(P_MIX,MATCH({ano_(c)},P_ANO,0))", O["estorno_perdas_ibs_cbs"])
@@ -466,7 +484,7 @@ def _aba_dre(wb, fmt, R, cen, anos, a0, L_op, faixas) -> dict:
     p = cen.lower() + "_"
     mapa_op = {"rb": "rb", "icms": "icms", "pc": "pc", "ipi": "ipi", "cbs": "cbs", "ibs": "ibs", "dev": "dev", "rl": "rl", "cmv": "cmv", "est": "est",
                "lb": "lb"}
-    L = {}
+    L = {r_.chave: i_ for i_, r_ in enumerate(dre.itertuples(), h + 1)}      # linhas de grupo somam linhas abaixo delas
     (d0, d1), (r0, r1), (o0, o1) = faixas["CD"], faixas["CR"], faixas["CO"]
     col_cr = 20 if cen == "A" else 24
     subt = []
@@ -478,11 +496,15 @@ def _aba_dre(wb, fmt, R, cen, anos, a0, L_op, faixas) -> dict:
             c = xl_col_to_name(j); cab = f"{c}${h + 1}"
             v = dre.at[r.Index, a]
             k = r.chave
-            if k in mapa_op:
+            soma = str(getattr(r, "soma", "") or "") if "soma" in dre.columns else ""
+            if soma and soma != "nan":
+                f_ = "=" + "+".join(f"{c}{L[x] + 1}" for x in soma.split("|"))
+            elif k in mapa_op:
                 f_ = "=" + _ref(ABA_OP, L_op[p + mapa_op[k]], j + 1, abs_=False)
+            elif k.startswith("c:"):
+                f_ = "=" + _ref(ABA_OP, L_op[p + k], j + 1, abs_=False)
             elif k.startswith("g:"):
-                g = f"$A{i + 1}"
-                gtxt = f'TRIM({g})'
+                gtxt = _crit(k[2:])
                 f_ = (f"=SUMIFS({_colref(ABA_CD, 26, d0, d1)},{_colref(ABA_CD, 2, d0, d1)},{gtxt},{_colref(ABA_CD, 4, d0, d1)},{cab})"
                       f"+SUMIFS({_colref(ABA_CR, col_cr, r0, r1)},{_colref(ABA_CR, 2, r0, r1)},{gtxt},{_colref(ABA_CR, 4, r0, r1)},{cab})"
                       f"+SUMIFS({_colref(ABA_CO, 8, o0, o1)},{_colref(ABA_CO, 2, o0, o1)},{gtxt},{_colref(ABA_CO, 4, o0, o1)},{cab})")
@@ -750,13 +772,18 @@ def _aba_vinculo(wb, fmt, cl, cfg, a0, rv):
                         f"Valor {a0} (resultado)": v["valor"], "Tratamento": v["tratamento"], "Grupo DRE": v["grupo_dre"],
                         "Confiança": v["confianca"], "Revisar": v["revisar"].map({True: "Sim", False: ""}), "Regra": v["regra"],
                         "Observação": v["observacao"], "Origem": v["origem"], COL_TRAT_REV: "", COL_GRUPO_REV: ""})
+    if "ger_grupo" in v.columns:                     # DRE gerencial do cliente: grupo (T) e detalhamento (N) de cada conta
+        tab.insert(7, "Grupo gerencial (cliente)", v["ger_grupo"].values)
+        tab.insert(8, "Detalhamento gerencial (cliente)", v["ger_pacote"].values)
     lin = 3
     _tabela(ws, tab, lin, fmt, {"Confiança": "pct", "Meses": "int"},
             {"Conta": 13, "Descrição": 38, "Contas superiores": 46, "Meses": 7, f"Valor {a0} (resultado)": 16, "Tratamento": 22, "Grupo DRE": 26,
-             "Confiança": 10, "Revisar": 8, "Regra": 34, "Observação": 50, "Origem": 13, COL_TRAT_REV: 22, COL_GRUPO_REV: 26})
+             "Confiança": 10, "Revisar": 8, "Regra": 34, "Observação": 50, "Origem": 13, COL_TRAT_REV: 22, COL_GRUPO_REV: 26,
+             "Grupo gerencial (cliente)": 24, "Detalhamento gerencial (cliente)": 30})
     n = len(tab)
     jt, jg = list(tab.columns).index(COL_TRAT_REV), list(tab.columns).index(COL_GRUPO_REV)
-    ws.conditional_format(lin + 1, 0, lin + n, len(tab.columns) - 3, {"type": "formula", "criteria": f'=$I{lin + 2}="Sim"', "format": fmt["rev"]})
+    col_rev = xl_col_to_name(list(tab.columns).index("Revisar"))
+    ws.conditional_format(lin + 1, 0, lin + n, len(tab.columns) - 3, {"type": "formula", "criteria": f'=${col_rev}{lin + 2}="Sim"', "format": fmt["rev"]})
     ls = wb.add_worksheet("Listas"); ls.hide()
     for i, t__ in enumerate(trat.index):
         ls.write(i, 0, t__)

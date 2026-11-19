@@ -1229,7 +1229,9 @@ class Painel(QMainWindow):
         bar.addWidget(segmento([("UF das lojas", "", self.uf_lojas, "UF de cada loja (estabelecimento que vendeu)", False),
                                 ("Árvore de produtos", "", self.arvore_produtos, "Árvore de grupos e subgrupos de produtos do cliente", False),
                                 ("Itens importados (IS)", "", self.itens_importados, "Itens importados sujeitos ao Imposto Seletivo", False),
-                                ("Balancete (ECD)", "", self.balancete, "Balancete contábil (ECD) do ano-base", False)]))
+                                ("Balancete (ECD)", "", self.balancete, "Balancete contábil (ECD) do ano-base", False),
+                                ("DRE gerencial", "", self.dre_gerencial, "Grupo e detalhamento da DRE gerencial do cliente por conta contábil "
+                                 "(módulo 2: a DRE passa a seguir essa estrutura)", False)]))
         self.lbl_compl = QLabel(""); self.lbl_compl.setObjectName("subtitulo")
         self.lbl_compl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)     # não alarga a janela; texto completo na dica
         bar.addStretch(1)
@@ -1817,6 +1819,17 @@ class Painel(QMainWindow):
         self._log(f"{titulo.rstrip('…')}: {texto}")
         QMessageBox.information(self, titulo, texto + "\n\nClique em Processar para refletir na análise.")
         self._le_ufs_informadas(); self._mostrado = None; self._atualiza()
+
+    def dre_gerencial(self):
+        """DRE gerencial do cliente (tb_balancete.xlsx, aba tb_bl_consolidado): grupo (T) e detalhamento (N) de cada conta contábil."""
+        from simulador import dre_gerencial
+        self._complemento("DRE gerencial do cliente…", "Planilhas (*.xlsx *.xls)", dre_gerencial.importar,
+                          lambda r: f"{fmt_int(r['contas'])} contas de {r['bandeira']}: {r['grupos']} grupos e {r['pacotes']} detalhamentos. "
+                                    f"{r['divididas']} conta(s) abertas pelo cliente em mais de um detalhamento ficam no mais frequente. "
+                                    "O resultado completo (módulo 2) passa a montar a DRE por essa estrutura.")
+        self._rc_proj = None
+        if self.pilha.currentIndex() == 1:
+            self._rc_carrega()
 
     def itens_importados(self):
         """Lista do cliente com os itens que ele mesmo importa: no Imposto Seletivo, 100% importados (fator de ajuste do art. 8º)."""

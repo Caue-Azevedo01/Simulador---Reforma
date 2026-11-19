@@ -84,6 +84,14 @@ def operacao(cl: pd.DataFrame, m1: pd.DataFrame, cfg: Configuracao | None = None
     A["devolucao"] = base["devolucao"] * r["f_rb"]
     A["receita_liquida"] = A["receita_bruta"] + trib + A["devolucao"]
     A["cmv"] = base["cmv"] * r["f_cmv"]
+    # DRE gerencial: o CMV contábil aberto pelas linhas do cliente (cada conta × variação do CMV do módulo 1)
+    cmv_linhas = {}
+    if "ger_linha" in cl.columns:
+        cc = cl[lo == "cmv"]
+        for lab, g in cc.groupby("ger_linha", sort=False):
+            cmv_linhas[lab] = dict(grupo=g["ger_grupo"].iloc[0], bloco=g["ger_bloco"].iloc[0] or "Lucro Bruto", base=float(g["valor"].sum()),
+                                   rotulo=g["ger_pacote"].iloc[0])
+            A["c:" + lab] = cmv_linhas[lab]["base"] * r["f_cmv"]
     # estorno do crédito sobre as perdas de estoque (art. 47, §§6º e 7º): perdas × mix de IBS/CBS do ano; o estorno de ICMS de hoje
     # (já no valor contábil, se estorno_icms_perdas_hoje = 1) cai com o ICMS
     mix, mix0 = mix_credito(m1, cfg, anos)
@@ -103,7 +111,7 @@ def operacao(cl: pd.DataFrame, m1: pd.DataFrame, cfg: Configuracao | None = None
     ap["cred_atual_compras"] = (m1["icms_credito"] + m1["pis_cofins_credito"]) * esc_cred
     ap["estorno_perdas_ibs_cbs"] = -A["estorno_perdas_ibs_cbs"]
     ap["estorno_perdas_icms_var"] = -A["estorno_perdas_icms_var"]
-    return dict(A=A, fatores=r, base=base, linha=lo, apuracao=ap, esc_deb=esc_deb, esc_cred=esc_cred, mix=mix, mix0=mix0)
+    return dict(A=A, fatores=r, base=base, linha=lo, apuracao=ap, esc_deb=esc_deb, esc_cred=esc_cred, mix=mix, mix0=mix0, cmv_linhas=cmv_linhas)
 
 
 # ------------------------------------------------------------------ despesas e outras receitas: cálculo por conta e ano
@@ -172,7 +180,8 @@ def calculo_contas(cl: pd.DataFrame, cfg: Configuracao, anos: list[int], m1: pd.
     trat = tratamentos(cfg)
     pa = parametros_ano(cfg, anos, m1)
     _, mix0 = mix_credito(m1, cfg, anos)
-    c = cl[~cl["tipo"].isin(["operacao", "fora"])][["conta", "descricao", "grupo_dre", "tratamento", "tipo", "valor"]]
+    c = cl[~cl["tipo"].isin(["operacao", "fora"])][["conta", "descricao", "grupo_dre", "tratamento", "tipo", "valor"]
+                                                   + (["ger_grupo"] if "ger_grupo" in cl.columns else [])]
     x = c.merge(pd.DataFrame({"ano": anos}), how="cross")
     x = x.join(trat[["creditavel", "credito_pc_atual", "pc_embutido", "iss_icms_embutido", "reducao", "base_cred_pc", "estorno_mix",
                      "estorno_icms_hoje"]], on="tratamento")
@@ -272,7 +281,10 @@ def _txt_grupo(g: str, calc: pd.DataFrame, a1: int, a0: int) -> str:
 
 
 def montar_dre(cl: pd.DataFrame, calc: pd.DataFrame, op: dict, cfg: Configuracao, cenario: str) -> pd.DataFrame:
-    """Linhas × anos da DRE consolidada no cenário 'A' ou 'B'. Colunas: linha, nivel, tipo, chave, explicacao, <anos>."""
+    """Linhas × anos da DRE consolidada. Colunas: linha, nivel, tipo, chave, explicacao, soma, <anos>. Com o mapa da DRE gerencial do
+    cliente (cl.ger_linha), as linhas são os detalhamentos (N) agrupados pelos grupos (T) do cliente."""
+    if "ger_linha" in cl.columns:
+        return montar_dre_gerencial(cl, calc, op, cfg, cenario)
     O = op[cenario]
     anos = list(O.index); a0, a1 = anos[0], anos[-1]
     col = f"valor_{cenario}"
@@ -318,6 +330,93 @@ def montar_dre(cl: pd.DataFrame, calc: pd.DataFrame, op: dict, cfg: Configuracao
     ebit = ebitda + dep
     add("(=) Resultado operacional (EBIT)", ebit, 0, "subtotal", "ebit",
         "Resultado depois das outras despesas e receitas. A DRE para aqui: resultado financeiro e IR/CSLL ficam fora (foco nos tributos indiretos).")
+    return pd.DataFrame(lin)
+
+
+def _topo_dre(O, add) -> None:
+    add("Receita bruta de vendas", O["receita_bruta"], 1, "valor", "rb", "Mantida: o preço ao consumidor não muda.")
+    add("(−) ICMS sobre vendas", O["icms"], 2, "valor", "icms", "Reduzido a 90%, 80%, 70% e 60% da alíquota de 2029 a 2032; extinto em 2033.")
+    add("(−) PIS/COFINS sobre vendas", O["pis_cofins"], 2, "valor", "pc", "Extinto em 2027 (substituído pela CBS).")
+    if O["ipi"].abs().sum() > 0.5:
+        add("(−) IPI sobre vendas", O["ipi"], 2, "valor", "ipi", "Zerado em 2027 (exceto Zona Franca).")
+    add("(−) CBS sobre vendas", O["cbs"], 2, "valor", "cbs", "CBS do cronograma × cClassTrib de cada produto (reduções de 60% e alíquota zero) – módulo 1.")
+    add("(−) IBS sobre vendas", O["ibs"], 2, "valor", "ibs", "IBS de 0,10% (2027) a 17,70% (2033) × cClassTrib – módulo 1.")
+    add("(−) Devoluções e cancelamentos", O["devolucao"], 2, "valor", "dev", "Acompanham a receita bruta.")
+    add("(=) Receita líquida de vendas", O["receita_liquida"], 0, "subtotal", "rl", "Varia com a troca de ICMS e PIS/COFINS por CBS e IBS.")
+
+
+def montar_dre_gerencial(cl: pd.DataFrame, calc: pd.DataFrame, op: dict, cfg: Configuracao, cenario: str) -> pd.DataFrame:
+    """DRE pela estrutura gerencial do cliente: receita e tributos sobre vendas (módulo 1); bloco do lucro bruto com o CMV aberto
+    pelas linhas do cliente (módulo 1) e as demais contas do bloco (módulo 2); despesas totais por grupo (T) e detalhamento (N) →
+    EBITDA; abaixo do EBITDA (depreciação, holding, não operacionais) → resultado operacional (EBIT). Financeiro e IR/CSLL ficam fora."""
+    from . import dre_gerencial as dg
+    from .apresentacao import mi as _mi
+    _mi2 = lambda v: _mi(v, 2)
+    O = op[cenario]
+    anos = list(O.index); a0, a1 = anos[0], anos[-1]
+    col = f"valor_{cenario}"
+    lin = []
+
+    def add(rot, vals, nivel=1, tipo="valor", chave="", expl="", soma=""):
+        r_ = dict(linha=rot, nivel=nivel, tipo=tipo, chave=chave, explicacao=expl, soma=soma)
+        r_.update({a: float(v) for a, v in zip(anos, vals)})
+        lin.append(r_)
+        return pd.Series([float(v) for v in vals], index=anos)
+
+    _topo_dre(O, add)
+    info = cl[~cl["tipo"].isin(["operacao", "fora"])].drop_duplicates("ger_linha").set_index("ger_linha")[["ger_grupo", "ger_bloco", "ger_pacote"]]
+    piv = calc.pivot_table(index="grupo_dre", columns="ano", values=col, aggfunc="sum").reindex(columns=anos).fillna(0.0)
+    base0 = calc[calc["ano"] == a0].groupby("grupo_dre")["valor"].sum()
+    linhas = []
+    rot_cmv = {k.upper() for k in op.get("cmv_linhas", {})}
+    for lab, d in op.get("cmv_linhas", {}).items():
+        linhas.append((d["bloco"] or dg.BLOCO_LB, d["grupo"], "c:" + lab, d.get("rotulo") or lab, O["c:" + lab], d["base"],
+                       "Contas do CMV contábil × variação do custo simulado no módulo 1 (créditos de CBS/IBS no lugar de ICMS e PIS/COFINS)."))
+    for lab in piv.index:
+        if lab not in info.index:
+            continue
+        g, b = info.at[lab, "ger_grupo"], info.at[lab, "ger_bloco"]
+        if g in dg.FORA_DA_DRE:
+            continue
+        rot = info.at[lab, "ger_pacote"] or lab
+        rot = f"{rot} – demais contas" if lab.upper() in rot_cmv else rot
+        linhas.append((b or dg.BLOCO_DESP, g, "g:" + lab, rot, piv.loc[lab], float(base0.get(lab, 0.0)), _txt_grupo(lab, calc, a1, a0)))
+    L = pd.DataFrame(linhas, columns=["bloco", "grupo", "chave", "rot", "serie", "base", "expl"])
+    L = L[[float(s_.abs().max()) >= 0.5 for s_ in L["serie"]]]          # linhas zeradas em todos os anos ficam fora
+    val = {}
+
+    def bloco(nome):
+        chaves = []
+        x = L[L["bloco"] == nome]
+        for g in dg.ordem_grupos(nome, x.sort_values("base", key=abs, ascending=False)["grupo"]):
+            filhos = x[x["grupo"] == g].sort_values("base", key=abs, ascending=False)
+            tot = pd.Series(0.0, index=anos)
+            for f in filhos.itertuples():
+                tot = tot + f.serie.reindex(anos).astype(float)
+            val["t:" + g] = add(g, tot, 1, "grupo", "t:" + g, "", "|".join(filhos["chave"]))
+            for f in filhos.itertuples():
+                add(f.rot, f.serie.reindex(anos), 2, "valor", f.chave, f.expl)
+            chaves.append("t:" + g)
+        return chaves
+
+    soma_ = lambda ks: sum((val[k] for k in ks), pd.Series(0.0, index=anos))
+    t_lb = bloco(dg.BLOCO_LB)
+    partes = ["rl"] + t_lb
+    lb = O["receita_liquida"] + soma_(t_lb)
+    if op["base"].get("perdas", 0.0):
+        add("(−) Estorno de crédito sobre perdas de estoque", O["estorno_perdas"], 2, "valor", "est",
+            f"Perdas de estoque do CMV ({_mi2(-op['base']['perdas'])}) × alíquota média de crédito de IBS/CBS das compras do ano "
+            "(LC 214, art. 47, §§6º e 7º); o estorno de ICMS de hoje cai com o ICMS.")
+        lb = lb + O["estorno_perdas"]
+        partes.append("est")
+    val["lb"] = add("(=) Lucro bruto", lb, 0, "subtotal", "lb", "Bloco do lucro bruto da DRE gerencial do cliente.", "|".join(partes))
+    t_d = bloco(dg.BLOCO_DESP)
+    val["ebitda"] = add("(=) EBITDA", val["lb"] + soma_(t_d), 0, "subtotal", "ebitda", "Lucro bruto menos as despesas totais da DRE gerencial.",
+                        "|".join(["lb"] + t_d))
+    t_l = bloco(dg.BLOCO_LL)
+    add("(=) Resultado operacional (EBIT)", val["ebitda"] + soma_(t_l), 0, "subtotal", "ebit",
+        "Depois da depreciação, da holding e dos não operacionais. A DRE para aqui: resultado financeiro e IR/CSLL ficam fora "
+        "(foco nos tributos indiretos).", "|".join(["ebitda"] + t_l))
     return pd.DataFrame(lin)
 
 
