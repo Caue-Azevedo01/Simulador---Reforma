@@ -370,8 +370,9 @@ def _comentarios(M, js):
             chave = t_
             bl = str(tt.at[t_, "base_legal"]).strip(chr(34)).strip()
             txt = str(tt.at[t_, "descricao"]).strip(chr(34)).rstrip(".") + (f" ({bl})." if bl and bl not in ("—", "-", "nan") else ".")
-        g = grupos.setdefault(chave, dict(nomes=[], txt=txt, c25=0.0, cr33=0.0, conf=False))
+        g = grupos.setdefault(chave, dict(nomes=[], txt=txt, c25=0.0, cr33=0.0, conf=False, ecd=0.0, liq=0.0, sint=bool(l.get("sint"))))
         g["nomes"].append(nome); g["c25"] += v["c25"]; g["cr33"] += v[2033]; g["conf"] |= conf
+        g["ecd"] += v["ecd"]; g["liq"] += v.get("liq", {}).get(2027, v["ecd"])
     out = []
     for g in grupos.values():
         nomes = ", ".join(g["nomes"][:6]) + (f" e mais {len(g['nomes']) - 6}" if len(g["nomes"]) > 6 else "")
@@ -381,6 +382,9 @@ def _comentarios(M, js):
         if g["cr33"] > 500 and g["c25"] <= 500:
             txt += (f" Na reforma o CBS/IBS vem destacado por fora e volta como crédito: a despesa líquida cai (crédito de R$ {_mi(g['cr33'])} mil "
                     "em 2033).")
+        if not g["sint"] and g["ecd"] < -500 and g["c25"] > 500 and g["liq"] < g["ecd"] * 1.005:   # despesa (negativa) maior em 2027
+            txt += (" A despesa sobe em 2027: a ECD já vem líquida do crédito de PIS/COFINS de hoje (9,25%, lançado em PIS/COFINS a recuperar), "
+                    "que acaba; o fornecedor só tira do preço o que embute (3,65% no lucro presumido) e o CBS/IBS volta como crédito.")
         if g["conf"]:
             txt += " Classificação a confirmar com o cliente."
         txt = re.sub(r"\s*\((?:ver )?config/[^)]*\)", "", txt)          # referências internas do cadastro não vão para o cliente
@@ -903,8 +907,7 @@ def _slide_locacao(d, M, ls):
     from .apresentacao import LIGHT, NAVY, RED
     frac = M["frac"]; f_ = f"{frac:.0%}"
     s = d.slide("Créditos sobre despesas", "Locação de imóveis por tipo de locador",
-                "Valores em R$ mil (1 = mil reais). Aluguel de 2025 pela ECD, dividido pela proporção de cada classe (planilha de aluguéis do cliente); CBS/IBS e efeito "
-                "da simulação do módulo 2.")
+                "Valores em R$ mil (1 = mil reais). Aluguel de 2025 pela ECD por classe de locador (planilha do cliente); CBS/IBS e efeito do módulo 2.")
     cl_, lc = M["calc_loc"], M["classes_loc"]
     nomes = {"loc_pr_integrou": "Partes relacionadas – imóvel já foi do Cliente", "loc_pr": "Partes relacionadas – demais imóveis",
              "loc_terceiro_regular": "Terceiros (lucro presumido)", "loc_imune": "Entidade imune", "loc_isenta": "Entidade isenta (a confirmar)",
@@ -956,11 +959,15 @@ def _slide_locacao(d, M, ls):
         [("Hoje (PIS/COFINS): ", {"bold": True, "color": NAVY}),
          (f"a EFD de 2025 mostra crédito de R$ {_mi(c25)} mil sobre a base cheia do aluguel. Sobre os imóveis que já foram da empresa o crédito é "
           f"vedado (Lei 10.865/2004, art. 31, §3º): cerca de R$ {_mi(c25 * frac)} mil por ano expostos (contingência de até 5 anos). "
-          "O cálculo oficial segue a EFD (crédito tomado); o cenário legal está na chave credito_pc_hoje_pr_integrou.", {})],
+          "O cálculo oficial segue a EFD (crédito tomado); o cenário legal (sem esse crédito) está calculado à parte.", {})],
+        [("Por que a despesa de aluguel sobe: ", {"bold": True, "color": NAVY}),
+         ("a ECD de 2025 já vem líquida do crédito de PIS/COFINS de 9,25% (lançado em PIS/COFINS a recuperar). Na reforma esse crédito acaba e "
+          "o locador no lucro presumido só tira do preço os 3,65% que embute; o CBS/IBS vem por fora e volta como crédito. Por isso a despesa "
+          f"sobe ~6,2%: R$ {_mi(-tot[4])} mil por ano a partir de 2027.", {})],
         [("Na reforma (CBS/IBS): ", {"bold": True, "color": NAVY}),
          ("crédito ao locatário com redução de 70% (LC 214/2025, art. 261); a LC 214 não repete a vedação. Imune, isenta e Simples: sem crédito "
           f"(custo sobe ~10,2%). Se vier restrição equivalente, perde-se o CBS/IBS dos imóveis que já foram da empresa: R$ {_mi(r27)} mil em 2027 e "
-          f"R$ {_mi(r33)} mil em 2033.", {})]], size=10 if w > 10 else 9)
+          f"R$ {_mi(r33)} mil em 2033.", {})]], size=9 if w > 10 else 8)
     return s
 
 
