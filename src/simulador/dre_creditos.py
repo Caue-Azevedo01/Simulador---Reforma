@@ -149,6 +149,7 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     # custo do ano pelo módulo 2: a ECD das contas com crédito hoje já vem líquida do crédito (lançado em PIS/COFINS a recuperar) – o preço pago
     # é reconstituído; sai o PIS/COFINS embutido pelo fornecedor e o ISS/ICMS conforme o cronograma; CBS/IBS por fora, com crédito
     custo_m2 = calc.pivot_table(index="conta", columns="ano", values="valor_A", aggfunc="sum")
+    dec_calc = _decompor_calc(calc)
 
     def valores(l):
         cs = l["contas"]
@@ -173,6 +174,24 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
                 else:
                     t_ += float(ecd.get(c, 0.0)) - float(ef["cred"].get(c, 0.0)) + cred_ano(c, a) + presumido(c, a)
             v["liq"][a] = t_ + ((v[a] - v["c25"]) if l.get("sint") else 0.0)
+        # o que muda o valor de 2025 para o ano (soma = despesa líquida do ano − saldo da ECD de 2025)
+        v["dec"] = {}
+        for a in [2027] + ANOS_PLENOS:
+            d_ = dict.fromkeys(DEC, 0.0)
+            for c in cs:
+                if l.get("sint"):
+                    break
+                if (c, a) in dec_calc.index:
+                    for k_ in DEC:
+                        d_[k_] += float(dec_calc.at[(c, a), k_])
+                else:
+                    ca = cred_ano(c, a)
+                    d_["cred_pc_hoje"] -= float(ef["cred"].get(c, 0.0))
+                    d_["cred_ibs_cbs" if ca >= 0 else "estorno"] += ca
+                    d_["presumido"] += presumido(c, a)
+            if l.get("sint"):
+                d_["cred_pc_hoje"] = -v["c25"]; d_["presumido"] = v["pres"][a]
+            v["dec"][a] = d_
         v["aluguel"] = any(trat.get(c) == "aluguel_imovel_pj" for c in cs)
         return v
 
@@ -218,6 +237,42 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
 
 
 ANOS_DRE = [2025, 2027] + ANOS_PLENOS
+
+# componentes da variação de cada rubrica (2025 → ano), no sinal da DRE (+ melhora o resultado)
+DEC = {"pc_preco": "PIS/COFINS embutido que sai do preço do fornecedor",
+       "iss_icms_preco": "ISS/ICMS embutido que sai do preço",
+       "cred_pc_hoje": "Crédito de PIS/COFINS de hoje que acaba",
+       "ibs_cbs": "CBS/IBS cobrado por fora",
+       "cred_ibs_cbs": "Crédito de CBS/IBS",
+       "estorno": "Estorno de crédito (doação, perdas, verbas)",
+       "deb_rec": "Débito de CBS/IBS na receita (preço mantido)",
+       "trib_rec": "PIS/COFINS/ISS de hoje na receita que sai",
+       "icms_nr": "ICMS não recuperável que some",
+       "presumido": "Crédito presumido de CBS (bens antigos)"}
+
+
+def _decompor_calc(calc: pd.DataFrame) -> pd.DataFrame:
+    """Variação de cada conta do módulo 2 (valor_A − valor de 2025) aberta por componente, índice (conta, ano)."""
+    x = calc
+    desp, rec, icm = x["tipo"].eq("despesa"), x["tipo"].eq("receita"), x["tipo"].eq("icms_custo")
+    pce, ii, pcv, f, fr = x["pc_embutido"], x["iss_icms_embutido"], x["pis_cofins_vigente"], x["fator_icms"], x["frac"]
+    T = x["pago_hoje"] - x["pago_ano"]                                  # tributos embutidos que saem do preço
+    wpc, wii = pce * (1 - pcv), ii * (1 - f)
+    sw = (wpc + wii).replace(0, np.nan)
+    o = pd.DataFrame({"conta": x["conta"], "ano": x["ano"]})
+    z = lambda m, v: np.where(m, v, 0.0)
+    o["pc_preco"] = z(desp, (fr * T * wpc / sw).fillna(0.0))
+    o["iss_icms_preco"] = z(desp, (fr * T * wii / sw).fillna(0.0))
+    o["cred_pc_hoje"] = z(desp, -fr * (x["cred_pc_hoje"] - x["cred_pc_ano"]))
+    o["ibs_cbs"] = z(desp, -fr * x["ibs_cbs_cobrado_pleno"])
+    o["cred_ibs_cbs"] = z(desp, fr * x["cred_ibs_cbs_pleno"])
+    o["estorno"] = z(desp, -x["estorno"]) + z(rec, -x["estorno_receita"])
+    R = x["valor"]
+    o["deb_rec"] = z(rec, x["base_A"] - R)
+    o["trib_rec"] = z(rec, R * pce - x["base_A"] * pce * pcv + R * ii - x["base_A"] * ii * f)
+    o["icms_nr"] = z(icm, x["valor"] * f - x["valor"])
+    o["presumido"] = 0.0
+    return o.groupby(["conta", "ano"])[list(DEC)].sum()
 
 
 def _topo(R: dict, cl: pd.DataFrame, cod_conta: dict) -> list[dict]:
@@ -291,6 +346,12 @@ def _mi(v):
     return f"{round(x):,.0f}".replace(",", ".")
 
 
+def _texto_dec(d: dict, minimo: float = 500.0) -> str:
+    """Componentes da variação em texto (R$ mil, sinal da DRE: + melhora o resultado), do maior para o menor."""
+    it = sorted(((k, x) for k, x in d.items() if abs(x) >= minimo), key=lambda t: -abs(t[1]))
+    return "; ".join(f"{DEC[k]} {'+' if x > 0 else '−'}{_mi(abs(x))}" for k, x in it)
+
+
 def _linhas_dre(M: dict) -> list[dict]:
     """DRE completa (mesclada): topo da DRE gerencial (Vendas Brutas → Margem Comercial) + modelo do cliente (quebras, despesas…).
     Cada linha: cod (reduzido), rot, folha, val {ano} e cr {ano}. Rubricas do modelo: 2025 = saldo da ECD e crédito de PIS/COFINS (EFD);
@@ -359,9 +420,13 @@ def _comentarios(M, js):
         o = next((t for k, t in obs if k and k in nn), None)
         conf = any(c in M["revisar"] for c in l["contas"])
         if o:
+            d33 = v.get("dec", {}).get(2033, {})
+            if not l.get("sint") and v["c25"] <= 500 and v[2033] <= 500 and abs(v.get("liq", {}).get(2033, v["ecd"]) - v["ecd"]) >= 500:
+                o = o.rstrip() + f" O que muda o valor de 2025 para 2033 (R$ mil): {_texto_dec(d33)}."
             especiais.append((nome, o))
             continue
         cs = sorted(l["contas"], key=lambda c: -abs(float(M["ecd"].get(c, 0.0))))
+        cs = [c for c in cs if str(M["trat"].get(c)) != "fora"] or cs      # conta de compensação não define o texto da rubrica
         t_ = str(M["trat"].get(cs[0])) if cs else ""
         if l.get("sint") or t_ not in tt.index:
             chave, txt = ("sint", nome), ("Crédito de PIS/COFINS da EFD lançado em conta patrimonial ou de receita (sem despesa na DRE) – mantido para que "
@@ -373,6 +438,10 @@ def _comentarios(M, js):
         g = grupos.setdefault(chave, dict(nomes=[], txt=txt, c25=0.0, cr33=0.0, conf=False, ecd=0.0, liq=0.0, sint=bool(l.get("sint"))))
         g["nomes"].append(nome); g["c25"] += v["c25"]; g["cr33"] += v[2033]; g["conf"] |= conf
         g["ecd"] += v["ecd"]; g["liq"] += v.get("liq", {}).get(2027, v["ecd"])
+        g.setdefault("dec", dict.fromkeys(DEC, 0.0)); g.setdefault("liq33", 0.0)
+        for k_, x_ in v.get("dec", {}).get(2033, {}).items():
+            g["dec"][k_] += x_
+        g["liq33"] += v.get("liq", {}).get(2033, v["ecd"])
     out = []
     for g in grupos.values():
         nomes = ", ".join(g["nomes"][:6]) + (f" e mais {len(g['nomes']) - 6}" if len(g["nomes"]) > 6 else "")
@@ -385,6 +454,8 @@ def _comentarios(M, js):
         if not g["sint"] and g["ecd"] < -500 and g["c25"] > 500 and g["liq"] < g["ecd"] * 1.005:   # despesa (negativa) maior em 2027
             txt += (" A despesa sobe em 2027: a ECD já vem líquida do crédito de PIS/COFINS de hoje (9,25%, lançado em PIS/COFINS a recuperar), "
                     "que acaba; o fornecedor só tira do preço o que embute (3,65% no lucro presumido) e o CBS/IBS volta como crédito.")
+        if g["c25"] <= 500 and g["cr33"] <= 500 and not g["sint"] and abs(g["liq33"] - g["ecd"]) >= 500:
+            txt += f" O que muda o valor de 2025 para 2033 (R$ mil): {_texto_dec(g['dec'])}."
         if g["conf"]:
             txt += " Classificação a confirmar com o cliente."
         txt = re.sub(r"\s*\((?:ver )?config/[^)]*\)", "", txt)          # referências internas do cadastro não vão para o cliente
@@ -1120,6 +1191,51 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
         we.write_formula(n2, j, f"=SUM({rc_(3, j)}:{rc_(n2 - 1, j)})", F["rsb"])
     we.set_column(0, 0, 14); we.set_column(1, 2, 38); we.set_column(3, 7, 18); we.set_column(8, 8, 30)
     we.autofilter(2, 0, n2 - 1, len(cab2) - 1); we.freeze_panes(3, 2)
+    # o que muda o valor de cada rubrica (2025 → 2027 e 2033)
+    wv = wb.add_worksheet("O que muda o valor")
+    wv.write(0, 0, "O que muda o valor de cada rubrica de 2025 (saldo da ECD) para 2027 e 2033 – por componente e por conta contábil", F["tit"])
+    wv.write(1, 0, "Sinal da DRE: positivo melhora o resultado (despesa menor ou receita maior). Saldo ECD 2025 + componentes = valor do ano na DRE. "
+                   "Topo da DRE (receita, tributos sobre vendas, CMV e bonificações) vem do módulo 1 e não está aqui.", F["sub"])
+    anos_v = [2027, 2033]
+    cab3 = ["Desp", "Prov", "Ver", "Conta (RMS)", "Rubrica / conta contábil", "Tratamento", "Saldo ECD 2025"]
+    for a in anos_v:
+        cab3 += [f"{DEC[k]} {a}" for k in DEC] + [f"Valor {a} (DRE)"]
+    cab3 += ["O que muda (2033)"]
+    for j, c_ in enumerate(cab3):
+        wv.write(3, j, c_, F["hd2"] if 7 <= j < len(cab3) - 1 and "Valor" not in c_ else F["hd"])
+    wv.set_row(3, 60)
+    r = 4
+    desc = cl.set_index("conta")["descricao"]
+    for l in L:
+        if not l["folha"]:
+            continue
+        v = l["v"]
+        mexe = any(abs(v["liq"][a] - (0.0 if l["sint"] else v["ecd"])) >= 0.5 for a in anos_v)
+        if abs(v["ecd"]) < 0.5 and not mexe:
+            continue
+        itens = [(l, v, True)] + ([(dict(l, descr=f"    {c_} – {desc.get(c_, '')}", conta=c_), l["vc"][c_], False) for c_ in l["contas"]]
+                                    if len(l["contas"]) > 1 else [])
+        for it, vv, rub in itens:
+            fn, ft = (F["rsb"], F["txb"]) if rub else (F["memo"], F["memot"])
+            if rub:
+                for j, k in enumerate(("desp", "prov", "ver", "rms")):
+                    wv.write(r, j, int(l[k]) if str(l[k]).isdigit() else (l[k] or ""), F["codb"])
+            wv.write(r, 4, it["descr"], ft)
+            c0 = it.get("conta") or (sorted(l["contas"], key=lambda c_: -abs(float(ecd.get(c_, 0.0))))[0] if l["contas"] else "")
+            wv.write(r, 5, str(M["trat"].get(c0, "")) if c0 else "", F["com"])
+            base = 0.0 if l["sint"] else vv["ecd"]
+            wv.write_number(r, 6, base, fn)
+            j = 7
+            for a in anos_v:
+                j0 = j
+                for k in DEC:
+                    wv.write_number(r, j, vv["dec"][a][k], fn); j += 1
+                wv.write_formula(r, j, f"={rc_(r, 6)}+SUM({rc_(r, j0)}:{rc_(r, j - 1)})", fn, vv["liq"][a]); j += 1
+            wv.write(r, j, _texto_dec(vv["dec"][2033]), F["com"])
+            r += 1
+    wv.set_column(0, 3, 7); wv.set_column(4, 4, 46); wv.set_column(5, 5, 22); wv.set_column(6, len(cab3) - 2, 14)
+    wv.set_column(len(cab3) - 1, len(cab3) - 1, 90)
+    wv.autofilter(3, 0, r - 1, len(cab3) - 1); wv.freeze_panes(4, 7)
     # notas
     wn = wb.add_worksheet("Notas")
     notas = ["Estrutura e 2025 do cliente: modelo de DRE do cliente. Reduzidos do Consinco (Desp, Prov, Ver) ligados à conta contábil pelo plano de "
