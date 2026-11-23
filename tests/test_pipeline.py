@@ -860,8 +860,8 @@ def test_modulo2_multiplicadores():
     # sem PIS/COFINS e ICMS embutidos, crédito integral; PIS/COFINS sem o ICMS na base (Tema 69 / Lei 14.592/2023)
     assert m["energia", 2033] == pytest.approx((1 - 0.0925 * 0.8 - 0.2) / (1 - 0.0925 * 0.8))
     assert m["aluguel_imovel_pj", 2033] == pytest.approx((1 - 0.0365) / (1 - 0.0925))         # perde o crédito de 9,25% sobre o bruto
-    assert m["servico_pj", 2027] == pytest.approx((1 - 0.0365 - 0.05) / (1 - 0.05))           # ISS ainda embutido em 2027
-    assert m["beneficio_sem_credito", 2033] == pytest.approx((1 - 0.0365 - 0.05) * 1.29)      # IBS/CBS sem crédito vira custo
+    assert m["servico_pj", 2027] == pytest.approx((1 - 0.0925 - 0.05) / (1 - 0.05))           # ISS ainda embutido em 2027 (fornecedor não cumulativo: 9,25%)
+    assert m["beneficio_sem_credito", 2033] == pytest.approx((1 - 0.0925 - 0.05) * 1.29)      # IBS/CBS sem crédito vira custo
     assert m["icms_nao_recuperavel", 2029] == pytest.approx(0.9) and m["icms_nao_recuperavel", 2033] == 0
     assert m["receita_aluguel", 2033] == pytest.approx(1 + 1 / (1 + 0.29 * 0.3) - (1 - 0.0925))
     assert m["pessoal", 2033] == 1

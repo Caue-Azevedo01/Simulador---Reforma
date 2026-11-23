@@ -146,6 +146,8 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
         q = max(0.0, 1 - ((a - 2026) - 0.5) / 4)
         return float(ef_reg.at[c, "F120"]) * (1 - fr) + float(ef_reg.at[c, "F130"]) * q
 
+    custo_m2 = calc.pivot_table(index="conta", columns="ano", values="valor_A", aggfunc="sum")
+
     def valores(l):
         cs = l["contas"]
         v = dict(h=float(l["h"] or 0.0) if not l["pct"] else 0.0, ecd=float(sum(ecd.get(c, 0.0) for c in cs)),
@@ -157,6 +159,18 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
         for a in [2027] + ANOS_PLENOS:
             v["pres"][a] = float(sum(presumido(c, a) for c in cs))
             v[a] = (0.0 if l.get("sint") else float(sum(cred_ano(c, a) for c in cs))) + v["pres"][a]
+        # despesa líquida do ano: custo do módulo 2 nas contas calculadas; nas demais (perdas do CMV etc.), despesa − crédito de hoje + crédito
+        v["liq"] = {}
+        for a in [2027] + ANOS_PLENOS:
+            t_ = 0.0
+            for c in cs:
+                if l.get("sint"):
+                    continue
+                if c in custo_m2.index and a in custo_m2.columns and pd.notna(custo_m2.at[c, a]):
+                    t_ += float(custo_m2.at[c, a])
+                else:
+                    t_ += float(ecd.get(c, 0.0)) - float(ef["cred"].get(c, 0.0)) + cred_ano(c, a) + presumido(c, a)
+            v["liq"][a] = t_ + ((v[a] - v["c25"]) if l.get("sint") else 0.0)
         v["aluguel"] = any(trat.get(c) == "aluguel_imovel_pj" for c in cs)
         return v
 
@@ -290,7 +304,8 @@ def _linhas_dre(M: dict) -> list[dict]:
         v = l["v"]
         val = {ANOS[0]: v["ecd"]}; cr = {ANOS[0]: v["c25"]}
         for a in ANOS[1:]:
-            val[a] = v["ecd"] - v["c25"] + v[a]; cr[a] = v[a]
+            val[a] = v["liq"][a] if "liq" in v else v["ecd"] - v["c25"] + v[a]
+            cr[a] = v[a]
         return val, cr
 
     vc = {}
@@ -604,7 +619,7 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
                 lin_ = sum((len(a_) + len(b_)) // {8: 100, 7: 118, 6.5: 128}[tam] + 1 for a_, b_ in com)
                 h_c = min(disp, 0.45 + lin_ * {8: 0.15, 7: 0.132, 6.5: 0.122}[tam] + 0.06 * len(com))
                 d.box(s, 6.8, y, 5.9, h_c, RGBColor(0xFD, 0xF4, 0xE6))
-                d.tb(s, 6.9, y + 0.04, 5.7, h_c - 0.08, [[("Comentários por despesa (deste slide)", {"bold": True, "color": NAVY, "size": 10})]]
+                d.tb(s, 6.9, y + 0.04, 5.7, h_c - 0.08, [[("Comentários por despesa", {"bold": True, "color": NAVY, "size": 10})]]
                      + [[(a_ + ": ", {"bold": True, "color": NAVY}), (b_, {})] for a_, b_ in com], size=tam)
             pr = [x[1] for x in ps if x[0] == "R" and x[1] in pag_de]
             botao(s, 9.1, 1.75, "◂ Voltar à DRE", ("_PAG", pag_de[pr[0]] if pr else 0))
@@ -661,8 +676,10 @@ def _slide_fluxo(d, M):
                                + (f" Estornos de crédito na EFD (M110/M510): R$ {_mi(est)} mil em 2025 – consumo interno, devoluções e perdas."
                                   if est else "")),
         ("4. Reforma (2027 e 2033)", "Cada conta recebe um tratamento de CBS/IBS pela LC 214/2025 (com a LC 227/2026 e o Decreto 12.955/2026), com as "
-                                     "alíquotas do cronograma. Premissa: o fornecedor mantém o preço sem tributos – o CBS/IBS vem destacado por fora e "
-                                     "volta como crédito (art. 47); onde hoje não há crédito, a despesa líquida cai."),
+                                     "alíquotas do cronograma. Premissa: o fornecedor mantém o preço líquido – sai do preço o PIS/COFINS embutido (9,25%; "
+                                     "3,65% nos serviços do regime cumulativo – Lei 10.833/2003, art. 10; 4,65% nos financeiros) e o ISS/ICMS conforme o "
+                                     "cronograma – e o CBS/IBS vem destacado por fora e volta como crédito (art. 47). A despesa de 2027 e 2033 é esse "
+                                     "custo líquido."),
         ("5. Leitura dos slides", "Valores em R$ mil (1 = mil reais; 10 = dez mil reais). Na DRE, as rubricas em negrito têm crédito (PIS/COFINS hoje ou CBS/IBS na reforma); clique na "
                                   "rubrica para ir ao slide do grupo, com as contas contábeis e os comentários de cada despesa (base legal e pontos "
                                   "a confirmar)."),
@@ -957,7 +974,9 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
     ws.write(0, 0, "DRE gerencial com os créditos: PIS/COFINS de 2025 pela EFD-Contribuições (base do crédito) × saldo da ECD; CBS/IBS de 2027 a 2033 "
                    "pela simulação", F["tit"])
     ws.write(1, 0, "Despesas negativas e créditos positivos. Diferença = base de crédito na EFD − despesa na ECD (a confirmar com o cliente). "
-                   "2025 Ex. Cred = saldo da ECD sem o crédito de PIS/COFINS; ano + Cred = 2025 Ex. Cred + crédito de CBS/IBS do ano.", F["sub"])
+                   "2025 Ex. Cred = saldo da ECD sem o crédito de PIS/COFINS; ano + Cred = despesa líquida do ano pelo módulo 2: preço do fornecedor "
+                   "sem o PIS/COFINS embutido (9,25%; 3,65% nos serviços do art. 10 da Lei 10.833; 4,65% nos financeiros) e sem ISS/ICMS conforme o "
+                   "cronograma + CBS/IBS por fora − crédito.", F["sub"])
     cab = ["Desp", "Prov", "Ver", "Conta (RMS)", "Descrição", "2025 – modelo do cliente", "Saldo ECD 2025", "Base de crédito EFD 2025",
            "Diferença (base EFD − despesa ECD)", "Cred 2025 (PIS/COFINS – EFD)", "2025 Ex. Cred", "Cred 2027 (CBS + IBS)", "2027 + Cred"]
     for a in ANOS_PLENOS:
@@ -1040,9 +1059,9 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
                 ws.write_formula(r, j, f_, fn)
         if folha:
             ws.write_formula(r, CJ["2025 Ex. Cred"], f"={c('Saldo ECD 2025')}-{c('Cred 2025 (PIS/COFINS – EFD)')}", fn)
-            ws.write_formula(r, CJ["2027 + Cred"], f"={c('2025 Ex. Cred')}+{c('Cred 2027 (CBS + IBS)')}", fn)
+            ws.write_number(r, CJ["2027 + Cred"], l["v"]["liq"][2027], fn)          # despesa líquida do módulo 2 (preço sem tributos embutidos)
             for a in ANOS_PLENOS:
-                ws.write_formula(r, CJ[f"{a} + Cred"], f"={c('2025 Ex. Cred')}+{c(f'Cred CBS {a}')}+{c(f'Cred IBS {a}')}", fn)
+                ws.write_number(r, CJ[f"{a} + Cred"], l["v"]["liq"][a], fn)
         if folha and l["v"]["aluguel"]:                 # memória da premissa de locação (não entra nos totais)
             v = l["v"]; rm = r + 1
             ws.write(rm, 4, f"        dos quais {frac:.0%} em imóveis que já pertenceram à sociedade (premissa – não somado)", F["memot"])

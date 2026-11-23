@@ -83,7 +83,7 @@ def test_midia_imune_e_vedacao_restaurante():
     m = x.loc[("midia_imune", 2033)]
     assert m["k"] == 0 and m["ibs_cbs_cobrado"] == 0 and m["valor_A"] == pytest.approx(-100 * (1 - 0.0365))
     r = x.loc[("refeicao_restaurante", 2033)]
-    pago = 100 * (1 - 0.0365 - 0.04)
+    pago = 100 * (1 - 0.0925 - 0.04)                                       # restaurante: fornecedor não cumulativo (9,25%)
     assert r["k"] == pytest.approx(0.29 * 0.6) and r["cred_ibs_cbs"] == 0
     assert r["valor_A"] == pytest.approx(-pago * (1 + 0.29 * 0.6))            # IBS/CBS sem crédito vira custo
     b = x.loc[("brinde", 2033)]                                               # débito na saída = crédito da compra → custo sem crédito

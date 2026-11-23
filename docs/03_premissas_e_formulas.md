@@ -470,3 +470,13 @@ Saídas: aba **"Aluguel por tipo de locador"** no Excel do módulo 2 (proporçã
 - **DRE com créditos:** crédito de 2027 em diante = CBS/IBS dos bens novos + crédito presumido da CBS dos bens antigos: F120 × (1 − fração renovada) e F130 parcelado (1/48) até acabarem as quotas (média do ano: 2027 87,5%, 2028 62,5%, 2029 37,5%, 2030 12,5%). F130 com base ≈ valor de aquisição é crédito integral no mês da compra e não continua (Cliente 2025: todo o F130 é integral – R$ 24,09 mi de aquisições, R$ 2,19 mi de crédito). Na divisão CBS × IBS, o presumido é só CBS.
 - **Cliente:** ~74% da depreciação com crédito já tem crédito de PIS/COFINS hoje (F120 de R$ 6,38 mi). Efeito no resultado em 2033: R$ 2,14 mi (antes da calibração, R$ 5,38 mi).
 - **Slide dos dois cenários** (após o da regra): cenário 1 – bens já no ativo, crédito pela depreciação (F120) que continua como crédito presumido da CBS (2027 R$ 5,74 mi … 2033 R$ 1,91 mi); cenário 2 – bens adquiridos em 2025 (F130) pela regra nova: CBS + IBS de 2033 sobre o preço sem o PIS/COFINS (R$ 6,34 mi, contra R$ 2,19 mi de PIS/COFINS hoje).
+
+### 16.4 Preço líquido do fornecedor e DRE com créditos (23/11/2026)
+
+- **PIS/COFINS embutido no preço do fornecedor** (coluna `pc_embutido` de `config/despesas_tratamentos.csv`):
+  - 9,25% como regra (fornecedor no não cumulativo);
+  - 3,65% nos serviços do regime cumulativo da Lei 10.833/2003, art. 10: telecomunicações, radiodifusão (mídia), software/TI, saúde (planos), educação, construção civil (benfeitorias), hotelaria; e nos aluguéis de imóveis de locadores no lucro presumido (planilha do cliente);
+  - 4,65% nos serviços financeiros (cartão, tarifas, seguros).
+  - Passaram de 3,65% para 9,25%: `servico_pj`, `servico_profissional`, `frete`, `frete_venda`, `locacao_bens_moveis`, `beneficio_alimentacao` (e VA/refeição coletiva), `beneficio_sem_credito`, `refeicao_restaurante`.
+- **DRE com créditos (apresentação e Excel), 2027 em diante:** despesa líquida do módulo 2 (`valor_A`) = preço sem o PIS/COFINS embutido e sem ISS/ICMS conforme o cronograma + CBS/IBS por fora − crédito. Contas fora do cálculo do módulo 2 (perdas do CMV, linhas só de crédito da EFD): despesa − crédito de hoje + crédito do ano.
+- **Bonificações** (recomposição da margem): acompanham a variação do CMV do módulo 1 (`f_cmv`) – a mercadoria bonificada é valorada ao custo, que fica menor sem os tributos embutidos.
