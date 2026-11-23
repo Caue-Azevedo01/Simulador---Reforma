@@ -128,13 +128,17 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
         return float(cred.at[c, a]) if c in cred.index else 0.0
 
     renov = cfg.gerais_num("renovacao_imobilizado_ano", 0.1)
-    ef_reg = (efd.assign(cr=efd["vl_pis"] + efd["vl_cofins"]).pivot_table(index="cod_cta", columns="reg", values="cr", aggfunc="sum")
+    # F130 com base ≈ valor de aquisição = crédito integral no mês (nada continua depois de 2027); só o parcelado (1/48 etc.) continua
+    integral = (efd["reg"] == "F130") & (efd["bc_pis"] >= 0.5 * efd["valor"])
+    ef_reg = (efd.assign(cr=efd["vl_pis"] + efd["vl_cofins"], reg=efd["reg"].where(~integral, "F130_integral"))
+              .pivot_table(index="cod_cta", columns="reg", values="cr", aggfunc="sum")
               .reindex(columns=["F120", "F130"]).fillna(0.0))
 
     def presumido(c, a):
         """Crédito de PIS/COFINS de bens comprados até 2026 que continua como crédito presumido da CBS (LC 214, art. 380; Decreto
         12.955/2026, art. 604): depreciação/amortização (F120) × parte do imobilizado ainda não renovada; quota mensal de 1/48 (F130) até
-        acabarem as quotas (média do ano: 2027 87,5%, 2028 62,5%, 2029 37,5%, 2030 12,5%)."""
+        acabarem as quotas (média do ano: 2027 87,5%, 2028 62,5%, 2029 37,5%, 2030 12,5%) – o F130 integral (base = valor de aquisição)
+        já foi todo aproveitado no mês da compra."""
         if c not in ef_reg.index or a < 2027:
             return 0.0
         fr = min(max((a - 2026) * renov, 0.0), 1.0)
@@ -175,12 +179,13 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     calc_loc = calc[calc["tratamento"].astype(str).str.startswith("loc_")]
     from .dre_consolidada import TRAT_DEPREC
     calc_dep = calc[calc["tratamento"].isin(TRAT_DEPREC)]
-    pres_tot = {a: sum(presumido(c, a) for c in ef_reg.index) for a in [2027] + ANOS_PLENOS}
+    pres_tot = {a: sum(presumido(c, a) for c in ef_reg.index) for a in range(2027, 2034)}
     from .config import _csv, _num
     pr_loc = _csv("locacao_partes_relacionadas.csv", cfg.pasta) if (cfg.pasta / "locacao_partes_relacionadas.csv").exists() else pd.DataFrame()
     if len(pr_loc):
         pr_loc["proporcao_12m"] = _num(pr_loc["proporcao_12m"])
-    return dict(L=L, filhos=filhos_de, grupo=grupo, frac=frac, calc_loc=calc_loc, calc_dep=calc_dep, pres_tot=pres_tot, renov=renov, classes_loc=classes_locacao(cfg), pr_loc=pr_loc, cbs_frac=cbs_frac, efd=efd, ef=ef, origem=origem, ecd=ecd, cl=cl,
+    return dict(L=L, filhos=filhos_de, grupo=grupo, frac=frac, calc_loc=calc_loc, calc_dep=calc_dep,
+                aliq33=(float(par.at[2033, "cbs"]), float(par.at[2033, "ibs"])), ef_reg=ef_reg, pres_tot=pres_tot, renov=renov, classes_loc=classes_locacao(cfg), pr_loc=pr_loc, cbs_frac=cbs_frac, efd=efd, ef=ef, origem=origem, ecd=ecd, cl=cl,
                 meses_energia=meses_en, energia_mes=en, trat=trat, casado=casado, topo=topo, cod_conta=cod_conta,
                 nome_efd=nome_efd)
 
@@ -370,7 +375,7 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
         if k == LOCACAO:
             slide_de["_LOCACAO"] = n; n += 1
         if k == DEPREC:
-            slide_de["_DEPREC"] = n; n += 1
+            slide_de["_DEPREC"] = n; n += 2
     idx_grupo = lambda k: sorted([j for j, kk in grupo.items() if kk == k], key=lambda j: -abs(L[j]["v"]["ecd"]))
     folhas = lambda k: [L[j] for j in idx_grupo(k)]
     soma = lambda ls, c: sum(l["v"][c] for l in ls)
@@ -512,6 +517,9 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
             botao(s_d, 9.1, 1.75, "◂ Voltar à DRE", ("_PAG", pag_de[pr[0]] if pr else 0))
             botao(s_d, 10.95, 1.8, "Grupo ▸", k)
             obj["_DEPREC"] = s_d
+            s_c = _slide_depreciacao_cenarios(d, M)
+            botao(s_c, 9.1, 1.75, "◂ Voltar à DRE", ("_PAG", pag_de[pr[0]] if pr else 0))
+            botao(s_c, 10.95, 1.8, "Grupo ▸", k)
     d.encerramento()
     for x in links:
         s, alvo, chave_ = x
@@ -586,6 +594,67 @@ def _slide_depreciacao(d, M):
         d.tb(s, 0.6, 6.35, 12.1, 0.5, "Ganho no resultado só na parte que hoje não tem crédito de PIS/COFINS (o bem novo entra sem o PIS/COFINS "
                                       "embutido); na parte com crédito, a reforma só troca o crédito. Os 10% ao ano equivalem a vida útil média de 10 anos – "
                                       "calibrar com o controle do imobilizado (adições e vida útil).", size=8, italic=True)
+    return s
+
+
+def _slide_depreciacao_cenarios(d, M):
+    """Os dois cenários do imobilizado: (1) bens comprados até 2024, com crédito pela depreciação/1/48 – continua como crédito presumido da
+    CBS; (2) bens adquiridos em 2025 (variação do custo bruto na ECD) pela regra nova – crédito integral de CBS e IBS na compra."""
+    from pptx.util import Inches
+    from .apresentacao import LIGHT, NAVY
+    s = d.slide("Créditos sobre despesas", "Depreciação – bens já no ativo × bens adquiridos em 2025 pela regra nova",
+                "R$ milhões. EFD-Contribuições de 2025: cenário 1 pelo F120 (depreciação); cenário 2 pelo F130 (aquisições de 2025), com as alíquotas de 2033.")
+    ef_reg, pres, renov = M["ef_reg"], M["pres_tot"], M["renov"]
+    f120 = float(ef_reg["F120"].sum())
+    # cenário 1
+    d.box(s, 0.6, 1.8, 5.75, 4.3, LIGHT)
+    d.tb(s, 0.72, 1.86, 5.5, 1.3, [
+        [("Cenário 1 – bens comprados até 2024 (já no ativo)", {"bold": True, "color": NAVY, "size": 11})],
+        [(f"Hoje o crédito de PIS/COFINS vem pela depreciação de edificações, benfeitorias e máquinas (F120: R$ {_mi(f120)} mi em 2025). "
+          "A partir de 2027 ele continua como crédito presumido da CBS, do mesmo jeito (LC 214, art. 380; Decreto 12.955/2026, art. 604), e "
+          "acaba quando os bens terminam de depreciar.", {})]], size=9)
+    lin = []
+    for a in (2027, 2028, 2029, 2030, 2031, 2033):
+        fr = min(max((a - 2026) * renov, 0.0), 1.0)
+        q = max(0.0, 1 - ((a - 2026) - 0.5) / 4)
+        lin.append([str(a), f"{1 - fr:.0%}", _mi(pres.get(a, 0.0))])
+    t = d.tabela(s, 0.75, 2.9, 5.45, 0.3 * (len(lin) + 1), ["Ano", "Bens antigos ainda depreciando", "Crédito presumido de CBS (R$ mi)"], lin,
+                 [0.9, 2.15, 2.4], size=9)
+    for row in t.rows:
+        row.height = Inches(0.3)
+    d.tb(s, 0.75, 5.1, 5.45, 0.9, f"A parte ainda depreciando cai {renov:.0%} ao ano (vida útil média de 10 anos). O crédito presumido só abate a CBS. "
+                                   "Quotas de 1/48 (F130 parcelado) entrariam aqui até acabarem; em 2025 o F130 é todo integral.", size=8, italic=True)
+    # cenário 2: bens adquiridos em 2025 (F130 da EFD)
+    f13 = M["efd"][M["efd"]["reg"] == "F130"]
+    desc = dict(M.get("nome_efd", {}))
+    cbs, ibs = M["aliq33"]
+    d.tb(s, 6.55, 1.8, 6.2, 0.6, [[("Cenário 2 – bens adquiridos em 2025 (F130), pela regra nova", {"bold": True, "color": NAVY, "size": 11})],
+                                  [("Crédito integral de CBS e IBS no mês da compra (art. 47) sobre o preço sem o PIS/COFINS embutido.", {})]], size=9)
+    g = f13.groupby("cod_cta").agg(valor=("valor", "sum"), cred=("vl_pis", "sum"), cof=("vl_cofins", "sum"))
+    g["cred"] = g["cred"] + g["cof"]
+    g = g.sort_values("valor", ascending=False)
+    lin, tot = [], [0.0] * 5
+    for c, r in g.iterrows():
+        liq = r["valor"] * (1 - 0.0925)
+        vals = [r["valor"], r["cred"], liq * cbs, liq * ibs, liq * (cbs + ibs)]
+        tot = [t_ + v_ for t_, v_ in zip(tot, vals)]
+        lin.append([f"{c} · {desc.get(c, '')}"[:36].title()] + [_mi(v_) for v_ in vals])
+    lin.append(["Total"] + [_mi(v_) for v_ in tot])
+    t2 = d.tabela(s, 6.55, 2.5, 6.2, 0.33 * (len(lin) + 1),
+                  ["Conta do imobilizado", "Aquisições 2025", "Hoje: PIS/COFINS (F130)", f"CBS ({cbs:.1%})".replace(".", ","),
+                   f"IBS ({ibs:.1%})".replace(".", ","), "Crédito integral na compra"], lin, [2.05, 0.8, 0.85, 0.8, 0.8, 0.9], size=8,
+                  destaque=lambda i: i == len(lin) - 1)
+    for row in t2.rows:
+        row.height = Inches(0.33)
+        for c_ in row.cells:
+            c_.margin_top = c_.margin_bottom = Inches(0.0)
+    y = 2.5 + 0.33 * (len(lin) + 1) + 0.08
+    d.tb(s, 6.55, y, 6.2, 6.9 - y,
+         f"Na EFD de 2025 o F130 já é crédito integral no mês da aquisição (base = valor de aquisição: R$ {_mi(tot[0])} mi, crédito de "
+         f"R$ {_mi(tot[1])} mi) – nada fica para depois de 2027. Pela regra nova, o crédito passa de 9,25% para CBS + IBS "
+         f"({f'{(cbs + ibs) * 100:.1f}'.replace('.', ',')}% em 2033) sobre o preço sem o PIS/COFINS: R$ {_mi(tot[4])} mi. "
+         + "Benfeitorias e obras de 2025 (crédito hoje pela depreciação – F120) estão no cenário 1; pela regra nova também teriam crédito "
+           "integral na compra (construção civil pode ter regra própria – a confirmar).", size=7, italic=True)
     return s
 
 
