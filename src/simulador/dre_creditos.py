@@ -549,6 +549,11 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
                 ks = {grupo.get(j) for j in M["filhos"].get(i, []) if grupo.get(j) in chaves}
                 if len(ks) == 1:
                     liga_celula(s, row.cells[1], ks.pop())
+        if any("BONIFIC" in normaliza(r["rot"]) for r in pg):             # verbas comerciais: definição pendente do cliente
+            d.tb(s, 0.6, 1.7 + 0.185 * (len(lin) + 1) + 0.03, 12.1, 0.3,
+                 "Bonificações mantidas no valor de 2025 – standby: aguardando a definição interna do Cliente sobre o tratamento das verbas "
+                 "comerciais (bonificações, descontos e incentivos concedidos e recebidos – acórdão do STJ; e-mail do cliente de 13/11).",
+                 size=7, italic=True)
         if k_ > 1:
             botao(s, 9.1, 1.75, "◂ Página anterior", ("_PAG", k_ - 2))
         botao(s, 10.95, 1.8, "Resumo por grupo", "_RESUMO")
