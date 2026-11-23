@@ -800,7 +800,8 @@ def _slide_locacao(d, M, ls):
     d.tb(s, 0.75, y + 0.08, w - 0.3, 6.75 - y, [
         [("Premissa: ", {"bold": True, "color": NAVY}),
          (f"{f_} do aluguel é de imóveis que já integraram o patrimônio do Cliente, hoje alugados de empresas do grupo (informado pelo cliente); "
-          "as demais proporções vêm da planilha de aluguéis por locador.", {})],
+          "as demais proporções vêm da planilha de aluguéis por locador. A confirmar: a lista dos imóveis (quadro ao lado), a imunidade do "
+          "Locador e do Locador, o regime do Locador e a opção dos locadores pelo art. 487.", {})],
         [("Hoje (PIS/COFINS): ", {"bold": True, "color": NAVY}),
          (f"a EFD de 2025 mostra crédito de R$ {_mi(c25)} mi sobre a base cheia do aluguel. Sobre os imóveis que já foram da empresa o crédito é "
           f"vedado (Lei 10.865/2004, art. 31, §3º): cerca de R$ {_mi(c25 * frac)} mi por ano expostos (contingência de até 5 anos). "

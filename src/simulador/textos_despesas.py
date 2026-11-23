@@ -223,7 +223,9 @@ TEXTOS = {
         reforma=["Serviço financeiro: regime específico com alíquota conjunta de 10,85% (2027–2028) a 12,50% (2033) – LC 214, arts. 182, "
                  "214 a 219 e 233 – com crédito ao estabelecimento.",
                  "Desde a LC 227/2026, a credenciadora tributa o MDR bruto e se credita do que paga a emissores e bandeiras."],
-        atencao=["Exigir a informação do IBS/CBS no extrato da credenciadora para sustentar o crédito.",
+        atencao=["O cliente informou que toma crédito de PIS/COFINS sobre a comissão de cartão, mas a EFD de 2025 não mostra crédito nessa "
+                 "conta: ou o crédito está lançado em outra conta, ou não é tomado – confirmar com o cliente.",
+                 "Exigir a informação do IBS/CBS no extrato da credenciadora para sustentar o crédito.",
                  "Antecipação de recebíveis é operação de crédito (base = margem) – crédito a confirmar; fica no resultado financeiro."]),
     "OUTRAS": dict(
         titulo="Outras receitas e despesas operacionais",
