@@ -1235,9 +1235,7 @@ class Painel(QMainWindow):
                                 ("Modelo de DRE", "", self.modelo_dre, "Modelo de DRE do cliente com os reduzidos de cada rubrica e o plano de contas "
                                  "(base da DRE com créditos)", False),
                                 ("EFD-Contribuições", "", self.efd_contribuicoes, "Arquivos da EFD-Contribuições do ano-base: créditos de PIS/COFINS "
-                                 "sobre despesas por conta contábil (base do crédito de hoje na DRE com créditos)", False),
-                                ("Lançamentos da ECD", "", self.ecd_lancamentos, "Arquivos .txt da ECD do ano-base (um ou mais períodos): o que tem "
-                                 "dentro de cada rubrica (fornecedor / histórico) – slides de detalhamento da DRE com créditos", False)]))
+                                 "sobre despesas por conta contábil (base do crédito de hoje na DRE com créditos)", False)]))
         self.lbl_compl = QLabel(""); self.lbl_compl.setObjectName("subtitulo")
         self.lbl_compl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)     # não alarga a janela; texto completo na dica
         bar.addStretch(1)
@@ -1844,16 +1842,6 @@ class Painel(QMainWindow):
                           lambda r: f"{fmt_int(r['linhas'])} linhas, {fmt_int(r['rubricas'])} rubricas com reduzido e {fmt_int(r['contas_plano'])} contas "
                                     "no plano. A exportação do resultado completo passa a gerar a DRE com créditos nessa estrutura.")
 
-    def ecd_lancamentos(self):
-        """ECD do ano-base (.txt; ex.: RMS jan–mar e Consinco abr–dez): composição das contas da DRE pelos lançamentos (I250)."""
-        if not self.proj or self._ocupado():
-            return
-        arqs, _ = QFileDialog.getOpenFileNames(self, "ECD – lançamentos contábeis do ano-base", "", "ECD (*.txt)")
-        if not arqs:
-            return
-        self._log(f"ECD: {len(arqs)} arquivo(s) selecionado(s) – lendo os lançamentos das contas da DRE (pode levar alguns minutos)…")
-        self._inicia("ecd", ["-m", "simulador.tarefas", "ecd", pasta_projeto(self.proj)] + arqs)
-
     def efd_contribuicoes(self):
         """EFD-Contribuições do ano-base (um ou mais .txt; de cada mês vale a última retificadora): créditos sobre despesas por conta."""
         if not self.proj or self._ocupado():
@@ -2112,8 +2100,7 @@ class Painel(QMainWindow):
                                                                          "pendencias": "Extraindo pendências…",
                                                                          "importar": "Importando…", "revisar": "Atualizando as análises…",
                                                                          "triagem": "Avaliando os benefícios…",
-                                                                         "efd": "Lendo a EFD-Contribuições…",
-                                                                         "ecd": "Lendo os lançamentos da ECD…"}[job])
+                                                                         "efd": "Lendo a EFD-Contribuições…"}[job])
         self.proc = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONIOENCODING", "utf-8")
@@ -2157,12 +2144,6 @@ class Painel(QMainWindow):
                 self._importa_proximo()
             elif rc != 0:
                 QMessageBox.critical(self, "Importar", "\n".join(self.buffer[-3:]) or "A importação falhou.")
-        elif job == "ecd":
-            self.status.setText("Lançamentos da ECD importados." if rc == 0 else "A leitura da ECD falhou — veja o log.")
-            self.barra.setValue(100 if rc == 0 else 0)
-            (QMessageBox.information if rc == 0 else QMessageBox.critical)(self, "Lançamentos da ECD", "\n".join(self.buffer[-3:])
-                                                                            or ("Importados." if rc == 0 else "A leitura falhou."))
-            self._rc_proj = None
         elif job == "efd":
             self.status.setText("EFD-Contribuições importada." if rc == 0 else "A leitura da EFD falhou — veja o log.")
             self.barra.setValue(100 if rc == 0 else 0)
