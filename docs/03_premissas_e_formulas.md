@@ -419,6 +419,7 @@ e se a despesa gera crédito de PIS/COFINS no sistema atual.
 | `servico_profissional` | despesa | padrão com redução de 30% | integral | 3,65% · 5%; não | reducao_profissional | LC 214/2025, art. 127 – a confirmar requisitos |
 | `servico_ti` | despesa | padrão | integral | 3,65% · 2,9%; não | — | LC 214/2025, art. 47 |
 | `midia_imune` | despesa | 0 (imune/não incidência) | vedado/sem crédito | 3,65% · 0%; não | imunidade_midia | LC 214/2025, art. 9º – alcance da imunidade sobre o espaço publicitário a confirmar |
+| `fornecedor_nao_contribuinte` | despesa | 0 (fornecedor informal ou pessoa física) | sem crédito | 0% · 0%; não | guerrilha_sem_credito | Marketing de guerrilha (carro de som, carreatas, encartes e distribuição) e influenciadores pessoa física – pedido do cliente; LC 214/2025, art. 47 (crédito só do tributo cobrado) |
 | `locacao_bens_moveis` | despesa | padrão | integral | 3,65% · 0%; sim | — | Lei 10.833/2003, art. 3º, IV e LC 214/2025, art. 47 |
 | `material_consumo` | despesa | padrão | integral | 9,25% (sem ICMS na base) · 20,5%; não | — | LC 214/2025, art. 47 (fim da restrição ao uso e consumo) |
 | `frete` | despesa | padrão | integral | 3,65% (sem ICMS na base) · 12%; não | — | LC 214/2025, art. 47 |

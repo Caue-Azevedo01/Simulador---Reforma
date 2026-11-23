@@ -75,6 +75,7 @@ ordem;palavras;contexto;exceto;tratamento;grupo_dre;confianca;observacao
 113;FRETES;;;frete;Despesas comerciais;0,65;Frete – confirmar se é na venda (já dá crédito hoje)
 114;ARMAZENAGEM;;;servico_pj;Despesas comerciais;0,7;Armazenagem
 114,5;TELEVISAO|RADIO|JORNAIS|REVISTAS / JORNAIS;;ASSINATURA|CABO|DIGITAL|STREAMING;midia_imune;Marketing;0,7;Mídia imune (TV aberta, rádio, jornais e revistas – art. 9º): alcance sobre o espaço publicitário a confirmar
+114,7;GUERRILHA|INFLUENCIADOR;;;fornecedor_nao_contribuinte;Marketing;0,8;Guerrilha e influenciadores (fornecedores informais ou pessoa física) – sem crédito
 115;OUTDOOR|INFLUENCIADORES|ENCARTE|COMUNICACAO VISUAL|DISTRIBUICAO - GUERRILHA|CRM|PROPAGANDA|MARKETING;;;servico_pj;Marketing;0,8;Marketing e publicidade
 120;CRED ICMS IMOBILIZADO|DIF. ALIQUOTA|DIF ALIQUOTA|DIFAL;;;icms_nao_recuperavel;Tributos e taxas;0,85;ICMS não recuperável
 121;AUTO DE INFRACAO|MULTAS;;;contingencia;Tributos e taxas;0,85;Multa

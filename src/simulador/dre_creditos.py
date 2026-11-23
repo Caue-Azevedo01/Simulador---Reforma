@@ -489,8 +489,12 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
             if p_ == 0:
                 aten = list(t["atencao"])
                 if k == "UTILIDADES" and M["meses_energia"]:
-                    aten.insert(0, "Na EFD, base de crédito de energia abaixo do padrão em " + ", ".join(f"{m[4:]}/{m[:4]}" for m in M["meses_energia"])
-                                + " – conferir as faturas da distribuidora (NF3e).")
+                    en_, ms_ = M["energia_mes"], M["meses_energia"]
+                    ref_ = float(en_.nlargest(4).mean())
+                    falta = sum(ref_ - float(en_[m]) for m in ms_) * 0.0925
+                    aten.insert(0, "Energia do mercado livre sem crédito na EFD: a base de energia cai em " + ", ".join(f"{m[4:]}/{m[:4]}" for m in ms_)
+                                + " (só faturas da distribuidora – C500) e não há NF-e de compra de energia da comercializadora (CFOP 1.252/1.253) "
+                                f"nem F100 de energia – crédito não tomado estimado em R$ {_mi(falta)} mi em 2025 (recuperável em até 5 anos).")
                 if np_ > 1:
                     aten.append("Rubricas e contas do grupo continuam " + ("no slide seguinte." if np_ == 2 else f"nos {np_ - 1} slides seguintes."))
                 blocos = [("Hoje – PIS/COFINS", t["hoje"], LIGHT), ("Na reforma – CBS/IBS (LC 214/2025)", t["reforma"], LIGHT),

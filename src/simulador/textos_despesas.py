@@ -79,14 +79,15 @@ TEXTOS = {
     "UTILIDADES": dict(
         titulo="Utilidades e energia",
         hoje=["Energia elétrica consumida nos estabelecimentos gera crédito de PIS/COFINS (Lei 10.833, art. 3º, III).",
-              "Conferir se as contas da distribuidora estão escrituradas na EFD: com a NF3e (modelo 66) substituindo o modelo 06, faturas podem "
-              "ficar fora do C500 (crédito não aproveitado).",
+              "Mercado livre (comercializadora desde out/2024): a energia vem por NF-e da comercializadora e a TUSD pela fatura da distribuidora – "
+              "as duas dão crédito de 9,25%; hoje só a fatura da distribuidora está na EFD (C500).",
               "Água e esgoto: a EFD credita (F100, nat. 13); óleo diesel do gerador: creditado como energia térmica (nat. 04)."],
         reforma=["Energia, água, gás e telecomunicações: crédito integral de IBS/CBS (art. 47) e fim do ICMS embutido (ICMS-energia e comunicação).",
                  "Combustíveis e GLP no monofásico ad rem: CBS em R$ por litro/kg (diesel R$ 0,3515/l – Portaria MF 3.074/2026) e crédito para uso na atividade (art. 180).",
-                 "Energia no mercado livre: o IBS/CBS incide na comercializadora e na distribuição (TUSD)."],
-        atencao=["Meses com crédito de energia abaixo do padrão na EFD: retificar para incluir as NF3e – crédito extemporâneo (5 anos).",
-                 "Rever os contratos de energia do mercado livre (antigo e novo): cláusula de preço com ou sem tributos e reequilíbrio pela reforma.",
+                 "Cativo ou mercado livre: mesmo direito ao crédito integral de CBS/IBS (energia e TUSD); o ganho vem do fim do ICMS sobre a energia."],
+        atencao=["Retificar a EFD para incluir a energia do mercado livre (NF-e da comercializadora) – crédito extemporâneo (5 anos).",
+                 "Contratos do mercado livre: comercializadora (2027–2030) com preço líquido e CBS/IBS por fora – crédito anula o custo; comercializadora (até 2028) "
+                 "com revisão do preço na exata proporção da mudança de tributos.",
                  "Ressarcimentos de energia e água recebidos de terceiros (lojistas) reduzem o custo – avaliar se há débito na refaturação."]),
     "MANUTENCAO": dict(
         titulo="Manutenção preventiva e corretiva",

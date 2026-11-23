@@ -27,6 +27,7 @@ servicos_financeiros_aliquota;1;Módulo 2: 1 = MDR, POS e seguros na alíquota c
 combustivel_ad_rem;1;Módulo 2: 1 = combustíveis e GLP no monofásico ad rem (config/combustiveis_ad_rem.csv): CBS = R$ por unidade ÷ preço médio + IBS do ano × ibs_combustivel_fator (LC 214, arts. 172–180 – Portaria MF 3.074/2026) – 0 = alíquota padrão
 ibs_combustivel_fator;1;Módulo 2: IBS dos combustíveis em fração do IBS do ano (2027–2028: 0,1% ad valorem – de 2029 em diante, ad rem ainda não definido – padrão proporcional ao cronograma do IBS)
 tema69_pis_cofins_sem_icms;1;Módulo 2: 1 = PIS/COFINS embutido sem o ICMS na base (STF Tema 69) e crédito de PIS/COFINS de hoje sem o ICMS (Lei 14.592/2023) nos tratamentos com ICMS embutido (coluna icms_na_base_pc) – 0 = desliga
+guerrilha_sem_credito;1;Módulo 2: 1 = marketing de guerrilha e influenciadores pessoa física sem crédito (tratamento fornecedor_nao_contribuinte) – 0 = usa servico_pj (crédito integral)
 imunidade_midia;1;Módulo 2 (a confirmar): 1 = TV aberta, rádio, jornais e revistas imunes (art. 9º) – tratamento midia_imune – 0 = usa servico_pj (alíquota padrão com crédito)
 reducao_restaurante_hotelaria;1;Módulo 2: 1 = refeições em restaurante e hospedagem com redução de 40% e crédito vedado (arts. 275–277) – 0 = usa beneficio_sem_credito
 reducao_profissional;1;Módulo 2 (a confirmar): 1 = profissões intelectuais com redução de 30% (art. 127) – 0 = usa servico_pj
