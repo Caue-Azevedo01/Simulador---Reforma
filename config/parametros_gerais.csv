@@ -40,3 +40,4 @@ convencao_saude;1;Módulo 2 (a confirmar): 1 = plano de saúde previsto em acord
 parcela_empresa_saude;1;Módulo 2: fração do plano de saúde custeada pela empresa (0 a 1) – o crédito é proporcional a ela (exclui coparticipação e desconto em folha)
 convencao_educacao;1;Módulo 2 (a confirmar): 1 = bolsas de estudo previstas em convenção e oferecidas a todos os empregados (crédito – art. 57, §3º, IV, 'g') – 0 = sem crédito
 fracao_simples_ativa;1;Módulo 2: 1 = aplica a coluna fracao_simples dos tratamentos (fração do crédito quando o fornecedor é do Simples – art. 47, §9º, II) – 0 = crédito integral
+aluguel_imoveis_proprios_frac;0,5;Módulo 2 – DRE com créditos: fração do aluguel de imóveis que já pertenceram à sociedade (premissa). Hoje sem crédito de PIS/COFINS nessa parte (Lei 10.865/2004, art. 31, §3º) – na reforma, o slide da locação mostra o crédito de CBS/IBS com e sem a mesma restrição

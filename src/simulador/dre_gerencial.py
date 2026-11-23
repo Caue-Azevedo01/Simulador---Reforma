@@ -54,6 +54,8 @@ def ler_planilha(arquivo: Path | str, bandeira: str | None = None, aba: str = AB
 
     m = d.groupby("conta").apply(escolhe, include_groups=False).reset_index()
     m["bandeira"] = bandeira
+    # reduzido original (coluna C) de cada conta por sistema – a DRE do cliente é montada pelos reduzidos
+    m.attrs["reduzidos"] = d[["A", "C", "conta", "D"]].rename(columns={"A": "sistema", "C": "reduzido", "D": "descricao"})         .assign(reduzido=lambda x: x["reduzido"].str.strip()).query("reduzido != ''").drop_duplicates(["sistema", "reduzido"])
     return m
 
 
@@ -61,14 +63,29 @@ def importar(pasta: Path | str, arquivo: Path | str, bandeira: str | None = None
     from .documentos import conectar
     m = ler_planilha(arquivo, bandeira, aba)
     m["arquivo"] = str(arquivo)
+    red = m.attrs.get("reduzidos", pd.DataFrame())
     con = conectar(pasta)
     try:
         banco.gravar(con, TABELA, m, substituir=True)
+        if len(red):
+            banco.gravar(con, TABELA + "_reduzido", red, substituir=True)
         con.commit()
     finally:
         con.close()
     return dict(contas=int(len(m)), divididas=int(m["dividida"].sum()), grupos=int(m["grupo"].nunique()), pacotes=int(m["pacote"].nunique()),
                 bandeira=str(m["bandeira"].iloc[0]) if len(m) else "")
+
+
+def reduzidos(pasta: Path | str) -> pd.DataFrame:
+    """Reduzido original → conta contábil, por sistema (RMS/Consinco), da planilha da DRE gerencial."""
+    from .documentos import caminho_dados, conectar
+    if not caminho_dados(pasta).exists():
+        return pd.DataFrame()
+    con = conectar(pasta)
+    try:
+        return banco.ler(con, f"SELECT * FROM {TABELA}_reduzido") if banco.existe(con, TABELA + "_reduzido") else pd.DataFrame()
+    finally:
+        con.close()
 
 
 def ler(pasta: Path | str) -> pd.DataFrame:

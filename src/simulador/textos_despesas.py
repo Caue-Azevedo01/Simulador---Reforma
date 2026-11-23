@@ -1,0 +1,278 @@
+"""Comentário por grupo de contas da DRE com créditos (dre_creditos.py): crédito hoje (PIS/COFINS), na reforma (CBS/IBS – LC 214/2025 com a
+LC 227/2026) e pontos de atenção na legislação. Os números de cada cliente (EFD, ECD, simulação) entram no próprio slide."""
+
+TEXTOS = {
+    "QUEBRAS": dict(
+        titulo="Quebras e perdas de estoque",
+        hoje=["Perda de mercadoria não gera crédito de PIS/COFINS; o crédito da compra de bem furtado, roubado, inutilizado, deteriorado ou "
+              "destruído deve ser estornado (Lei 10.833/2003, art. 3º, §13).",
+              "No ICMS, o estorno do crédito segue a legislação de cada estado.",
+              "Provisão para quebra não é perda efetiva: só há estorno na baixa do estoque."],
+        reforma=["O crédito de IBS/CBS da mercadoria perdida (perecimento, deterioração, roubo, furto ou extravio) é estornado – LC 214/2025, "
+                 "art. 47, §§6º e 7º.",
+                 "Na simulação, o estorno é a perda × alíquota média de crédito das compras do ano, por isso o crédito de 2027 em diante é negativo.",
+                 "Com a alíquota cheia de 2033, o estorno pesa mais que o PIS/COFINS de hoje."],
+        atencao=["Recuperação de avaria (ressarcimento do fornecedor): se for desconto ou abatimento, reduz o crédito da compra – definir a natureza.",
+                 "Controle documental da perda (laudo, boletim, inventário) para sustentar o estorno só no valor efetivamente perdido.",
+                 "Quebra 'normal' de inventário também é perda: não há exceção de índice tolerável no texto da LC 214."]),
+    "EMBALAGENS": dict(
+        titulo="Embalagens",
+        hoje=["Crédito de PIS/COFINS sobre embalagem só como insumo (Lei 10.833, art. 3º, II), com o conceito de essencialidade e relevância "
+              "(STJ, REsp 1.221.170 – Tema 779).",
+              "Para o comércio varejista, o CARF tende a negar o crédito de sacolas e embalagens de apresentação; embalagens de produtos fracionados "
+              "na loja (padaria, açougue, hortifrúti) têm argumento mais forte."],
+        reforma=["Bem adquirido e usado na atividade: crédito integral de IBS/CBS (LC 214, art. 47) – fim da discussão sobre insumo.",
+                 "Sacola cobrada do cliente é venda de mercadoria: débito de IBS/CBS sobre o valor cobrado."],
+        atencao=["Conferir a NCM e o cClassTrib das embalagens compradas (algumas podem ter redução de alíquota, o que reduz o crédito).",
+                 "Fornecedor do Simples: crédito limitado ao IBS/CBS informado no documento."]),
+    "REMUNERACOES": dict(
+        titulo="Remunerações e encargos",
+        hoje=["Salários, horas extras, adicionais, provisões de férias e 13º e encargos (INSS, FGTS) não são aquisição de bem ou serviço: "
+              "sem crédito de PIS/COFINS.",
+              "Exceção: mão de obra temporária contratada de pessoa jurídica é serviço – crédito só se for insumo (raro no comércio)."],
+        reforma=["Relação de emprego, administradores e estagiários ficam fora do IBS/CBS (LC 214/2025, art. 6º, I): sem débito e sem crédito.",
+                 "Serviços temporários e terceirização via pessoa jurídica passam a gerar crédito integral de IBS/CBS (art. 47)."],
+        atencao=["A reforma do consumo não muda os encargos sobre a folha (INSS, FGTS) – efeito zero nestas linhas.",
+                 "Pró-labore e comissões pagas a pessoa física não geram crédito; comissão a representante PJ gera.",
+                 "Separar 'Serviços temporários' (PJ, com crédito) da folha própria na conta contábil."]),
+    "BENEFICIOS": dict(
+        titulo="Benefícios a empregados",
+        hoje=["Quando a EFD credita PIS/COFINS sobre vale-transporte e alimentação do trabalhador (F100, natureza 13):",
+              "A Lei 10.833/2003, art. 3º, X, só admite esse crédito para empresas de limpeza, conservação e manutenção – para o supermercado há "
+              "risco de glosa (5 anos).",
+              "Plano de saúde, eventos e seguros de vida: sem crédito hoje."],
+        reforma=["Uso e consumo pessoal não gera crédito (LC 214, art. 57), com exceções no §3º, IV: alimentação e vale-alimentação/refeição "
+                 "sem exigir convenção (alínea 'h', redação da LC 227/2026); plano de saúde e educação só com previsão em acordo ou convenção "
+                 "coletiva (alíneas 'f' e 'g').",
+                 "Sem acordo ou convenção coletiva para o plano de saúde, o IBS/CBS do plano vira custo (sem crédito).",
+                 "Uniformes e EPI: crédito integral; transporte coletivo (vale-transporte) é isento – não há o que creditar."],
+        atencao=["Crédito do vale-refeição/alimentação: pelo IBS/CBS informado pela emissora (regime de serviços financeiros) – depende de regulamento.",
+                 "Plano de saúde: crédito proporcional à parte paga pela empresa (art. 238) se houver convenção – avaliar incluir na próxima negociação.",
+                 "Eventos sociais e acidentes de clientes: uso pessoal ou sem aquisição tributada – sem crédito."]),
+    "DOACOES": dict(
+        titulo="Doações",
+        hoje=["Doação não gera crédito de PIS/COFINS; no ICMS, a doação de mercadoria é saída tributada ou exige estorno, conforme o estado.",
+              "Dedutibilidade no IRPJ/CSLL só para entidades qualificadas (Lei 9.249/1995, art. 13) – tema fora do escopo."],
+        reforma=["Doação sem contraprestação não tem IBS/CBS (LC 214, art. 6º, VIII), mas o crédito do bem doado é estornado (§2º) – ou o "
+                 "doador tributa a doação pelo valor de mercado.",
+                 "Doação em dinheiro: sem efeito."],
+        atencao=["Identificar se a conta tem doação de mercadorias (estorno) ou em dinheiro (sem efeito).",
+                 "Doações recebidas (ativo) não são receita tributável pelo IBS/CBS."]),
+    "PLR": dict(
+        titulo="Participação nos lucros (PLR)",
+        hoje=["PLR (Lei 10.101/2000) não é aquisição de bem ou serviço: sem crédito de PIS/COFINS."],
+        reforma=["Fora do campo do IBS/CBS (relação de emprego – LC 214, art. 6º, I): sem débito e sem crédito."],
+        atencao=["Sem efeito da reforma do consumo; manter a linha pelo valor contábil."]),
+    "OCUPACAO": dict(
+        titulo="Despesas de ocupação (aluguel, condomínio e IPTU)",
+        hoje=["Aluguel de imóvel pago a pessoa jurídica gera crédito de PIS/COFINS (Lei 10.833, art. 3º, IV).",
+              "Vedação: aluguel de imóvel que já pertenceu à própria empresa ou a pessoa ligada (Lei 10.865/2004, art. 31, §3º). Premissa: "
+              "parte dos imóveis locados já pertenceu à sociedade (ver o slide da premissa de locação).",
+              "IPTU e taxas: a EFD credita (F100) – base legal frágil (tributo não é aluguel)."],
+        reforma=["Locação de imóvel com redução de 70% da alíquota (LC 214, art. 261, parágrafo único) e crédito ao locatário contribuinte.",
+                 "Locador pessoa física só é contribuinte acima dos limites do art. 251 (receita de locação e número de imóveis): abaixo disso, sem crédito.",
+                 "Condomínio edilício não é contribuinte (art. 26): sem crédito."],
+        atencao=["Contratos firmados antes da reforma: o locador pode optar pelo regime de transição (art. 487) – confirmar o efeito no crédito do locatário.",
+                 "A vedação do art. 31, §3º, da Lei 10.865 não tem equivalente expresso na LC 214 – a variação do crédito de CBS/IBS com e sem a "
+                 "restrição está no slide da premissa de locação.",
+                 "Aluguel variável (% do faturamento) segue a mesma regra; ressarcimento de IPTU pelo locatário integra o valor da locação."]),
+    "UTILIDADES": dict(
+        titulo="Utilidades e energia",
+        hoje=["Energia elétrica consumida nos estabelecimentos gera crédito de PIS/COFINS (Lei 10.833, art. 3º, III).",
+              "Conferir se as contas da distribuidora estão escrituradas na EFD: com a NF3e (modelo 66) substituindo o modelo 06, faturas podem "
+              "ficar fora do C500 (crédito não aproveitado).",
+              "Água e esgoto: a EFD credita (F100, nat. 13); óleo diesel do gerador: creditado como energia térmica (nat. 04)."],
+        reforma=["Energia, água, gás e telecomunicações: crédito integral de IBS/CBS (art. 47) e fim do ICMS embutido (ICMS-energia e comunicação).",
+                 "Combustíveis e GLP no monofásico ad rem: CBS em R$ por litro/kg (diesel R$ 0,3515/l – Portaria MF 3.074/2026) e crédito para uso na atividade (art. 180).",
+                 "Energia no mercado livre: o IBS/CBS incide na comercializadora e na distribuição (TUSD)."],
+        atencao=["Meses com crédito de energia abaixo do padrão na EFD: retificar para incluir as NF3e – crédito extemporâneo (5 anos).",
+                 "Rever os contratos de energia do mercado livre (antigo e novo): cláusula de preço com ou sem tributos e reequilíbrio pela reforma.",
+                 "Ressarcimentos de energia e água recebidos de terceiros (lojistas) reduzem o custo – avaliar se há débito na refaturação."]),
+    "MANUTENCAO": dict(
+        titulo="Manutenção preventiva e corretiva",
+        hoje=["Crédito de PIS/COFINS sobre manutenção só como insumo (Lei 10.833, art. 3º, II) – para o comércio, restrito a máquinas e equipamentos "
+              "ligados à atividade (frio alimentar, produção). A EFD credita parte (F100, nat. 02 e 03).",
+              "Locação de máquinas e equipamentos de PJ gera crédito (art. 3º, IV); manutenção predial, em regra, não."],
+        reforma=["Crédito amplo: serviços e materiais de manutenção, inclusive predial e de ar-condicionado, geram crédito integral de IBS/CBS (art. 47).",
+                 "Manutenção de veículo de uso pessoal: sem crédito (art. 57)."],
+        atencao=["Manutenção que aumenta a vida útil (benfeitoria) é imobilizado: crédito na aquisição, não na despesa.",
+                 "Prestador do Simples: crédito limitado ao IBS/CBS informado no documento.",
+                 "Obras e reformas de imóveis: regime de bens imóveis (redução de 50%) – enquadramento a confirmar."]),
+    "MPRO": dict(
+        titulo="Manutenção – projetos (MPRO)",
+        hoje=["Mesmas regras da manutenção: crédito de PIS/COFINS só se insumo; serviços de engenharia e projetos de loja, em regra, sem crédito."],
+        reforma=["Crédito integral de IBS/CBS sobre serviços e materiais (art. 47)."],
+        atencao=["Projetos que geram benfeitoria devem ser capitalizados – crédito integral na aquisição (crédito imediato do imobilizado).",
+                 "Obras: verificar enquadramento no regime de bens imóveis (redução de 50%)."]),
+    "TI": dict(
+        titulo="Serviços de TI",
+        hoje=["A EFD credita locação de software e de equipamentos de TI (F100, nat. 06 – aluguel de máquinas e equipamentos).",
+              "Licença de uso de software não é aluguel de máquina: o crédito sobre software tem base frágil (risco). Telefonia e dados: sem crédito."],
+        reforma=["Crédito integral de IBS/CBS sobre software, suporte, sustentação, locação de equipamentos e telecomunicações (art. 47); "
+                 "fim do ICMS-comunicação embutido.",
+                 "Software ou serviço de empresa no exterior: IBS/CBS na importação de serviço, com crédito (arts. 231 e seguintes)."],
+        atencao=["Plataformas estrangeiras sem representante: o adquirente recolhe o IBS/CBS da importação – controlar para não perder o crédito.",
+                 "Material de informática de uso administrativo: crédito integral na reforma (hoje sem crédito)."]),
+    "EXPEDIENTE": dict(
+        titulo="Material de expediente",
+        hoje=["Material de escritório não é insumo: sem crédito de PIS/COFINS."],
+        reforma=["Fim da restrição ao uso e consumo: crédito integral de IBS/CBS (art. 47), exceto bens de uso pessoal (art. 57)."],
+        atencao=["Fornecedor do Simples: crédito limitado ao IBS/CBS informado.", "Ganho no resultado pela saída do PIS/COFINS e do ICMS embutidos no preço."]),
+    "CONSUMO": dict(
+        titulo="Segurança alimentar e material de consumo",
+        hoje=["Material operacional (bandejas, caixas, gaiolas, pallets) e de limpeza: crédito de PIS/COFINS só como insumo – a EFD credita parte "
+              "(F100, nat. 02).",
+              "Coleta de lixo e controle de pragas: gastos exigidos pela vigilância sanitária – insumo por imposição legal (STJ, Tema 779); a EFD "
+              "credita a coleta (nat. 13)."],
+        reforma=["Crédito integral de IBS/CBS sobre materiais e serviços (art. 47).",
+                 "Produtos de limpeza com redução de 60% (Anexo VIII) geram crédito menor – a alíquota do fornecedor define o crédito."],
+        atencao=["Coleta de lixo por órgão público (taxa) não gera crédito; por empresa privada, sim.",
+                 "Material de cozinha de refeitório próprio: crédito pela alimentação no estabelecimento (art. 57, §3º, IV)."]),
+    "PERDAS": dict(
+        titulo="Prevenção de perdas",
+        hoje=["Segurança, vigilância e inventário terceirizados: crédito de PIS/COFINS só como insumo – para o comércio o CARF costuma negar."],
+        reforma=["Crédito integral de IBS/CBS sobre os serviços de segurança, vigilância e inventário (art. 47)."],
+        atencao=["Vigilância e segurança: cessão de mão de obra – conferir a retenção e o destaque do IBS/CBS na nota.",
+                 "Caixas, gaiolas e pallets: bens de uso na atividade, com crédito integral."]),
+    "JURIDICAS": dict(
+        titulo="Despesas jurídicas",
+        hoje=["Provisões, reversões e indenizações (trabalhistas, consumidor, extrajudiciais) não são aquisição: sem crédito.",
+              "Honorários advocatícios e assessoria jurídica: sem crédito de PIS/COFINS (não é insumo)."],
+        reforma=["Provisões e indenizações continuam fora do campo do IBS/CBS (sem fornecimento).",
+                 "Honorários e assessoria jurídica/contábil: crédito integral; a sociedade de advogados pode ter redução de 30% (art. 127) – o "
+                 "crédito acompanha a alíquota do fornecedor.",
+                 "Custas judiciais são taxas: sem IBS/CBS."],
+        atencao=["Seguro garantia judicial: regime de serviços financeiros (art. 233).",
+                 "Advogado pessoa física não contribuinte: sem crédito."]),
+    "SERVICOS": dict(
+        titulo="Serviços prestados e consultorias",
+        hoje=["Assessorias, consultorias, auditoria e serviços de PJ: sem crédito de PIS/COFINS no comércio (não são insumo)."],
+        reforma=["Crédito integral de IBS/CBS (art. 47) – um dos maiores ganhos da reforma nas despesas.",
+                 "Profissões intelectuais (auditoria, contabilidade, engenharia, consultoria econômica) podem ter redução de 30% (art. 127): "
+                 "muda só o valor do crédito, não o resultado."],
+        atencao=["Fornecedor do Simples: crédito limitado ao IBS/CBS informado (art. 47, §9º) – mapear os prestadores.",
+                 "Serviços de partes relacionadas: valor de mercado (art. 12, §2º) e documentação do serviço prestado."]),
+    "LEGAIS": dict(
+        titulo="Despesas legais (impostos, taxas e contribuições)",
+        hoje=["Impostos e taxas não são aquisição: sem crédito – mas a EFD de 2025 credita PIS/COFINS sobre impostos e taxas municipais "
+              "(alvarás – F100, nat. 13): base legal frágil (risco de glosa).",
+              "Contribuições associativas: sem crédito."],
+        reforma=["Tributos, taxas e emolumentos continuam fora do campo do IBS/CBS: sem crédito.",
+                 "Assessoria imobiliária e administrativa (serviços): crédito integral."],
+        atencao=["Rever o crédito de PIS/COFINS hoje tomado sobre alvarás e taxas (exposição de até 5 anos).",
+                 "Licenciamento de veículos: taxa, sem efeito."]),
+    "VIAGENS": dict(
+        titulo="Despesas com viagens",
+        hoje=["Hospedagem, refeições, passagens, condução, pedágios e diárias: sem crédito de PIS/COFINS.",
+              "Combustível e aluguel de veículos: sem crédito no comércio (combustível monofásico)."],
+        reforma=["Hotelaria e bares/restaurantes: redução de 40% e crédito vedado ao adquirente (arts. 275–277) – o IBS/CBS vira custo.",
+                 "Aluguel de veículos: crédito integral (locação de bem móvel); combustível: CBS ad rem com crédito para uso na atividade.",
+                 "Diárias pagas ao empregado: fora do campo (sem fornecimento)."],
+        atencao=["Passagens aéreas e transporte de passageiros: regime e crédito por modal ainda a confirmar no regulamento.",
+                 "Pedágio (concessão rodoviária): crédito a confirmar.",
+                 "Despesa de viagem de uso pessoal: sem crédito (art. 57)."]),
+    "TRIBUTARIAS": dict(
+        titulo="Despesas tributárias",
+        hoje=["ICMS não recuperável (crédito do imobilizado, diferencial de alíquota) é custo; recuperação fiscal e atualização são receitas "
+              "não recorrentes do sistema atual.",
+              "Honorários sobre recuperação de impostos: serviço, sem crédito hoje."],
+        reforma=["O ICMS não recuperável cai com o ICMS (90% a 60% de 2029 a 2032) e some em 2033.",
+                 "Recuperações de PIS/COFINS/ICMS do sistema atual tendem a acabar; na simulação ficam pelo valor contábil (sem efeito).",
+                 "Honorários: crédito integral de IBS/CBS."],
+        atencao=["Saldo credor de ICMS acumulado em 2032 vira crédito a compensar com o IBS (EC 132) – controlar o saldo.",
+                 "Multas e autos de infração: sem efeito."]),
+    "IFRS": dict(
+        titulo="Ajustes do IFRS 16",
+        hoje=["Estorno do aluguel, depreciação do direito de uso e juros do arrendamento são ajustes contábeis: o crédito de PIS/COFINS é calculado "
+              "sobre o aluguel pago."],
+        reforma=["Sem efeito próprio: o IBS/CBS (e o crédito) incide sobre a locação contratada, não sobre os lançamentos do IFRS 16."],
+        atencao=["Conciliar o aluguel pago (base do crédito) com as linhas do IFRS 16 para não contar duas vezes."]),
+    "MARKETING": dict(
+        titulo="Marketing",
+        hoje=["A empresa não toma crédito de PIS/COFINS sobre marketing (o CARF nega publicidade como insumo no comércio).",
+              "Verbas de fornecedores (eventos, encartes, cartão presente) são receitas: PIS/COFINS sobre elas conforme a natureza."],
+        reforma=["Crédito integral de IBS/CBS sobre agências, produção, outdoor, encartes, influenciadores PJ e comunicação visual (art. 47).",
+                 "Mídia em TV aberta, rádio e jornais: imunidade (art. 9º) – sem IBS/CBS e sem crédito; alcance sobre o espaço publicitário a confirmar.",
+                 "Brindes: débito de IBS/CBS na distribuição (art. 5º) – equivale a custo sem crédito."],
+        atencao=["Influenciador pessoa física não contribuinte: sem crédito. Guerrilha: a empresa pediu para desconsiderar.",
+                 "Verbas comerciais: se forem desconto ou ajuste de preço, reduzem o crédito das compras; se forem serviço ao fornecedor, geram débito "
+                 "– definir a natureza pelos contratos.",
+                 "ECAD (direitos autorais): contribuinte e crédito a confirmar."]),
+    "LOGISTICA": dict(
+        titulo="Despesas com logística",
+        hoje=["Frete na venda gera crédito (Lei 10.833, art. 3º, IX); frete na compra de mercadoria integra o custo e gera crédito junto com ela.",
+              "Fretes de transportador do Simples: crédito presumido de 75% (Lei 10.833, art. 3º, §§19–20) – separar optantes e não optantes.",
+              "Frete entre estabelecimentos da empresa (transferência): o STJ e o CARF divergem – risco."],
+        reforma=["Transporte de cargas: crédito integral de IBS/CBS (art. 47), inclusive entre estabelecimentos.",
+                 "Transportador autônomo (pessoa física) ou do Simples: crédito presumido ou limitado – a confirmar no regulamento."],
+        atencao=["Na reforma, o crédito do frete de optante do Simples fica limitado ao IBS/CBS informado no documento.",
+                 "Serviços temporários (iFood e outros): serviço com crédito integral."]),
+    "SUPORTE": dict(
+        titulo="Despesas com suporte à venda",
+        hoje=["Transporte de valores, portal de fornecedores, correios e seguros: sem crédito de PIS/COFINS.",
+              "Locação de cofre e de POS: crédito como aluguel de máquinas e equipamentos (art. 3º, IV) – a EFD credita parte."],
+        reforma=["Serviços (transporte de valores, portal, cobrança): crédito integral de IBS/CBS.",
+                 "Seguros: regime de serviços financeiros, alíquota conjunta de 10,85% (2027) a 12,50% (2033) com crédito ao segurado (art. 233).",
+                 "Devedores duvidosos, sobras e faltas de caixa: sem fornecimento, sem efeito."],
+        atencao=["Correios: condição de contribuinte da ECT a confirmar.", "Seguros: IOF continua – conferir a base do crédito.",
+                 "Perda no recebimento de vendas: redução do débito só nas hipóteses de inadimplência da LC 214 (a confirmar)."]),
+    "CARTAO": dict(
+        titulo="Comissão de cartão de crédito (MDR)",
+        hoje=["A empresa não credita PIS/COFINS sobre o MDR (posição predominante do CARF: não é insumo no comércio)."],
+        reforma=["Serviço financeiro: regime específico com alíquota conjunta de 10,85% (2027–2028) a 12,50% (2033) – LC 214, arts. 182, "
+                 "214 a 219 e 233 – com crédito ao estabelecimento.",
+                 "Desde a LC 227/2026, a credenciadora tributa o MDR bruto e se credita do que paga a emissores e bandeiras."],
+        atencao=["Exigir a informação do IBS/CBS no extrato da credenciadora para sustentar o crédito.",
+                 "Antecipação de recebíveis é operação de crédito (base = margem) – crédito a confirmar; fica no resultado financeiro."]),
+    "OUTRAS": dict(
+        titulo="Outras receitas e despesas operacionais",
+        hoje=["Outras receitas operacionais: PIS/COFINS sobre a receita, conforme a natureza; recuperação de despesas e doações recebidas sem efeito."],
+        reforma=["Receita de serviço ou de cessão (recarga, vale-gás, portal, aluguéis): débito de IBS/CBS por fora (art. 4º).",
+                 "Doações recebidas e recuperações: fora do campo."],
+        atencao=["Identificar a natureza de cada outra receita – receitas de fornecedores podem ser desconto (reduz crédito) em vez de serviço (débito)."]),
+    "HOLDING": dict(
+        titulo="Despesas de holding (G&A)",
+        hoje=["Despesas da holding: rateio por nota de débito não é serviço – sem crédito de PIS/COFINS."],
+        reforma=["Se continuar como rateio (reembolso de custos sem margem), fica fora do IBS/CBS: sem débito na holding e sem crédito.",
+                 "Se a holding faturar serviço (nota fiscal), há débito na holding e crédito integral na empresa."],
+        atencao=["Concluir a análise das notas de débito da holding e das empresas ligadas.",
+                 "Partes relacionadas: valor de mercado (art. 12, §2º) e prova do serviço prestado."]),
+    "DEPRECIACAO": dict(
+        titulo="Depreciação e amortização",
+        hoje=["Crédito de PIS/COFINS sobre a depreciação de máquinas, equipamentos e benfeitorias (F120) ou sobre a aquisição em 1/48 avos ou "
+              "integral (F130)."],
+        reforma=["Crédito integral e imediato do IBS/CBS na compra do bem novo (art. 47): o efeito aparece aos poucos, conforme o imobilizado é "
+                 "renovado (premissa de 10% ao ano a partir de 2027).",
+                 "Amortização de direito de uso (IFRS 16) e valor justo: sem efeito."],
+        atencao=["Transição: confirmar se os créditos de PIS/COFINS ainda não aproveitados de bens comprados antes de 2027 continuam (regras de "
+                 "transição da LC 214).",
+                 "ICMS do imobilizado (CIAP) cai com o ICMS até 2033."]),
+    "NAO_OPER": dict(
+        titulo="Receitas não operacionais",
+        hoje=["Venda de imobilizado: sem PIS/COFINS (receita não operacional)."],
+        reforma=["Venda de bem do ativo é fornecimento: débito de IBS/CBS (art. 4º).",
+                 "Baixa contábil do bem e sinistros com ressarcimento: sem efeito."],
+        atencao=["Planejar a venda de ativos usados – o débito passa a existir; o crédito da aquisição original não volta."]),
+    "FINANCEIRO": dict(
+        titulo="Resultado financeiro, IR/CSLL e itens fora da DRE operacional",
+        hoje=["Receitas financeiras: PIS/COFINS de 0,65%/4% (Decreto 8.426/2015); juros e despesas financeiras sem crédito."],
+        reforma=["Operações financeiras e IR/CSLL ficam fora do escopo deste estudo (a DRE da simulação para no resultado operacional).",
+                 "Despesas bancárias e operações de crédito: regime de serviços financeiros (base = margem) – crédito a confirmar."],
+        atencao=["Antecipação de recebíveis de cartão: crédito sobre o deságio acima da curva do DI a confirmar (arts. 182–206).",
+                 "IOF permanece."]),
+}
+
+# grupo do modelo (normalizado) → texto
+ALIAS = {"QUEBRA TOTAL": "QUEBRAS", "QUEBRA NAO IDENTIFICADA": "QUEBRAS", "QUEBRA IDENTIFICADA": "QUEBRAS", "EMBALAGENS": "EMBALAGENS",
+         "REMUNERACOES": "REMUNERACOES", "BENEFICIOS": "BENEFICIOS", "DOACOES": "DOACOES", "PLR": "PLR", "DESPESAS DE OCUPACAO": "OCUPACAO",
+         "UTILIDADES E ENERGIA": "UTILIDADES", "MANUTENCAO PREVENTIVA/CORRETIVA": "MANUTENCAO", "MANUTENCAO MPRO": "MPRO", "SERVICOS DE TI": "TI",
+         "MATERIAL DE EXPEDIENTE": "EXPEDIENTE", "SEGURANCA ALIMENTAR/CONSUMO": "CONSUMO", "PREVENCAO DE PERDAS": "PERDAS",
+         "DESPESAS JURIDICAS": "JURIDICAS", "SERVICOS PRESTADOS E CONSULTORIAS": "SERVICOS", "DESPESAS LEGAIS": "LEGAIS",
+         "DESPESAS COM VIAGENS": "VIAGENS", "DESPESAS TRIBUTARIAS": "TRIBUTARIAS", "DESPESAS IFRS 16": "IFRS", "MARKETING": "MARKETING",
+         "DESPESAS COM MARKETING": "MARKETING", "DESPESAS COM LOGISTICA": "LOGISTICA", "DESPESAS COM SUPORTE A VENDA": "SUPORTE",
+         "COMISSAO DE CARTAO DE CREDITO": "CARTAO", "OUTRAS RECEITAS/DESPESAS": "OUTRAS", "G&A HOLDING HOLDING": "HOLDING",
+         "DEPRECIACAO/AMORTIZACAO": "DEPRECIACAO", "AMORTIZACAO IFRS 16": "DEPRECIACAO", "RECEITAS NAO OPERACIONAIS": "NAO_OPER",
+         "RESULTADO FINANCEIRO": "FINANCEIRO", "RECEITAS FINANCEIRAS": "FINANCEIRO", "DESPESAS FINANCEIRAS": "FINANCEIRO", "JUROS IFRS 16": "FINANCEIRO",
+         "ENCERRAMENTO DIREITO DE USO": "FINANCEIRO", "DESPESAS COM DESMOBILIZACAO": "FINANCEIRO", "IMPOSTO DE RENDA E CONTRIBUICAO": "FINANCEIRO"}
+ORDEM = list(TEXTOS)
+LOCACAO = "OCUPACAO"          # grupo que recebe o slide da premissa de locação de imóveis

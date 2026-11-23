@@ -579,6 +579,25 @@ def resultado_completo(pasta: Path, destino: Path) -> int:
     return 0
 
 
+def efd(pasta: Path, fontes: list[str]) -> int:
+    """Créditos de PIS/COFINS sobre despesas da EFD-Contribuições (por conta contábil) – base da DRE com créditos do módulo 2."""
+    from . import efd_contribuicoes
+    passo(5, "Lendo a EFD-Contribuições (créditos sobre despesas)…")
+    n = [0]
+
+    def prog(txt):
+        n[0] += 1
+        passo(min(95, 5 + n[0] * 7), txt.strip())
+    try:
+        r = efd_contribuicoes.importar(pasta, fontes, progresso=prog)
+    except ValueError as e:
+        print(f"ERRO: {e}")
+        return 3
+    passo(100, f"EFD-Contribuições: {len(r['meses'])} mês(es), base de crédito R$ {r['base']:,.2f}, crédito de PIS/COFINS R$ {r['credito']:,.2f}"
+          .replace(",", "X").replace(".", ",").replace("X", "."))
+    return 0
+
+
 def main() -> None:
     try:
         sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
@@ -594,6 +613,7 @@ def main() -> None:
     g = sub.add_parser("triagem"); g.add_argument("pasta"); g.add_argument("--periodos", default="")
     x = sub.add_parser("pendencias"); x.add_argument("pasta"); x.add_argument("destino")
     rc_ = sub.add_parser("resultado"); rc_.add_argument("pasta"); rc_.add_argument("destino")
+    ef_ = sub.add_parser("efd"); ef_.add_argument("pasta"); ef_.add_argument("fontes", nargs="+")
     e.add_argument("--pptx", action="store_true", help="gera também a apresentação em PowerPoint (mesmo nome, .pptx)")
     e.add_argument("--modelo", default="resumido", choices=["resumido", "completo", "ambos"],
                    help="apresentação resumida (padrão), completa (balões na trajetória, todos os grupos e subgrupos, preço por subgrupo) ou ambas")
@@ -611,6 +631,8 @@ def main() -> None:
             rc = encerrar(Path(a.pasta))
         elif a.cmd == "resultado":
             rc = resultado_completo(Path(a.pasta), Path(a.destino))
+        elif a.cmd == "efd":
+            rc = efd(Path(a.pasta), a.fontes)
         elif a.cmd == "pendencias":
             rc = pendencias(Path(a.pasta), Path(a.destino))
         else:

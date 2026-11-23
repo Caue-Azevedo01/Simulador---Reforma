@@ -1231,7 +1231,11 @@ class Painel(QMainWindow):
                                 ("Itens importados (IS)", "", self.itens_importados, "Itens importados sujeitos ao Imposto Seletivo", False),
                                 ("Balancete (ECD)", "", self.balancete, "Balancete contábil (ECD) do ano-base", False),
                                 ("DRE gerencial", "", self.dre_gerencial, "Grupo e detalhamento da DRE gerencial do cliente por conta contábil "
-                                 "(módulo 2: a DRE passa a seguir essa estrutura)", False)]))
+                                 "(módulo 2: a DRE passa a seguir essa estrutura)", False),
+                                ("Modelo de DRE", "", self.modelo_dre, "Modelo de DRE do cliente com os reduzidos de cada rubrica e o plano de contas "
+                                 "(base da DRE com créditos)", False),
+                                ("EFD-Contribuições", "", self.efd_contribuicoes, "Arquivos da EFD-Contribuições do ano-base: créditos de PIS/COFINS "
+                                 "sobre despesas por conta contábil (base do crédito de hoje na DRE com créditos)", False)]))
         self.lbl_compl = QLabel(""); self.lbl_compl.setObjectName("subtitulo")
         self.lbl_compl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)     # não alarga a janela; texto completo na dica
         bar.addStretch(1)
@@ -1831,6 +1835,24 @@ class Painel(QMainWindow):
         if self.pilha.currentIndex() == 1:
             self._rc_carrega()
 
+    def modelo_dre(self):
+        """Modelo de DRE do cliente (aba Modelo DRE com os reduzidos de cada rubrica e aba Plano de Contas)."""
+        from simulador import dre_modelo
+        self._complemento("Modelo de DRE do cliente…", "Planilhas (*.xlsx *.xlsm)", dre_modelo.importar,
+                          lambda r: f"{fmt_int(r['linhas'])} linhas, {fmt_int(r['rubricas'])} rubricas com reduzido e {fmt_int(r['contas_plano'])} contas "
+                                    "no plano. A exportação do resultado completo passa a gerar a DRE com créditos nessa estrutura.")
+
+    def efd_contribuicoes(self):
+        """EFD-Contribuições do ano-base (um ou mais .txt; de cada mês vale a última retificadora): créditos sobre despesas por conta."""
+        if not self.proj or self._ocupado():
+            return
+        pasta_ini = os.path.dirname(self.itens[0].get("origem") or "") if self.itens else ""
+        arqs, _ = QFileDialog.getOpenFileNames(self, "EFD-Contribuições (créditos sobre despesas)", pasta_ini, "EFD-Contribuições (*.txt)")
+        if not arqs:
+            return
+        self._log(f"EFD-Contribuições: {len(arqs)} arquivo(s) selecionado(s) – lendo os créditos sobre despesas…")
+        self._inicia("efd", ["-m", "simulador.tarefas", "efd", pasta_projeto(self.proj)] + arqs)
+
     def itens_importados(self):
         """Lista do cliente com os itens que ele mesmo importa: no Imposto Seletivo, 100% importados (fator de ajuste do art. 8º)."""
         from simulador import documentos
@@ -2077,7 +2099,8 @@ class Painel(QMainWindow):
         (self.status_exp if job in ("exportar", "pendencias") else self.status).setText({"processar": "Processando…", "exportar": "Exportando…",
                                                                          "pendencias": "Extraindo pendências…",
                                                                          "importar": "Importando…", "revisar": "Atualizando as análises…",
-                                                                         "triagem": "Avaliando os benefícios…"}[job])
+                                                                         "triagem": "Avaliando os benefícios…",
+                                                                         "efd": "Lendo a EFD-Contribuições…"}[job])
         self.proc = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONIOENCODING", "utf-8")
@@ -2121,6 +2144,12 @@ class Painel(QMainWindow):
                 self._importa_proximo()
             elif rc != 0:
                 QMessageBox.critical(self, "Importar", "\n".join(self.buffer[-3:]) or "A importação falhou.")
+        elif job == "efd":
+            self.status.setText("EFD-Contribuições importada." if rc == 0 else "A leitura da EFD falhou — veja o log.")
+            self.barra.setValue(100 if rc == 0 else 0)
+            (QMessageBox.information if rc == 0 else QMessageBox.critical)(self, "EFD-Contribuições", "\n".join(self.buffer[-3:])
+                                                                            or ("Importada." if rc == 0 else "A leitura falhou."))
+            self._rc_proj = None
         elif job == "processar":
             if rc == 0:
                 from painel_reforma import _agora
@@ -2818,6 +2847,11 @@ class Painel(QMainWindow):
         self.cb_rc_modelo.setToolTip("Resumida: anos-chave (ano-base, 2027 e regime pleno). Completa: acrescenta a DRE e o efeito por grupo em "
                                      "todos os anos, todos os tratamentos e a lista inteira de contas a identificar (arquivo “… (completa).pptx”)")
         self.ck_rc_pptx.toggled.connect(self.cb_rc_modelo.setEnabled); h.addWidget(self.cb_rc_modelo)
+        self.ck_rc_creditos = QCheckBox("DRE com créditos (EFD) e comentários por grupo"); self.ck_rc_creditos.setChecked(True)
+        self.ck_rc_creditos.setToolTip("Gera também a DRE no modelo do cliente com o crédito de PIS/COFINS da EFD (× saldo da ECD) e o de CBS/IBS "
+                                       "de 2027 a 2033, e a apresentação com um slide por grupo de contas (precisa do Modelo de DRE e da "
+                                       "EFD-Contribuições em Complementos)")
+        h.addWidget(self.ck_rc_creditos)
         h.addStretch(1)
         h.addWidget(segmento([("Abrir pasta", G_PASTA, lambda: self._abrir(self.ed_pasta.text()), "Abrir a pasta de exportação", False)]))
         b = QPushButton(" Exportar (Excel + PowerPoint)"); b.setObjectName("primario"); b.setIcon(icone(G_OK, "#FFFFFF"))
@@ -3267,6 +3301,26 @@ class Painel(QMainWindow):
                 QMessageBox.critical(self, "Resultado completo", f"Excel gerado, mas não foi possível gerar a apresentação:\n{e}")
             finally:
                 QApplication.restoreOverrideCursor()
+        if self.ck_rc_creditos.isChecked():
+            from simulador import dre_creditos
+            if not dre_creditos.disponivel(pasta):
+                QMessageBox.information(self, "DRE com créditos", "Para gerar a DRE com créditos, importe em Complementos o Modelo de DRE do cliente "
+                                                                  "e a EFD-Contribuições do ano-base.")
+            else:
+                raiz = os.path.splitext(arq)[0]
+                arq_x, arq_p = raiz + " – DRE com créditos.xlsx", raiz + " – créditos sobre despesas (comentários por grupo).pptx"
+                QApplication.setOverrideCursor(Qt.WaitCursor)
+                try:
+                    rr = dre_creditos.gerar(pasta, arq_x, arq_p, cliente=self.proj["nome"])
+                    ppt = ((ppt + "\n") if ppt else "") + arq_x + "\n" + arq_p
+                    self._log_rc(f"DRE com créditos gerada: {arq_x} (crédito de PIS/COFINS 2025 pela EFD {fmt_rs(rr['credito_2025'])}; "
+                                 f"CBS/IBS 2027 {fmt_rs(rr['credito_2027'])}, 2033 {fmt_rs(rr['credito_2033'])})")
+                except PermissionError:
+                    QMessageBox.warning(self, "DRE com créditos", "A DRE com créditos ou a apresentação está aberta – feche e gere de novo.")
+                except Exception as e:  # noqa: BLE001
+                    QMessageBox.critical(self, "DRE com créditos", f"Não foi possível gerar a DRE com créditos:\n{e}")
+                finally:
+                    QApplication.restoreOverrideCursor()
         self.proj["rc_gerado_em"] = _agora(); self._salva()
         self._rc_carrega()
         if QMessageBox.question(self, "Resultado completo", f"Gerado em:\n{arq}" + (f"\n{ppt}" if ppt else "") + "\n\nResultado operacional – EBIT (receita bruta estática): " + " · ".join(
