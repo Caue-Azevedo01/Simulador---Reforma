@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import xlsxwriter
 from xlsxwriter.utility import xl_col_to_name, xl_rowcol_to_cell
@@ -93,6 +94,12 @@ def montar(pasta: Path | str, cfg: Configuracao | None = None, cl: pd.DataFrame 
     mapa = dre_gerencial.ler(pasta)
     if not mapa.empty and "ger_linha" not in cl.columns:          # DRE gerencial do cliente: linhas pelo N, grupos pelo T
         cl = dre_gerencial.aplicar(cl, mapa)
+    if cfg.gerais_num("credito_pc_deprec_pela_efd", 0.0) == 1:
+        from . import efd_contribuicoes
+        from .dre_consolidada import credito_pc_deprec_efd
+        efd = efd_contribuicoes.ler(pasta)
+        if len(efd):
+            cl = cl.assign(cpa_efd=credito_pc_deprec_efd(cl, efd))
     if not (pasta / "simulador.db").exists():
         raise ValueError("processe o projeto no módulo 1 antes: o resultado completo parte das vendas e compras")
     con = banco.conectar(pasta / "simulador.db", base=False)
@@ -374,7 +381,8 @@ def _aba_calc_despesas(wb, fmt, calc, a0) -> tuple[int, int]:
             _f(ws, i, 5, f"={float(r.valor_conta)!r}*INDEX(LOC_PROP,MATCH(D{n},LOC_NOME,0))", fmt["rs"], r.valor)
         else:
             ws.write_number(i, 5, r.valor, fmt["rs"])
-        F = [(6, _LOOK_T("D", "T_CRED"), r.creditavel, "pct"), (7, _LOOK_T("D", "T_CPA"), r.credito_pc_atual, "pct"),
+        cpa_f = f"{float(r.credito_pc_atual)!r}" if pd.notna(getattr(r, "cpa_efd", np.nan)) else _LOOK_T("D", "T_CPA")   # depreciação: EFD
+        F = [(6, _LOOK_T("D", "T_CRED"), r.creditavel, "pct"), (7, cpa_f, r.credito_pc_atual, "pct"),
              (8, _LOOK_T("D", "T_PCE"), r.pc_embutido, "pct2"), (9, _LOOK_T("D", "T_II"), r.iss_icms_embutido, "pct2"),
              (10, _LOOK_T("D", "T_RED"), r.reducao, "pct"), (11, _LOOK_P("E", "P_CBSIBS"), r.cbs_ibs, "pct2"),
              (12, _LOOK_P("E", "P_PCV"), r.pis_cofins_vigente, "int"), (13, _LOOK_P("E", "P_FICMS"), r.fator_icms, "pct"),

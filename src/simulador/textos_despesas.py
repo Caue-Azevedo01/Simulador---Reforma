@@ -239,14 +239,15 @@ TEXTOS = {
                  "Partes relacionadas: valor de mercado (art. 12, §2º) e prova do serviço prestado."]),
     "DEPRECIACAO": dict(
         titulo="Depreciação e amortização",
-        hoje=["Crédito de PIS/COFINS sobre a depreciação de máquinas, equipamentos e benfeitorias (F120) ou sobre a aquisição em 1/48 avos ou "
-              "integral (F130)."],
-        reforma=["Crédito integral e imediato do IBS/CBS na compra do bem novo (art. 47): o efeito aparece aos poucos, conforme o imobilizado é "
-                 "renovado (premissa de 10% ao ano a partir de 2027).",
+        hoje=["Crédito de PIS/COFINS sobre a depreciação de máquinas da produção e de edificações e benfeitorias (F120) ou sobre a aquisição "
+              "em 1/48 avos ou integral (F130). ICMS do imobilizado pelo CIAP (1/48)."],
+        reforma=["Bens já no ativo em 2026: o crédito que vinha sendo apropriado pela depreciação, amortização ou quota mensal continua, como "
+                 "crédito presumido da CBS (LC 214, art. 380; Decreto 12.955/2026, art. 604).",
+                 "Bens comprados a partir de 2027: crédito integral de CBS e IBS na compra (art. 47); a depreciação não gera crédito.",
                  "Amortização de direito de uso (IFRS 16) e valor justo: sem efeito."],
-        atencao=["Transição: confirmar se os créditos de PIS/COFINS ainda não aproveitados de bens comprados antes de 2027 continuam (regras de "
-                 "transição da LC 214).",
-                 "ICMS do imobilizado (CIAP) cai com o ICMS até 2033."]),
+        atencao=["Ganho no resultado só na parte que hoje não tem crédito de PIS/COFINS (calibrado pela EFD – F120).",
+                 "Renovação do imobilizado de 10% ao ano (vida útil média de 10 anos) – calibrar com o controle do imobilizado.",
+                 "ICMS do imobilizado (CIAP) cai com o ICMS até 2032."]),
     "NAO_OPER": dict(
         titulo="Receitas não operacionais",
         hoje=["Venda de imobilizado: sem PIS/COFINS (receita não operacional)."],

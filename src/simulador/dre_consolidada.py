@@ -176,6 +176,22 @@ def aliquotas_especificas(cfg: Configuracao, anos: list[int]) -> pd.DataFrame:
     return e.drop_duplicates(["tratamento", "ano"], keep="last").reset_index(drop=True)
 
 
+TRAT_DEPREC = ("deprec_bens", "deprec_benfeitorias", "deprec_software")
+
+
+def credito_pc_deprec_efd(cl: pd.DataFrame, efd: pd.DataFrame) -> pd.Series:
+    """Fração da depreciação/amortização de cada conta que hoje gera crédito de PIS/COFINS, pela EFD-Contribuições: base do F120 da conta
+    (COD_CTA) ÷ despesa da conta no ano, limitada a 0–1 (vazio nas contas que não são de depreciação). Usada no lugar da coluna
+    credito_pc_atual do tratamento (chave credito_pc_deprec_pela_efd): na parte com crédito hoje, a reforma só troca o crédito – o
+    PIS/COFINS dos bens antigos continua como crédito presumido da CBS (LC 214, art. 380) e o bem novo tem crédito de CBS/IBS na compra."""
+    if efd is None or efd.empty:
+        return pd.Series(np.nan, index=cl.index)
+    base = efd[efd["reg"] == "F120"].groupby("cod_cta")["bc_pis"].sum()
+    m = cl["tratamento"].isin(TRAT_DEPREC) & (cl["valor"] < 0)
+    s = (cl["conta"].map(base).fillna(0.0) / -cl["valor"]).clip(0, 1)
+    return s.where(m)
+
+
 def dividir_aluguel(c: pd.DataFrame, cfg: Configuracao) -> pd.DataFrame:
     """Aluguel de imóvel PJ por classe de locador (usar_classes_locacao = 1): cada conta com o tratamento aluguel_imovel_pj vira uma
     linha por classe (config/locacao_classes.csv), com o valor × proporção da classe e o tratamento = classe. As demais contas ficam
@@ -198,12 +214,14 @@ def calculo_contas(cl: pd.DataFrame, cfg: Configuracao, anos: list[int], m1: pd.
     pa = parametros_ano(cfg, anos, m1)
     _, mix0 = mix_credito(m1, cfg, anos)
     c = cl[~cl["tipo"].isin(["operacao", "fora"])][["conta", "descricao", "grupo_dre", "tratamento", "tipo", "valor"]
-                                                   + (["ger_grupo"] if "ger_grupo" in cl.columns else [])]
+                                                   + [c_ for c_ in ("ger_grupo", "cpa_efd") if c_ in cl.columns]]
     c = dividir_aluguel(c, cfg)
     x = c.merge(pd.DataFrame({"ano": anos}), how="cross")
     x = x.join(trat[["creditavel", "credito_pc_atual", "pc_embutido", "iss_icms_embutido", "reducao", "base_cred_pc", "estorno_mix",
                      "estorno_icms_hoje"]], on="tratamento")
     x = x.join(pa, on="ano")
+    if "cpa_efd" in x.columns:                     # depreciação: crédito de PIS/COFINS de hoje pela EFD (F120) – credito_pc_deprec_pela_efd
+        x["credito_pc_atual"] = x["cpa_efd"].where(x["cpa_efd"].notna(), x["credito_pc_atual"])
     esp = {(t_, int(a_)): v_ for t_, a_, v_ in aliquotas_especificas(cfg, anos)[["tratamento", "ano", "aliquota"]].itertuples(index=False)}
     x["aliq_especifica"] = [esp.get((t_, int(a_)), np.nan) for t_, a_ in zip(x["tratamento"], x["ano"])]
     x["k"] = np.where(x["teste"] == 1, 0.0, np.where(x["aliq_especifica"].notna(), x["aliq_especifica"], x["cbs_ibs"] * (1 - x["reducao"])))

@@ -58,3 +58,19 @@ def test_regressao_sem_classes(tmp_path):
     e0, e1 = x0.set_index("ano").at[2033, "efeito_A"], x1.groupby("ano")["efeito_A"].sum()[2033]
     assert e0 / D == pytest.approx(-0.0617, abs=5e-4)
     assert e1 / D == pytest.approx(-0.0617 * 0.9726 - 0.1019 * 0.0273, abs=1e-3)
+
+
+def test_depreciacao_calibrada_pela_efd(tmp_path):
+    """Crédito de PIS/COFINS de hoje na depreciação pela EFD (F120): na parte com crédito a reforma só troca o crédito (sem efeito)."""
+    from simulador.dre_consolidada import credito_pc_deprec_efd
+    cl = pd.DataFrame([dict(conta="D1", descricao="DEPRECIACAO", grupo_dre="Depreciação e amortização", tratamento="deprec_bens",
+                            tipo="despesa", valor=-1000.0),
+                       dict(conta="D2", descricao="DEPRECIACAO LOJA", grupo_dre="Depreciação e amortização", tratamento="deprec_bens",
+                            tipo="despesa", valor=-1000.0)])
+    efd = pd.DataFrame([dict(reg="F120", cod_cta="D1", bc_pis=1500.0), dict(reg="F120", cod_cta="D2", bc_pis=0.0)])
+    s = credito_pc_deprec_efd(cl, efd)
+    assert list(s) == [1.0, 0.0]                                            # limitado a 100%
+    x = calculo_contas(cl.assign(cpa_efd=s), _cfg(tmp_path), ANOS, _m1())
+    x = x[x["ano"] == 2033].set_index("conta")
+    assert x.at["D1", "efeito_A"] == pytest.approx(0.0, abs=1e-6)           # já tinha crédito: só troca o crédito
+    assert x.at["D2", "efeito_A"] == pytest.approx(1000 * 0.0925 * 0.7)     # sem crédito hoje: sai o PIS/COFINS embutido (70% renovado)

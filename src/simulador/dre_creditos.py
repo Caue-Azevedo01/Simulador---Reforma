@@ -127,6 +127,20 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
             return float(op["A"].at[a, "estorno_perdas_ibs_cbs"]) * float(perdas[c]) / tot
         return float(cred.at[c, a]) if c in cred.index else 0.0
 
+    renov = cfg.gerais_num("renovacao_imobilizado_ano", 0.1)
+    ef_reg = (efd.assign(cr=efd["vl_pis"] + efd["vl_cofins"]).pivot_table(index="cod_cta", columns="reg", values="cr", aggfunc="sum")
+              .reindex(columns=["F120", "F130"]).fillna(0.0))
+
+    def presumido(c, a):
+        """Crédito de PIS/COFINS de bens comprados até 2026 que continua como crédito presumido da CBS (LC 214, art. 380; Decreto
+        12.955/2026, art. 604): depreciação/amortização (F120) × parte do imobilizado ainda não renovada; quota mensal de 1/48 (F130) até
+        acabarem as quotas (média do ano: 2027 87,5%, 2028 62,5%, 2029 37,5%, 2030 12,5%)."""
+        if c not in ef_reg.index or a < 2027:
+            return 0.0
+        fr = min(max((a - 2026) * renov, 0.0), 1.0)
+        q = max(0.0, 1 - ((a - 2026) - 0.5) / 4)
+        return float(ef_reg.at[c, "F120"]) * (1 - fr) + float(ef_reg.at[c, "F130"]) * q
+
     def valores(l):
         cs = l["contas"]
         v = dict(h=float(l["h"] or 0.0) if not l["pct"] else 0.0, ecd=float(sum(ecd.get(c, 0.0) for c in cs)),
@@ -134,8 +148,10 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
         if l.get("sint"):                                   # linha só de crédito (contas de ativo, receita, CMV): sem o saldo da conta
             v["ecd"] = 0.0
         v["dif"] = v["base"] - (-v["ecd"])
+        v["pres"] = {}
         for a in [2027] + ANOS_PLENOS:
-            v[a] = 0.0 if l.get("sint") else float(sum(cred_ano(c, a) for c in cs))
+            v["pres"][a] = float(sum(presumido(c, a) for c in cs))
+            v[a] = (0.0 if l.get("sint") else float(sum(cred_ano(c, a) for c in cs))) + v["pres"][a]
         v["aluguel"] = any(trat.get(c) == "aluguel_imovel_pj" for c in cs)
         return v
 
@@ -157,11 +173,14 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     topo = _topo(R, cl, cod_conta)
     from .despesas import classes_locacao
     calc_loc = calc[calc["tratamento"].astype(str).str.startswith("loc_")]
+    from .dre_consolidada import TRAT_DEPREC
+    calc_dep = calc[calc["tratamento"].isin(TRAT_DEPREC)]
+    pres_tot = {a: sum(presumido(c, a) for c in ef_reg.index) for a in [2027] + ANOS_PLENOS}
     from .config import _csv, _num
     pr_loc = _csv("locacao_partes_relacionadas.csv", cfg.pasta) if (cfg.pasta / "locacao_partes_relacionadas.csv").exists() else pd.DataFrame()
     if len(pr_loc):
         pr_loc["proporcao_12m"] = _num(pr_loc["proporcao_12m"])
-    return dict(L=L, filhos=filhos_de, grupo=grupo, frac=frac, calc_loc=calc_loc, classes_loc=classes_locacao(cfg), pr_loc=pr_loc, cbs_frac=cbs_frac, efd=efd, ef=ef, origem=origem, ecd=ecd, cl=cl,
+    return dict(L=L, filhos=filhos_de, grupo=grupo, frac=frac, calc_loc=calc_loc, calc_dep=calc_dep, pres_tot=pres_tot, renov=renov, classes_loc=classes_locacao(cfg), pr_loc=pr_loc, cbs_frac=cbs_frac, efd=efd, ef=ef, origem=origem, ecd=ecd, cl=cl,
                 meses_energia=meses_en, energia_mes=en, trat=trat, casado=casado, topo=topo, cod_conta=cod_conta,
                 nome_efd=nome_efd)
 
@@ -350,6 +369,8 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
             n += 1
         if k == LOCACAO:
             slide_de["_LOCACAO"] = n; n += 1
+        if k == DEPREC:
+            slide_de["_DEPREC"] = n; n += 1
     idx_grupo = lambda k: sorted([j for j, kk in grupo.items() if kk == k], key=lambda j: -abs(L[j]["v"]["ecd"]))
     folhas = lambda k: [L[j] for j in idx_grupo(k)]
     soma = lambda ls, c: sum(l["v"][c] for l in ls)
@@ -485,6 +506,12 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
             botao(s_l, 9.1, 1.75, "◂ Voltar à DRE", ("_PAG", pag_de[pr[0]] if pr else 0))
             botao(s_l, 10.95, 1.8, "Grupo ▸", k)
             obj["_LOCACAO"] = s_l
+        if k == DEPREC:
+            s_d = _slide_depreciacao(d, M)
+            pr = [j for j in sorted(j for j, kk in grupo.items() if kk == k) if j in pag_de]
+            botao(s_d, 9.1, 1.75, "◂ Voltar à DRE", ("_PAG", pag_de[pr[0]] if pr else 0))
+            botao(s_d, 10.95, 1.8, "Grupo ▸", k)
+            obj["_DEPREC"] = s_d
     d.encerramento()
     for x in links:
         s, alvo, chave_ = x
@@ -497,6 +524,69 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
     Path(destino).parent.mkdir(parents=True, exist_ok=True)
     d.prs.save(str(destino))
     return slide_de
+
+
+DEPREC = "DEPRECIACAO"
+
+
+def _slide_depreciacao(d, M):
+    """Depreciação e amortização: regra do crédito (hoje, bens já no ativo – crédito presumido da CBS – e bens novos), exemplo de cálculo
+    de CBS e IBS e o efeito no Cliente com o crédito de hoje calibrado pela EFD."""
+    from pptx.dml.color import RGBColor
+    from pptx.util import Inches
+    from .apresentacao import LIGHT, NAVY
+    s = d.slide("Créditos sobre despesas", "Depreciação e amortização – regra do crédito e exemplo de cálculo",
+                "Bens já no ativo continuam com o crédito de hoje (como crédito presumido da CBS); bens novos têm crédito de CBS/IBS na compra.")
+    d.box(s, 0.6, 1.8, 5.9, 2.75, LIGHT)
+    d.tb(s, 0.72, 1.85, 5.7, 2.7, [
+        [("Regra", {"bold": True, "color": NAVY, "size": 11})],
+        [("Hoje: ", {"bold": True, "color": NAVY}),
+         ("PIS/COFINS de 9,25% pela depreciação (F120) ou pela aquisição em 1/48 ou integral (F130) – bens da produção e edificações e "
+          "benfeitorias (Lei 10.833, art. 3º, VI e VII). ICMS pelo CIAP em 1/48.", {})],
+        [("Bens já no ativo em 2026: ", {"bold": True, "color": NAVY}),
+         ("o crédito que vinha sendo apropriado pela depreciação, amortização ou quota mensal continua, como crédito presumido da CBS, "
+          "calculado do mesmo jeito (LC 214, art. 380; Decreto 12.955/2026, art. 604).", {})],
+        [("Bens comprados a partir de 2027: ", {"bold": True, "color": NAVY}),
+         ("crédito de CBS e IBS integral sobre o valor cobrado na compra, no mês da aquisição (art. 47). A depreciação não gera crédito; o bem "
+          "entra no ativo pelo preço sem o tributo. O ICMS (CIAP 1/48) segue até 2032, caindo com o ICMS.", {})]], size=9)
+    # exemplo: bem de R$ 100.000 (preço líquido), vida útil de 10 anos
+    ex = [["Hoje – bem da loja (sem crédito de PIS/COFINS)", "110.193", "—", "—", "11.019"],
+          ["Hoje – bem com crédito (produção/edificação)", "110.193", "—", "1.019 (crédito presumido de CBS a partir de 2027)", "10.000"],
+          ["Comprado em 2029 (CBS 11,3% + IBS 1,77%)", "113.070", "13.070 (CBS 11.300 + IBS 1.770)", "—", "10.000"],
+          ["Comprado em 2033 (CBS 11,3% + IBS 17,7%)", "129.000", "29.000 (CBS 11.300 + IBS 17.700)", "—", "10.000"]]
+    d.tb(s, 6.7, 1.8, 6.0, 0.3, [[("Exemplo – bem de R$ 100.000 (preço líquido), vida útil de 10 anos", {"bold": True, "color": NAVY, "size": 10})]], size=10)
+    t = d.tabela(s, 6.7, 2.1, 6.0, 0.36 * 5, ["Situação", "Nota fiscal", "Crédito na compra", "Crédito por ano", "Custo líquido por ano"], ex,
+                 [1.9, 0.75, 1.35, 1.25, 0.75], size=7)
+    for row in t.rows:
+        row.height = Inches(0.36)
+        for c_ in row.cells:
+            c_.margin_top = c_.margin_bottom = Inches(0.0)
+    d.tb(s, 6.7, 3.95, 6.0, 0.5, "Sem ICMS (recuperado pelo CIAP). Hoje o fornecedor embute 9,25% de PIS/COFINS: R$ 100.000 ÷ (1 − 9,25%) = R$ 110.193; "
+                                 "na reforma o bem novo custa R$ 100.000 e o tributo volta como crédito na compra.", size=7, italic=True)
+    # Cliente: crédito de hoje calibrado pela EFD
+    cd, pres = M["calc_dep"], M["pres_tot"]
+    if len(cd):
+        D = float(-cd.loc[cd["ano"] == cd["ano"].min(), "valor"].sum())
+        cl_ = M["cl"]
+        mdep = cl_["cpa_efd"].notna() if "cpa_efd" in cl_.columns else pd.Series(False, index=cl_.index)
+        sh = float((cl_.loc[mdep, "cpa_efd"] * -cl_.loc[mdep, "valor"]).sum() / D) if D and mdep.any() else 0.0
+        hoje = float(M["efd"].loc[M["efd"]["reg"] == "F120", ["vl_pis", "vl_cofins"]].sum().sum())
+        lin = []
+        for a in (2027, 2029, 2031, 2033):
+            x = cd[cd["ano"] == a]
+            fr = min(max((a - 2026) * M["renov"], 0.0), 1.0)
+            lin.append([str(a), f"{fr:.0%}", _mi(pres.get(a, 0.0)), _mi(float(x["cred_ibs_cbs"].sum())), _mi(float(x["efeito_A"].sum()))])
+        d.tb(s, 0.6, 4.65, 12.1, 0.3, [[(f"Cliente – depreciação e amortização com crédito (R$ {_mi(D)} mi em 2025); crédito de PIS/COFINS de hoje "
+                                         f"pela EFD (F120): R$ {_mi(hoje)} mi – ~{min(sh, 1):.0%} da depreciação já tem crédito", {"bold": True, "color": NAVY, "size": 10})]], size=10)
+        t2 = d.tabela(s, 0.6, 4.95, 12.1, 0.27 * 5, ["Ano", "Bens novos (renovação de 10% ao ano)", "Crédito presumido de CBS – bens antigos (R$ mi)",
+                                                    "CBS/IBS na compra de bens novos (R$ mi)", "Efeito no resultado (R$ mi)"], lin,
+                      [1.2, 2.6, 3.0, 2.8, 2.5], size=9)
+        for row in t2.rows:
+            row.height = Inches(0.27)
+        d.tb(s, 0.6, 6.35, 12.1, 0.5, "Ganho no resultado só na parte que hoje não tem crédito de PIS/COFINS (o bem novo entra sem o PIS/COFINS "
+                                      "embutido); na parte com crédito, a reforma só troca o crédito. Os 10% ao ano equivalem a vida útil média de 10 anos – "
+                                      "calibrar com o controle do imobilizado (adições e vida útil).", size=8, italic=True)
+    return s
 
 
 def _slide_locacao(d, M, ls):
@@ -645,8 +735,9 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
             ws.write_number(r, CJ["Cred 2025 (PIS/COFINS – EFD)"], v["c25"], fn)
             ws.write_number(r, CJ["Cred 2027 (CBS + IBS)"], v[2027], fn)
             for a in ANOS_PLENOS:
-                ws.write_number(r, CJ[f"Cred CBS {a}"], v[a] * cbs_frac[a], fn)
-                ws.write_number(r, CJ[f"Cred IBS {a}"], v[a] * (1 - cbs_frac[a]), fn)
+                pr_ = v.get("pres", {}).get(a, 0.0)                 # crédito presumido dos bens antigos: só CBS
+                ws.write_number(r, CJ[f"Cred CBS {a}"], (v[a] - pr_) * cbs_frac[a] + pr_, fn)
+                ws.write_number(r, CJ[f"Cred IBS {a}"], (v[a] - pr_) * (1 - cbs_frac[a]), fn)
             ws.write(r, CJ["Contas contábeis"], ", ".join(l["contas"]), F["com"])
             ws.write(r, CJ["Origem do crédito na EFD"], ", ".join(sorted({M["origem"].get(c_) for c_ in l["contas"] if M["origem"].get(c_)})), F["com"])
             k = M["grupo"].get(i, "OUTRAS")

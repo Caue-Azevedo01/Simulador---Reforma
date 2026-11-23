@@ -459,3 +459,11 @@ Fonte das proporções: planilha de aluguéis do cliente (contratos de out/2026 
 Cliente (aluguel PJ na ECD de 2025 = R$ 112,75 mi), efeito por ano no resultado (2027 a 2033): oficial −7,08; cenário legal −1,54; tratamento único −6,96.
 
 Saídas: aba **"Aluguel por tipo de locador"** no Excel do módulo 2 (proporção editável – alimenta o valor das linhas de aluguel na aba Cálculo – despesas; créditos e efeito por classe; pendências; nota da visão do grupo); texto do grupo Ocupação; slide "Locação de imóveis por tipo de locador" na apresentação da DRE com créditos.
+
+### 16.3 Depreciação e amortização – crédito de hoje pela EFD e crédito presumido da CBS
+
+- **Regra:** bens já no ativo em 2026 continuam com o crédito de PIS/COFINS que vinha sendo apropriado (depreciação, amortização ou quota mensal de 1/48), como **crédito presumido da CBS** (LC 214/2025, art. 380; Decreto 12.955/2026, art. 604). Bens comprados a partir de 2027: crédito integral de CBS e IBS na compra (art. 47); a depreciação não gera crédito.
+- **Calibração (`credito_pc_deprec_pela_efd = 1`):** o crédito de PIS/COFINS de hoje de cada conta de depreciação (deprec_bens, deprec_benfeitorias, deprec_software) = base do F120 da conta na EFD ÷ despesa da conta, limitado a 100% (`dre_consolidada.credito_pc_deprec_efd`), no lugar da coluna credito_pc_atual do tratamento. Na parte com crédito hoje, a reforma só troca o crédito (sem efeito no resultado); na parte sem crédito, o bem novo entra sem o PIS/COFINS embutido (ganho de ~9,25% × fração renovada).
+- **Renovação:** `renovacao_imobilizado_ano` = 10% ao ano (vida útil média de 10 anos): 2027 10%, 2033 70%.
+- **DRE com créditos:** crédito de 2027 em diante = CBS/IBS dos bens novos + crédito presumido da CBS dos bens antigos: F120 × (1 − fração renovada) e F130 (1/48) até acabarem as quotas (média do ano: 2027 87,5%, 2028 62,5%, 2029 37,5%, 2030 12,5%). Na divisão CBS × IBS, o presumido é só CBS.
+- **Cliente:** ~74% da depreciação com crédito já tem crédito de PIS/COFINS hoje (F120 de R$ 6,38 mi). Efeito no resultado em 2033: R$ 2,14 mi (antes da calibração, R$ 5,38 mi).
