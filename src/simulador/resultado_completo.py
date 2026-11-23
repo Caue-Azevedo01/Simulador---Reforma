@@ -16,7 +16,8 @@ from xlsxwriter.utility import xl_col_to_name, xl_rowcol_to_cell
 
 from . import banco
 from .config import Configuracao, _csv
-from .despesas import (A_IDENTIFICAR, GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, PC_CHEIO, chave_ligada, resumo_vinculo,
+from .despesas import (A_IDENTIFICAR, GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, PC_CHEIO, PR_CLASSES, chave_ligada, classes_locacao,
+                       resumo_vinculo, usa_classes_locacao,
                        salvar_revisao, tratamentos, vinculo)
 from .dre_consolidada import (CENARIOS, GRUPO_DEPREC, NAO_OPER, aliquotas_especificas, combustiveis, mix_credito, modulo1_anos, montar_tudo,
                               parametros_ano)
@@ -28,6 +29,15 @@ ABA_DRE = {"A": "DRE – RB estática"}
 ABA_PAR, ABA_OP, ABA_AP, ABA_IND = "Parâmetros", "Operação (módulo 1)", "Apuração IBS-CBS", "Indicadores"
 ABA_CD, ABA_CR, ABA_CO = "Cálculo – despesas", "Cálculo – outras receitas", "Cálculo – demais contas"
 ABA_PREM = "Premissas a confirmar"
+ABA_LOC = "Aluguel por tipo de locador"
+PENDENCIAS_LOCACAO = ["Lista dos imóveis que já integraram o patrimônio do Cliente (confirma os 50% – share_pr_integrou).",
+                      "Opção do locador pelo art. 487 da LC 214 (contratos por prazo determinado até 16/01/2025, registrados até 31/12/2025).",
+                      "Imunidade do Locador e do Locador (art. 9º).",
+                      "Regime do Locador (Simples Nacional ou regime regular).",
+                      "Aluguéis entre partes relacionadas a valor de mercado.",
+                      "Separar o condomínio dentro de “ALUGUÉIS E CONDOMÍNIOS” (condomínio edilício não é contribuinte – sem crédito).",
+                      "Crédito de PIS/COFINS tomado hoje sobre os imóveis que já integraram o patrimônio (EFD 2025): vedado pela Lei 10.865, "
+                      "art. 31, §3º – contingência dos últimos 5 anos (chave credito_pc_hoje_pr_integrou = 0 mostra o cenário legal)."]
 CHAVES_MODULO2 = ("servicos_financeiros_aliquota", "combustivel_ad_rem", "ibs_combustivel_fator", "tema69_pis_cofins_sem_icms", "imunidade_midia",
                   "reducao_restaurante_hotelaria", "reducao_profissional", "tarifa_bancaria_separada", "frete_venda_credito_hoje", "brinde_debito",
                   "estorno_credito_doacoes", "verbas_por_natureza", "estorno_credito_perdas", "estorno_icms_perdas_hoje", "convencao_saude",
@@ -267,6 +277,79 @@ def _cabecalho_calculo(ws, fmt, cab, larg):
     ws.freeze_panes(4, 2)
 
 
+def _aba_locacao(wb, fmt, cfg, calc, anos, a0) -> None:
+    """Aluguel de imóvel PJ por classe de locador: proporção editável (a de loc_pr_integrou pela fração informada; loc_pr = 0,9075 − ela),
+    valor alocado e efeito por ano com fórmulas sobre a aba Cálculo – despesas, base legal, pendências e a nota da visão do grupo."""
+    ws = wb.get_worksheet_by_name(ABA_LOC)
+    lc = classes_locacao(cfg)
+    ws.write(0, 0, "Aluguel de imóvel PJ por tipo de locador – proporção da despesa de aluguel da ECD por classe (config/locacao_classes.csv)", fmt["tit"])
+    ws.write(1, 0, "Células amarelas são entradas. A proporção alimenta a coluna Valor contábil das linhas de aluguel na aba Cálculo – despesas "
+                   "(valor da conta × proporção); créditos e efeito vêm de lá (SOMASES por classe).", fmt["sub"])
+    ws.set_column(0, 0, 24); ws.set_column(1, 1, 46); ws.set_column(2, 10, 15); ws.set_column(11, 12, 70)
+    ws.write(3, 0, "Imóveis que já integraram o patrimônio (fração do aluguel)"); ws.write_number(3, 2, cfg.gerais_num("share_pr_integrou", 0.5), fmt["inp"])
+    wb.define_name("LOC_SHARE", f"='{ABA_LOC}'!$C$4")
+    cpa = cfg.gerais_num("credito_pc_hoje_pr_integrou", 1.0)
+    ws.write(4, 0, "Crédito de PIS/COFINS hoje nos imóveis que já integraram o patrimônio")
+    ws.write(4, 2, "1 – como a EFD (oficial)" if cpa == 1 else "0 – sem crédito (Lei 10.865, art. 31, §3º)")
+    ws.write(4, 3, "chave credito_pc_hoje_pr_integrou (aba Parâmetros, tratamento loc_pr_integrou, coluna Crédito PIS/COFINS hoje)", fmt["sub"])
+    a1 = 2027 if 2027 in anos else anos[min(2, len(anos) - 1)]
+    a2 = anos[-1]
+    cab = ["Classe", "Locadores", "Proporção", f"Valor alocado {a0}", f"Crédito PIS/COFINS hoje ({a0})", f"Crédito IBS/CBS {a1}",
+           f"Crédito IBS/CBS {a2}", f"Efeito no resultado {a1}", f"Efeito no resultado {a2}", f"Efeito ÷ despesa ({a2})", "",
+           "Descrição", "Base legal"]
+    l0 = 6
+    for j, c in enumerate(cab):
+        ws.write(l0, j, c, fmt["hd"])
+    ws.set_row(l0, 45)
+    CD = f"'{ABA_CD}'!"
+    soma = lambda col, ano, n: f"SUMIFS({CD}${col}:${col},{CD}$D:$D,$A{n},{CD}$E:$E,{ano})"
+    tot = [0.0] * 10
+    for i, (k, r) in enumerate(lc.iterrows(), l0 + 1):
+        n = i + 1
+        ws.write(i, 0, k); ws.write(i, 1, r["locadores"])
+        if k == "loc_pr_integrou":
+            _f(ws, i, 2, "=LOC_SHARE", fmt["pct2"], r["proporcao"])
+        elif k == "loc_pr":                         # fecha os 100%: 1 − demais classes − imóveis que já integraram o patrimônio
+            outras = [l0 + 2 + j for j, k_ in enumerate(lc.index) if k_ not in PR_CLASSES]
+            _f(ws, i, 2, "=MAX(1-" + "-".join(f"C{x}" for x in outras) + "-LOC_SHARE,0)", fmt["pct2"], r["proporcao"])
+        else:
+            ws.write_number(i, 2, float(r["proporcao"]), fmt["inp"])
+        x = calc[calc["tratamento"] == k]
+        v = lambda col, ano: float(x.loc[x["ano"] == ano, col].sum())
+        _f(ws, i, 3, "=-" + soma("F", a0, n), fmt["rs"], -v("valor", a0))
+        _f(ws, i, 4, "=" + soma("T", a0, n), fmt["rs"], v("cred_pc_hoje", a0))
+        _f(ws, i, 5, "=" + soma("AD", a1, n), fmt["rs"], v("cred_ibs_cbs", a1))
+        _f(ws, i, 6, "=" + soma("AD", a2, n), fmt["rs"], v("cred_ibs_cbs", a2))
+        _f(ws, i, 7, "=" + soma("AB", a1, n), fmt["rs"], v("efeito_A", a1))
+        _f(ws, i, 8, "=" + soma("AB", a2, n), fmt["rs"], v("efeito_A", a2))
+        _f(ws, i, 9, f"=IF(D{n}=0,0,I{n}/D{n})", fmt["pct2"], v("efeito_A", a2) / -v("valor", a0) if v("valor", a0) else 0.0)
+        for j, val in ((3, -v("valor", a0)), (4, v("cred_pc_hoje", a0)), (5, v("cred_ibs_cbs", a1)), (6, v("cred_ibs_cbs", a2)),
+                       (7, v("efeito_A", a1)), (8, v("efeito_A", a2))):
+            tot[j] += val
+        ws.write(i, 11, r["descricao"]); ws.write(i, 12, r["base_legal"])
+    l1 = l0 + len(lc)
+    wb.define_name("LOC_NOME", "=" + _colref(ABA_LOC, 0, l0 + 1, l1))
+    wb.define_name("LOC_PROP", "=" + _colref(ABA_LOC, 2, l0 + 1, l1))
+    t = l1 + 1
+    ws.write(t, 0, "Total", fmt["sub_tx"]); ws.write(t, 1, "", fmt["sub_tx"])
+    for j in range(2, 9):
+        c = xl_col_to_name(j)
+        _f(ws, t, j, f"=SUM({c}{l0 + 2}:{c}{l1 + 1})", fmt["sub_pct"] if j == 2 else fmt["sub_rs"],
+           float(lc["proporcao"].sum()) if j == 2 else tot[j])
+    _f(ws, t, 9, f"=IF(D{t + 1}=0,0,I{t + 1}/D{t + 1})", fmt["sub_pct"], tot[8] / tot[3] if tot[3] else 0.0)
+    ws.write(t + 1, 0, "Conferência: a soma das proporções tem de ser 100%.", fmt["expl"])
+    _f(ws, t + 1, 2, f"=IF(ABS(C{t + 1}-1)<0.000001,\"ok\",\"≠ 100%\")", fmt["expl"], None)
+    p0 = t + 4
+    ws.write(p0, 0, "Pendências a confirmar com o cliente", fmt["sec"])
+    for i, txt in enumerate(PENDENCIAS_LOCACAO, p0 + 1):
+        ws.write(i, 0, f"{i - p0}."); ws.write(i, 1, txt)
+    q = p0 + len(PENDENCIAS_LOCACAO) + 2
+    ws.write(q, 0, "Nota – visão do grupo (fora do resultado do Cliente)", fmt["sec"])
+    ws.write(q + 1, 1, "Nas partes relacionadas, o IBS/CBS que o locador do grupo recolhe é igual ao crédito do Cliente: o custo fiscal líquido "
+                       "do grupo cai do PIS/COFINS cumulativo de 3,65% para perto de zero, exceto pelo caixa do split payment.")
+    ws.freeze_panes(l0 + 1, 1)
+
+
 def _aba_calc_despesas(wb, fmt, calc, a0) -> tuple[int, int]:
     ws = wb.get_worksheet_by_name(ABA_CD)
     ws.write(0, 0, "Cálculo por conta e ano – despesas (o fornecedor mantém o preço líquido de tributos; o IBS/CBS cobrado gera crédito "
@@ -286,7 +369,11 @@ def _aba_calc_despesas(wb, fmt, calc, a0) -> tuple[int, int]:
     for i, r in enumerate(x.itertuples(), 4):
         n = i + 1
         ws.write(i, 0, r.conta); ws.write(i, 1, r.descricao); ws.write(i, 2, r.grupo_dre); ws.write(i, 3, r.tratamento)
-        ws.write_number(i, 4, r.ano, fmt["int"]); ws.write_number(i, 5, r.valor, fmt["rs"])
+        ws.write_number(i, 4, r.ano, fmt["int"])
+        if getattr(r, "proporcao", 1.0) != 1.0 or str(r.tratamento).startswith("loc_"):
+            _f(ws, i, 5, f"={float(r.valor_conta)!r}*INDEX(LOC_PROP,MATCH(D{n},LOC_NOME,0))", fmt["rs"], r.valor)
+        else:
+            ws.write_number(i, 5, r.valor, fmt["rs"])
         F = [(6, _LOOK_T("D", "T_CRED"), r.creditavel, "pct"), (7, _LOOK_T("D", "T_CPA"), r.credito_pc_atual, "pct"),
              (8, _LOOK_T("D", "T_PCE"), r.pc_embutido, "pct2"), (9, _LOOK_T("D", "T_II"), r.iss_icms_embutido, "pct2"),
              (10, _LOOK_T("D", "T_RED"), r.reducao, "pct"), (11, _LOOK_P("E", "P_CBSIBS"), r.cbs_ibs, "pct2"),
@@ -807,12 +894,15 @@ def gerar(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = Non
     rv = resumo_vinculo(cl)
     wb = xlsxwriter.Workbook(str(destino), {"nan_inf_to_errors": True})
     fmt = _fmt(wb)
+    loc = usa_classes_locacao(cfg)
     ordem = [ABA_DRE["A"], ABA_IND, ABA_AP, "Tributos no balanço", "Crédito e débito por grupo", ABA_OP, ABA_CD, ABA_CR, ABA_CO, ABA_PAR,
-             ABA_PREM, "Contas a identificar", ABA_VINCULO]
+             ABA_PREM] + ([ABA_LOC] if loc else []) + ["Contas a identificar", ABA_VINCULO]
     for nome in ordem:                      # abas criadas na ordem de leitura; preenchidas depois (fórmulas entre abas)
         wb.add_worksheet(nome)
     _aba_parametros(wb, fmt, cfg, anos, a0, R["m1"])
     _aba_premissas(wb, fmt, cfg)
+    if loc:
+        _aba_locacao(wb, fmt, cfg, R["calc"], anos, a0)
     faixas = {"CD": _aba_calc_despesas(wb, fmt, R["calc"], a0), "CR": _aba_calc_receitas(wb, fmt, R["calc"], a0),
               "CO": _aba_calc_demais(wb, fmt, R["calc"], a0)}
     L_op = _aba_operacao(wb, fmt, R, anos, a0)

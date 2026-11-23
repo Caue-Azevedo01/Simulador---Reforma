@@ -437,3 +437,25 @@ e se a despesa gera crédito de PIS/COFINS no sistema atual.
 | `verba_desconto` | receita | 0 (imune/não incidência) | — (débito por fora) · reduz o crédito das compras (× mix) | 9,25% · 0%; não | verbas_por_natureza | LC 214/2025, arts. 5º, §1º e 12 – mecânica do ajuste posterior a confirmar |
 | `verba_ressarcimento` | receita | padrão | — (débito por fora) | 0% · 0%; não | verbas_por_natureza | LC 214/2025, art. 4º – natureza a confirmar pelo contrato |
 | `receita_venda_imobilizado` | receita | padrão | — (débito por fora) | 0% · 0%; não | — | LC 214/2025, art. 4º |
+
+### 16.2 Aluguel de imóvel PJ por classe de locador (`config/locacao_classes.csv`)
+
+Com `usar_classes_locacao = 1` (parametros_gerais), cada conta com o tratamento `aluguel_imovel_pj` vira uma linha por classe de locador no cálculo (`dre_consolidada.dividir_aluguel`): **D_c = D × proporção_c**, tratamento = classe. As fórmulas são as mesmas das demais despesas (g0, pago hoje, crédito de PIS/COFINS hoje, preço líquido, k do ano, IBS/CBS cobrado, crédito, custo no ano e efeito). Com 0, volta o tratamento único; os números ficam idênticos aos anteriores (regressão testada).
+
+| Classe | Proporção | Crédito PIS/COFINS hoje | PIS/COFINS embutido | Creditável | Redução | Base legal |
+|---|---|---|---|---|---|---|
+| `loc_pr_integrou` – parte relacionada, imóvel já foi do Cliente | `share_pr_integrou` (0,50) | `credito_pc_hoje_pr_integrou` (**1 = como a EFD – oficial**; 0 = vedado) | 3,65% | 1 | 70% | Lei 10.865/2004, art. 31, §3º e LC 214/2025, arts. 47 e 261 |
+| `loc_pr` – parte relacionada, demais imóveis | 1 − demais classes − share (0,4076) | 1 | 3,65% | 1 | 70% | Lei 10.833/2003, art. 3º, IV e LC 214, art. 261 |
+| `loc_terceiro_regular` – terceiro no presumido | 0,0651 | 1 | 3,65% | 1 | 70% | idem |
+| `loc_imune` – entidade imune | 0,0132 | 1 | 0 | 0 | 100% (sem tributo) | LC 214, art. 9º |
+| `loc_isenta` – "isenta do IRPJ" (a confirmar) | 0,0095 | 1 | 0 | 0 | 100% | padrão conservador = imune |
+| `loc_simples` – Simples Nacional | 0,0046 | 1 | 0 | 0 | 100% | LC 214, art. 47, §9º (padrão 0) |
+| `loc_art487` – locador no art. 487 | 0 | 1 | 3,65% | `credito_locatario_art487` | 70% | LC 214, art. 487 |
+
+Fonte das proporções: planilha de aluguéis do cliente (contratos de out/2026 × 12, R$ 150,9 mi/ano); a fração dos imóveis que já integraram o patrimônio (50%) foi informada pelo cliente.
+
+**Crédito de hoje nos imóveis que já foram do Cliente:** a EFD-Contribuições de 2025 mostra o crédito tomado sobre a base cheia do aluguel. O cálculo oficial segue a EFD (`credito_pc_hoje_pr_integrou = 1`): nessa parte a reforma é perda de ~6,17% como nos demais aluguéis. Com 0 (cenário legal – a vedação da Lei 10.865, art. 31, §3º), a reforma vira ganho de ~3,65% nessa parte. O crédito já tomado sobre ela é contingência (até 5 anos).
+
+Cliente (aluguel PJ na ECD de 2025 = R$ 112,75 mi), efeito por ano no resultado (2027 a 2033): oficial −7,08; cenário legal −1,54; tratamento único −6,96.
+
+Saídas: aba **"Aluguel por tipo de locador"** no Excel do módulo 2 (proporção editável – alimenta o valor das linhas de aluguel na aba Cálculo – despesas; créditos e efeito por classe; pendências; nota da visão do grupo); texto do grupo Ocupação; slide "Locação de imóveis por tipo de locador" na apresentação da DRE com créditos.

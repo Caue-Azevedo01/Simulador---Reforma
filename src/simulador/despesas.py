@@ -149,6 +149,41 @@ def chave_ligada(cfg: Configuracao, nome: str) -> bool:
     return not nome or cfg.gerais_num(nome, 1.0) != 0
 
 
+TRAT_ALUGUEL_PJ = "aluguel_imovel_pj"
+PR_CLASSES = ("loc_pr_integrou", "loc_pr")   # partes relacionadas: as demais classes têm proporção própria; loc_pr fecha os 100%
+
+
+def classes_locacao(cfg: Configuracao | None = None) -> pd.DataFrame:
+    """Classes de locador do aluguel de imóvel PJ (config/locacao_classes.csv), índice = classe, com os parâmetros efetivos:
+    • proporção de loc_pr_integrou = share_pr_integrou e de loc_pr = 1 − demais classes − share (nunca negativa; com as proporções da
+      planilha do cliente, 0,9075 − share);
+    • crédito de PIS/COFINS de hoje de loc_pr_integrou = credito_pc_hoje_pr_integrou (1 = como a EFD mostra, crédito tomado – oficial;
+      0 = sem crédito, como manda a Lei 10.865, art. 31, §3º);
+    • fração do crédito de loc_art487 = credito_locatario_art487.
+    Vazio sem o arquivo."""
+    cfg = cfg or Configuracao()
+    if not (cfg.pasta / "locacao_classes.csv").exists():
+        return pd.DataFrame()
+    lc = _csv("locacao_classes.csv", cfg.pasta)
+    for c in ("proporcao", "credito_pc_atual", "pc_embutido", "creditavel", "fracao_credito", "reducao"):
+        lc[c] = _num(lc[c])
+    lc = lc.set_index("classe")
+    sh = cfg.gerais_num("share_pr_integrou", float(lc.at["loc_pr_integrou", "proporcao"]) if "loc_pr_integrou" in lc.index else 0.5)
+    if "loc_pr_integrou" in lc.index:
+        lc.at["loc_pr_integrou", "proporcao"] = sh
+        lc.at["loc_pr_integrou", "credito_pc_atual"] = cfg.gerais_num("credito_pc_hoje_pr_integrou", 1.0)
+    if "loc_pr" in lc.index:
+        outras = float(lc.loc[[k for k in lc.index if k not in PR_CLASSES], "proporcao"].sum())
+        lc.at["loc_pr", "proporcao"] = max(1.0 - outras - sh, 0.0)
+    if "loc_art487" in lc.index:
+        lc.at["loc_art487", "fracao_credito"] = cfg.gerais_num("credito_locatario_art487", 0.0)
+    return lc
+
+
+def usa_classes_locacao(cfg: Configuracao) -> bool:
+    return cfg.gerais_num("usar_classes_locacao", 0.0) == 1 and len(classes_locacao(cfg)) > 0
+
+
 def tratamentos(cfg: Configuracao | None = None, efetivo: bool = True) -> pd.DataFrame:
     """Tratamentos de config/despesas_tratamentos.csv. Com efetivo=True, já com as chaves de parametros_gerais aplicadas:
     • tratamento com `liga` desligado usa os parâmetros (e o tipo) do `alternativo`;
@@ -158,6 +193,12 @@ def tratamentos(cfg: Configuracao | None = None, efetivo: bool = True) -> pd.Dat
       PIS/COFINS de hoje também (base_cred_pc = 1 − ICMS, Lei 14.592/2023)."""
     cfg = cfg or Configuracao()
     t = _csv("despesas_tratamentos.csv", cfg.pasta)
+    lc = classes_locacao(cfg)
+    if len(lc):                             # classes de locador do aluguel de imóvel PJ (config/locacao_classes.csv) como tratamentos
+        t = pd.concat([t, pd.DataFrame({"tratamento": lc.index, "tipo": "despesa", "grupo_padrao": "Ocupação",
+                                        "creditavel": (lc["creditavel"] * lc["fracao_credito"]).map(str), "credito_pc_atual": lc["credito_pc_atual"].map(str),
+                                        "pc_embutido": lc["pc_embutido"].map(str), "iss_icms_embutido": "0", "reducao": lc["reducao"].map(str),
+                                        "descricao": lc["descricao"], "base_legal": lc["base_legal"]})], ignore_index=True).fillna("")
     for c, pad in (("icms_na_base_pc", "0"), ("fracao_simples", "1"), ("estorno_mix", "0"), ("estorno_icms_hoje", "0"),
                    ("condicao_credito", ""), ("liga", ""), ("alternativo", "")):
         if c not in t.columns:

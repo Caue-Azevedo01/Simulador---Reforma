@@ -6,7 +6,7 @@ contas do modelo (Consinco) e pela planilha da DRE gerencial (RMS). Créditos da
 em contas que não são rubricas de despesa (ativo, receita, estoque) ganham linhas próprias – nada da EFD fica fora.
 
 Saídas: Excel (DRE com créditos, EFD × ECD por conta, notas) e apresentação com um slide de comentário por grupo de contas
-(textos_despesas.py) e o slide da premissa de locação de imóveis (parâmetro aluguel_imoveis_proprios_frac).
+(textos_despesas.py) e o slide da locação de imóveis por classe de locador (config/locacao_classes.csv; parâmetro share_pr_integrou).
 """
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     red_cons = dict(zip(plano["reduzido"], plano["conta"]))
     red_sis = {(r.sistema.strip().upper(), str(r.reduzido)): r.conta for r in red.itertuples()} if len(red) else {}
     par = cfg.parametros_anos().set_index("ano")
-    frac = cfg.gerais_num("aluguel_imoveis_proprios_frac", 0.5)
+    frac = cfg.gerais_num("share_pr_integrou", 0.5)
     ecd = cl.set_index("conta")["valor"]
     trat = cl.set_index("conta")["tratamento"]
     cred = calc.pivot_table(index="conta", columns="ano", values="cred_ibs_cbs", aggfunc="sum").fillna(0.0)
@@ -155,7 +155,9 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
             cod_conta.setdefault(r.conta, str(r.reduzido))
     cod_conta.update({c: r_ for r_, c in red_cons.items()})
     topo = _topo(R, cl, cod_conta)
-    return dict(L=L, filhos=filhos_de, grupo=grupo, frac=frac, cbs_frac=cbs_frac, efd=efd, ef=ef, origem=origem, ecd=ecd, cl=cl,
+    from .despesas import classes_locacao
+    calc_loc = calc[calc["tratamento"].astype(str).str.startswith("loc_")]
+    return dict(L=L, filhos=filhos_de, grupo=grupo, frac=frac, calc_loc=calc_loc, classes_loc=classes_locacao(cfg), cbs_frac=cbs_frac, efd=efd, ef=ef, origem=origem, ecd=ecd, cl=cl,
                 meses_energia=meses_en, energia_mes=en, trat=trat, casado=casado, topo=topo, cod_conta=cod_conta,
                 nome_efd=nome_efd)
 
@@ -494,36 +496,49 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
 
 
 def _slide_locacao(d, M, ls):
-    """Premissa de locação: parte dos imóveis já pertenceu à sociedade – hoje sem crédito de PIS/COFINS nessa parte; na reforma, crédito
-    de CBS/IBS com e sem a mesma restrição."""
+    """Locação de imóveis por classe de locador (módulo 2): proporção, aluguel, crédito de PIS/COFINS hoje, CBS/IBS e efeito no resultado;
+    a premissa dos imóveis que já integraram o patrimônio e o crédito tomado na EFD sobre essa parte (vedado)."""
     from .apresentacao import LIGHT, NAVY, RED
     frac = M["frac"]; f_ = f"{frac:.0%}"
-    s = d.slide("Créditos sobre despesas", f"Locação de imóveis – premissa de {f_} de imóveis que já pertenceram à sociedade",
-                "R$ milhões. Crédito de 2025 pela EFD; CBS/IBS da simulação. Variação = crédito que deixaria de existir se a restrição valer na reforma.")
-    soma = lambda c: sum(l["v"][c] for l in ls)
-    lin = []
-    for l in ls + [dict(descr="Total da locação", v={c: soma(c) for c in ("ecd", "base", "c25", 2027, 2033)})]:
-        v = l["v"]
-        lin.append([l["descr"][:30], _mi(v["ecd"]), _mi(v["base"]), _mi(v["c25"]), _mi(v["c25"] * frac), _mi(v[2027]), _mi(v[2027] * (1 - frac)),
-                    _mi(-v[2027] * frac), _mi(v[2033]), _mi(v[2033] * (1 - frac)), _mi(-v[2033] * frac)])
-    d.tabela(s, 0.6, 1.8, 12.1, 0.36 * (len(lin) + 1),
-             ["Rubrica", "ECD 2025", "Base EFD", "Cred PIS/COFINS 2025", f"dos quais em imóveis próprios ({f_})", "CBS/IBS 2027 sem restrição",
-              "com restrição", "Variação 2027", "CBS/IBS 2033 sem restrição", "com restrição", "Variação 2033"], lin,
-             [2.3, 0.95, 0.95, 1.0, 1.1, 1.0, 0.95, 0.95, 1.0, 0.95, 0.95], size=8, destaque=lambda i: i == len(lin) - 1,
-             cores=lambda i, j: RED if j in (7, 10) else None)
-    y = 2.2 + 0.36 * (len(lin) + 1)
+    s = d.slide("Créditos sobre despesas", "Locação de imóveis por tipo de locador",
+                "R$ milhões. Aluguel de 2025 pela ECD, dividido pela proporção de cada classe (planilha de aluguéis do cliente); CBS/IBS e efeito "
+                "da simulação do módulo 2.")
+    cl_, lc = M["calc_loc"], M["classes_loc"]
+    nomes = {"loc_pr_integrou": "Partes relacionadas – imóvel já foi do Cliente", "loc_pr": "Partes relacionadas – demais imóveis",
+             "loc_terceiro_regular": "Terceiros (lucro presumido)", "loc_imune": "Entidade imune", "loc_isenta": "Entidade isenta (a confirmar)",
+             "loc_simples": "Locador do Simples", "loc_art487": "Locador no art. 487"}
+    lin, tot = [], [0.0] * 6
+    if len(cl_):
+        a0 = int(cl_["ano"].min())
+        for k in [k for k in lc.index if k in set(cl_["tratamento"])]:
+            x = cl_[cl_["tratamento"] == k]
+            g = lambda col, a: float(x.loc[x["ano"] == a, col].sum())
+            vals = [-g("valor", a0), g("cred_pc_hoje", a0), g("cred_ibs_cbs", 2027), g("cred_ibs_cbs", 2033), g("efeito_A", 2027), g("efeito_A", 2033)]
+            tot = [t + v for t, v in zip(tot, vals)]
+            lin.append([nomes.get(k, k), f"{float(lc.at[k, 'proporcao']):.2%}".replace(".", ",")] + [_mi(v) for v in vals])
+        lin.append(["Total do aluguel de imóvel PJ", "100,00%"] + [_mi(v) for v in tot])
+    tb_ = d.tabela(s, 0.6, 1.8, 12.1, 0.3 * (len(lin) + 1),
+                   ["Classe de locador", "Proporção", "Aluguel 2025 (ECD)", "Crédito PIS/COFINS hoje (modelo)", "CBS/IBS 2027", "CBS/IBS 2033",
+                    "Efeito no resultado 2027", "Efeito no resultado 2033"], lin, [3.7, 1.0, 1.2, 1.25, 1.2, 1.2, 1.3, 1.25], size=9,
+                   destaque=lambda i: i == len(lin) - 1, cores=lambda i, j: RED if j >= 6 and lin[i][j].startswith("-") else None)
+    c25 = sum(l["v"]["c25"] for l in ls)
+    it = cl_[cl_["tratamento"] == "loc_pr_integrou"] if len(cl_) else cl_
+    r27 = float(it.loc[it["ano"] == 2027, "cred_ibs_cbs"].sum()) if len(it) else 0.0
+    r33 = float(it.loc[it["ano"] == 2033, "cred_ibs_cbs"].sum()) if len(it) else 0.0
+    y = 2.0 + 0.3 * (len(lin) + 1)
     d.box(s, 0.6, y, 12.1, 6.9 - y, LIGHT)
     d.tb(s, 0.75, y + 0.08, 11.8, 6.75 - y, [
-        [("Premissa adotada: ", {"bold": True, "color": NAVY}),
-         (f"{f_} do aluguel corresponde a imóveis que pertenceram à sociedade em algum momento (venda e locação de volta, imóveis de sócios "
-          "ou empresas ligadas).", {})],
+        [("Premissa: ", {"bold": True, "color": NAVY}),
+         (f"{f_} do aluguel é de imóveis que já integraram o patrimônio do Cliente, hoje alugados de empresas do grupo (informado pelo cliente); "
+          "as demais proporções vêm da planilha de aluguéis por locador.", {})],
         [("Hoje (PIS/COFINS): ", {"bold": True, "color": NAVY}),
-         ("o crédito sobre o aluguel de imóvel que já integrou o patrimônio da empresa é vedado (Lei 10.865/2004, art. 31, §3º). A coluna "
-          f"“dos quais em imóveis próprios” mostra o crédito tomado na EFD que fica exposto a essa vedação.", {})],
+         (f"a EFD de 2025 mostra crédito de R$ {_mi(c25)} mi sobre a base cheia do aluguel. Sobre os imóveis que já foram da empresa o crédito é "
+          f"vedado (Lei 10.865/2004, art. 31, §3º): cerca de R$ {_mi(c25 * frac)} mi por ano expostos (contingência de até 5 anos). "
+          "O cálculo oficial segue a EFD (crédito tomado); o cenário legal está na chave credito_pc_hoje_pr_integrou.", {})],
         [("Na reforma (CBS/IBS): ", {"bold": True, "color": NAVY}),
-         ("a LC 214/2025 dá crédito ao locatário (locação com redução de 70% – art. 261) e não reproduz expressamente essa vedação. Ainda não se "
-          "sabe se haverá restrição equivalente: a simulação considera o crédito integral e as colunas “com restrição” e “variação” mostram o "
-          f"efeito se {f_} do aluguel deixar de gerar crédito.", {})]], size=11)
+         ("crédito ao locatário com redução de 70% (LC 214/2025, art. 261); a LC 214 não repete a vedação. Imune, isenta e Simples: sem crédito "
+          f"(custo sobe ~10,2%). Se vier restrição equivalente, perde-se o CBS/IBS dos imóveis que já foram da empresa: R$ {_mi(r27)} mi em 2027 e "
+          f"R$ {_mi(r33)} mi em 2033.", {})]], size=10)
     return s
 
 

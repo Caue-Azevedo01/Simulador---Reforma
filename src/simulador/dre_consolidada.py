@@ -23,7 +23,8 @@ import numpy as np
 import pandas as pd
 
 from .config import Configuracao
-from .despesas import GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, PC_CHEIO, chave_ligada, normaliza, tratamentos
+from .despesas import (GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, PC_CHEIO, TRAT_ALUGUEL_PJ, chave_ligada, classes_locacao, normaliza,
+                       tratamentos, usa_classes_locacao)
 
 CENARIOS = {"A": "Receita bruta estática (preço ao cliente mantido)"}
 GRUPO_DEPREC = "Depreciação e amortização"
@@ -175,6 +176,22 @@ def aliquotas_especificas(cfg: Configuracao, anos: list[int]) -> pd.DataFrame:
     return e.drop_duplicates(["tratamento", "ano"], keep="last").reset_index(drop=True)
 
 
+def dividir_aluguel(c: pd.DataFrame, cfg: Configuracao) -> pd.DataFrame:
+    """Aluguel de imóvel PJ por classe de locador (usar_classes_locacao = 1): cada conta com o tratamento aluguel_imovel_pj vira uma
+    linha por classe (config/locacao_classes.csv), com o valor × proporção da classe e o tratamento = classe. As demais contas ficam
+    iguais. Colunas novas: valor_conta (valor da conta inteira) e proporcao (1 nas contas não divididas)."""
+    c = c.assign(valor_conta=c["valor"], proporcao=1.0)
+    if not usa_classes_locacao(cfg):
+        return c
+    lc = classes_locacao(cfg)
+    lc = lc[lc["proporcao"] > 0]
+    m = c["tratamento"] == TRAT_ALUGUEL_PJ
+    if not m.any():
+        return c
+    partes = [c[~m]] + [c[m].assign(tratamento=k, proporcao=float(p_), valor=c.loc[m, "valor"] * float(p_)) for k, p_ in lc["proporcao"].items()]
+    return pd.concat(partes).sort_index(kind="stable").reset_index(drop=True)
+
+
 def calculo_contas(cl: pd.DataFrame, cfg: Configuracao, anos: list[int], m1: pd.DataFrame | None = None) -> pd.DataFrame:
     """Uma linha por conta (despesa, outra receita, ICMS não recuperável, sem efeito) e ano, com todos os passos do cálculo."""
     trat = tratamentos(cfg)
@@ -182,6 +199,7 @@ def calculo_contas(cl: pd.DataFrame, cfg: Configuracao, anos: list[int], m1: pd.
     _, mix0 = mix_credito(m1, cfg, anos)
     c = cl[~cl["tipo"].isin(["operacao", "fora"])][["conta", "descricao", "grupo_dre", "tratamento", "tipo", "valor"]
                                                    + (["ger_grupo"] if "ger_grupo" in cl.columns else [])]
+    c = dividir_aluguel(c, cfg)
     x = c.merge(pd.DataFrame({"ano": anos}), how="cross")
     x = x.join(trat[["creditavel", "credito_pc_atual", "pc_embutido", "iss_icms_embutido", "reducao", "base_cred_pc", "estorno_mix",
                      "estorno_icms_hoje"]], on="tratamento")
@@ -262,6 +280,19 @@ def _txt_grupo(g: str, calc: pd.DataFrame, a1: int, a0: int) -> str:
         est = d["estorno"].sum()
         if abs(est) > 5e3:
             partes.append(f"estorno do crédito das mercadorias doadas ({mi(est)})")
+        loc = d[d["tratamento"].astype(str).str.startswith("loc_")]
+        if len(loc):                                                 # aluguel por classe de locador
+            ef_ = lambda z: float((-z["valor"] - z["custo_ano"]).sum())
+            it, dm = loc[loc["tratamento"] == "loc_pr_integrou"], loc[loc["tratamento"] != "loc_pr_integrou"]
+            if len(it):
+                pr = float(it["valor"].sum() / loc["valor"].sum()) if loc["valor"].sum() else 0.0
+                hoje = ("hoje com crédito de PIS/COFINS tomado na EFD, vedado pela Lei 10.865, art. 31, §3º (risco)"
+                        if float(it["credito_pc_atual"].max()) > 0 else "hoje sem crédito de PIS/COFINS (Lei 10.865, art. 31, §3º)")
+                e1 = ef_(it)
+                partes.append(f"imóveis que já foram da empresa ({pr:.0%} do aluguel): {hoje}; na reforma, crédito integral de IBS/CBS – "
+                              f"{'ganho' if e1 > 0 else 'perda'} de {mi(abs(e1))}")
+            e2 = ef_(dm)
+            partes.append(f"demais aluguéis (partes relacionadas, terceiros, imunes e Simples): {'ganho' if e2 > 0 else 'perda'} de {mi(abs(e2))}")
     ic = x[x["tipo"] == "icms_custo"]["valor"].sum()
     if abs(ic) > 5e3:
         partes.append(f"ICMS não recuperável ({mi(-ic)}) some com o ICMS")

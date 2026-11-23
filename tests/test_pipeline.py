@@ -919,7 +919,7 @@ def test_modulo2_resultado_completo(tmp_path):
     # cálculo por conta: crédito integral da energia em 2033 (cenário A = antigo cálculo)
     from simulador.resultado_completo import montar
     R = montar(pasta)
-    c = R["calc"].set_index(["conta", "ano"])
+    c = R["calc"].groupby(["conta", "ano"]).sum(numeric_only=True)      # aluguel PJ: uma linha por classe de locador
     assert c.loc[("51130100001", 2033), "efeito_A"] == pytest.approx(calc.loc[("51130100001", 2033), "efeito"])
     assert "B" not in R and "deb_B" not in R["calc"].columns
     # revisão manual pela planilha: a conta sem regra passa a material de consumo, com confiança 100%
