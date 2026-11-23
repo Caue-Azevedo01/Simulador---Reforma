@@ -157,7 +157,11 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     topo = _topo(R, cl, cod_conta)
     from .despesas import classes_locacao
     calc_loc = calc[calc["tratamento"].astype(str).str.startswith("loc_")]
-    return dict(L=L, filhos=filhos_de, grupo=grupo, frac=frac, calc_loc=calc_loc, classes_loc=classes_locacao(cfg), cbs_frac=cbs_frac, efd=efd, ef=ef, origem=origem, ecd=ecd, cl=cl,
+    from .config import _csv, _num
+    pr_loc = _csv("locacao_partes_relacionadas.csv", cfg.pasta) if (cfg.pasta / "locacao_partes_relacionadas.csv").exists() else pd.DataFrame()
+    if len(pr_loc):
+        pr_loc["proporcao_12m"] = _num(pr_loc["proporcao_12m"])
+    return dict(L=L, filhos=filhos_de, grupo=grupo, frac=frac, calc_loc=calc_loc, classes_loc=classes_locacao(cfg), pr_loc=pr_loc, cbs_frac=cbs_frac, efd=efd, ef=ef, origem=origem, ecd=ecd, cl=cl,
                 meses_energia=meses_en, energia_mes=en, trat=trat, casado=casado, topo=topo, cod_conta=cod_conta,
                 nome_efd=nome_efd)
 
@@ -526,8 +530,27 @@ def _slide_locacao(d, M, ls):
     r27 = float(it.loc[it["ano"] == 2027, "cred_ibs_cbs"].sum()) if len(it) else 0.0
     r33 = float(it.loc[it["ano"] == 2033, "cred_ibs_cbs"].sum()) if len(it) else 0.0
     y = 2.0 + 0.3 * (len(lin) + 1)
-    d.box(s, 0.6, y, 12.1, 6.9 - y, LIGHT)
-    d.tb(s, 0.75, y + 0.08, 11.8, 6.75 - y, [
+    pr = M.get("pr_loc", pd.DataFrame())
+    novos = pr[pr["bloco"] == "novo"] if len(pr) else pr
+    w = 7.35 if len(novos) else 12.1
+    if len(novos):                      # a confirmar: locadores do grupo com CNPJ aberto perto da reestruturação
+        from pptx.dml.color import RGBColor
+        x0 = 0.6 + w + 0.15
+        d.box(s, x0, y, 12.7 - x0, 6.9 - y, RGBColor(0xFD, 0xEB, 0xD0))
+        pares = [(r.locador.title()[:30], f"{r.proporcao_12m * 100:.1f}%".replace(".", ",")) for r in novos.itertuples()]
+        itens = []
+        for i in range(0, len(pares), 2):              # dois locadores por linha
+            ln = []
+            for nm, pc in pares[i:i + 2]:
+                ln += [((" · " if ln else "• ") + nm + ": ", {}), (pc, {"bold": True})]
+            itens.append(ln)
+        tot_ = f"{novos['proporcao_12m'].sum() * 100:.1f}%".replace(".", ",")
+        d.tb(s, x0 + 0.1, y + 0.06, 12.7 - x0 - 0.2, 6.8 - y,
+             [[("A confirmar – quais imóveis já foram do Cliente", {"bold": True, "color": NAVY, "size": 10})],
+              [(f"Locadores do grupo com CNPJ aberto entre 2023 e 2025 (reestruturação): {tot_} do aluguel de 12 meses da planilha – próximo "
+                f"dos {f_} informados. Inferência pela data do CNPJ; confirmar loja a loja com o cliente.", {})]] + itens, size=8)
+    d.box(s, 0.6, y, w, 6.9 - y, LIGHT)
+    d.tb(s, 0.75, y + 0.08, w - 0.3, 6.75 - y, [
         [("Premissa: ", {"bold": True, "color": NAVY}),
          (f"{f_} do aluguel é de imóveis que já integraram o patrimônio do Cliente, hoje alugados de empresas do grupo (informado pelo cliente); "
           "as demais proporções vêm da planilha de aluguéis por locador.", {})],
@@ -538,7 +561,7 @@ def _slide_locacao(d, M, ls):
         [("Na reforma (CBS/IBS): ", {"bold": True, "color": NAVY}),
          ("crédito ao locatário com redução de 70% (LC 214/2025, art. 261); a LC 214 não repete a vedação. Imune, isenta e Simples: sem crédito "
           f"(custo sobe ~10,2%). Se vier restrição equivalente, perde-se o CBS/IBS dos imóveis que já foram da empresa: R$ {_mi(r27)} mi em 2027 e "
-          f"R$ {_mi(r33)} mi em 2033.", {})]], size=10)
+          f"R$ {_mi(r33)} mi em 2033.", {})]], size=10 if w > 10 else 9)
     return s
 
 
