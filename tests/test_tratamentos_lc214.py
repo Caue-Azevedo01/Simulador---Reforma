@@ -13,7 +13,7 @@ from simulador.dre_consolidada import calculo_contas, operacao
 ANOS = [2025, 2026, 2027, 2029, 2033]
 CHAVES = ["servicos_financeiros_aliquota", "combustivel_ad_rem", "tema69_pis_cofins_sem_icms", "imunidade_midia",
           "reducao_restaurante_hotelaria", "reducao_profissional", "tarifa_bancaria_separada", "frete_venda_credito_hoje", "brinde_debito",
-          "estorno_credito_doacoes", "verbas_por_natureza", "estorno_credito_perdas", "guerrilha_sem_credito"]
+          "estorno_credito_doacoes", "verbas_por_natureza", "estorno_credito_perdas", "guerrilha_sem_credito", "holding_rateio_sem_credito"]
 
 
 def _cfg(tmp_path, gerais: dict | None = None, trat: dict | None = None) -> Configuracao:

@@ -681,7 +681,7 @@ def _slide_depreciacao(d, M):
             row.height = Inches(0.27)
         d.tb(s, 0.6, 6.35, 12.1, 0.5, "Ganho no resultado só na parte que hoje não tem crédito de PIS/COFINS (o bem novo entra sem o PIS/COFINS "
                                       "embutido); na parte com crédito, a reforma só troca o crédito. Os 10% ao ano equivalem a vida útil média de 10 anos – "
-                                      "calibrar com o controle do imobilizado (adições e vida útil).", size=8, italic=True)
+                                      "base do crédito pela EFD (F120 e F130).", size=8, italic=True)
     return s
 
 

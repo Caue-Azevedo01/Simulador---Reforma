@@ -44,10 +44,11 @@ TEXTOS = {
         reforma=["Uso e consumo pessoal não gera crédito (LC 214, art. 57), com exceções no §3º, IV: alimentação e vale-alimentação/refeição "
                  "sem exigir convenção (alínea 'h', redação da LC 227/2026); plano de saúde e educação só com previsão em acordo ou convenção "
                  "coletiva (alíneas 'f' e 'g').",
-                 "Sem acordo ou convenção coletiva para o plano de saúde, o IBS/CBS do plano vira custo (sem crédito).",
+                 "Plano de saúde: a empresa não vai apropriar o crédito na reforma (não está na convenção coletiva) – o IBS/CBS do plano "
+                 "fica no custo.",
                  "Uniformes e EPI: crédito integral; transporte coletivo (vale-transporte) é isento – não há o que creditar."],
         atencao=["Crédito do vale-refeição/alimentação: pelo IBS/CBS informado pela emissora (regime de serviços financeiros) – depende de regulamento.",
-                 "Plano de saúde: crédito proporcional à parte paga pela empresa (art. 238) se houver convenção – avaliar incluir na próxima negociação.",
+                 "Plano de saúde: se for incluído na convenção, o crédito é proporcional à parte paga pela empresa (art. 238).",
                  "Eventos sociais e acidentes de clientes: uso pessoal ou sem aquisição tributada – sem crédito."]),
     "DOACOES": dict(
         titulo="Doações",
@@ -235,11 +236,15 @@ TEXTOS = {
         atencao=["Identificar a natureza de cada outra receita – receitas de fornecedores podem ser desconto (reduz crédito) em vez de serviço (débito)."]),
     "HOLDING": dict(
         titulo="Despesas de holding (G&A)",
-        hoje=["Despesas da holding: rateio por nota de débito não é serviço – sem crédito de PIS/COFINS."],
-        reforma=["Se continuar como rateio (reembolso de custos sem margem), fica fora do IBS/CBS: sem débito na holding e sem crédito.",
-                 "Se a holding faturar serviço (nota fiscal), há débito na holding e crédito integral na empresa."],
-        atencao=["Concluir a análise das notas de débito da holding e das empresas ligadas.",
-                 "Partes relacionadas: valor de mercado (art. 12, §2º) e prova do serviço prestado."]),
+        hoje=["Holding cobra por nota de débito \"conforme contrato de rateio\" (ex.: ND nº 00031, jun/2026, R$ 1,33 mi): pessoal, assessoria e "
+              "consultoria, honorários advocatícios, aluguel e tecnologia – sem crédito de PIS/COFINS."],
+        reforma=["Premissa do estudo: nota de débito não é documento fiscal – sem IBS/CBS e sem crédito (LC 214, art. 47; parecer BMS de "
+                 "compartilhamento de custos).",
+                 "Se a holding passar a faturar serviço próprio (assessoria, consultoria, gestão) com nota fiscal, há débito na holding e crédito "
+                 "no Cliente; reembolso por conta e ordem só fica fora da base com a nota original em nome do Cliente (art. 12, §2º, IV)."],
+        atencao=["Requisitar o contrato de rateio, os critérios por rubrica, as faturas originais e os comprovantes de pagamento (parecer).",
+                 "Risco de custo: se a Holding pagar IBS/CBS a consultores e advogados e não recuperar, o tributo volta no rateio.",
+                 "Partes relacionadas: confirmar o vínculo societário e o valor de mercado (art. 5º, IV, e art. 12, §4º)."]),
     "DEPRECIACAO": dict(
         titulo="Depreciação e amortização",
         hoje=["Crédito de PIS/COFINS sobre a depreciação de máquinas da produção e de edificações e benfeitorias (F120) ou sobre a aquisição "
@@ -249,7 +254,7 @@ TEXTOS = {
                  "Bens comprados a partir de 2027: crédito integral de CBS e IBS na compra (art. 47); a depreciação não gera crédito.",
                  "Amortização de direito de uso (IFRS 16) e valor justo: sem efeito."],
         atencao=["Ganho no resultado só na parte que hoje não tem crédito de PIS/COFINS (calibrado pela EFD – F120).",
-                 "Renovação do imobilizado de 10% ao ano (vida útil média de 10 anos) – calibrar com o controle do imobilizado.",
+                 "Base do crédito pela EFD (F120 e F130); renovação do imobilizado de 10% ao ano (vida útil média de 10 anos).",
                  "ICMS do imobilizado (CIAP) cai com o ICMS até 2032."]),
     "NAO_OPER": dict(
         titulo="Receitas não operacionais",

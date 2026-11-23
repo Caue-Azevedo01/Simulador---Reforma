@@ -56,7 +56,7 @@ ordem;palavras;contexto;exceto;tratamento;grupo_dre;confianca;observacao
 100;LOCACAO DE SOFTWARE|SUSTENTACAO DE SOFTWARE|SUPORTE INFRAESTRUTURA|CUSTOMIZACAO DE SISTEMA|SERVICOS DE TECNOLOGIA|ASSESSORIA EM SISTEMAS;;;servico_ti;Serviços de terceiros;0,85;Software e TI
 101;LOCACAO DE EQUIPAMENTOS|LOCACAO EQPTOS|LOCACAO DE IMPRESSORA|LOCACAO DE COFRE|LOCACAO DE VEICULOS|ALUGUEL DE VEICULOS;;;locacao_bens_moveis;Serviços de terceiros;0,8;Locação de bens móveis de PJ
 102;SEGURO;;SEGURO DE VIDA;seguro;Outras despesas;0,6;Seguro – confirmar crédito
-103;HOLDING;;;servico_pj;Serviços de terceiros;0,6;Serviço da holding (parte relacionada) – confirmar nota fiscal e regime
+103;HOLDING;;;rateio_nota_debito;Serviços de terceiros;0,6;Despesas da holding por nota de débito (rateio) – sem crédito – se a holding faturar serviço com nota fiscal, usar servico_pj
 104;ECAD|ROYALTIES|DIREITOS AUTORAIS;;;servico_pj;Serviços de terceiros;0,6;Direitos autorais
 105;PROTECAO AO CREDITO|GARANTIA ESTENDIDA;;;servico_pj;Outras despesas;0,55;Serviço
 105,5;AFERICAO+IPEM|AFERICAO+INMETRO|IPEM|INMETRO|TAXA DE AFERICAO;;;tributo;Tributos e taxas;0,8;Aferição pelo IPEM/INMETRO é taxa (fora do campo do IBS/CBS) – a aferição por empresa privada continua serviço
