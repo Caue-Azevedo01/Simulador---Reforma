@@ -116,9 +116,9 @@ def test_estorno_nas_perdas_de_estoque():
 
 
 def test_saude_condicionada_e_fracao_simples(tmp_path):
-    base = _calc(Configuracao(), ["beneficio_saude", "servico_pj"]).loc[("beneficio_saude", 2033)]
+    base = _calc(_cfg(tmp_path, {"convencao_saude": 1}), ["beneficio_saude", "servico_pj"]).loc[("beneficio_saude", 2033)]
     sem = _calc(_cfg(tmp_path, {"convencao_saude": 0}), ["beneficio_saude"]).loc[("beneficio_saude", 2033)]
-    meia = _calc(_cfg(tmp_path, {"parcela_empresa_saude": 0.5}), ["beneficio_saude"]).loc[("beneficio_saude", 2033)]
+    meia = _calc(_cfg(tmp_path, {"convencao_saude": 1, "parcela_empresa_saude": 0.5}), ["beneficio_saude"]).loc[("beneficio_saude", 2033)]
     assert base["cred_ibs_cbs"] == pytest.approx(base["ibs_cbs_cobrado"])
     assert sem["cred_ibs_cbs"] == 0 and sem["valor_A"] == pytest.approx(base["valor_A"] - base["ibs_cbs_cobrado"])
     assert meia["cred_ibs_cbs"] == pytest.approx(0.5 * base["ibs_cbs_cobrado"])

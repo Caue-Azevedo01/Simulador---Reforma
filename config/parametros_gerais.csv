@@ -38,7 +38,7 @@ estorno_credito_doacoes;1;Módulo 2 (a confirmar): 1 = doação de mercadorias c
 verbas_por_natureza;1;Módulo 2: 1 = verbas de fornecedor por natureza (verba_desconto reduz o crédito das compras – verba_ressarcimento é serviço sem PIS/COFINS hoje) – 0 = usa receita_verbas
 estorno_credito_perdas;1;Módulo 2: 1 = estorno do crédito de IBS/CBS sobre as perdas de estoque do CMV (perdas × alíquota média de crédito das compras do ano – art. 47, §§6º e 7º) – 0 = desliga
 estorno_icms_perdas_hoje;1;Módulo 2: 1 = o estorno do ICMS sobre as perdas já está no valor contábil e cai com o ICMS (× fator do ICMS) – 0 = hoje não há estorno
-convencao_saude;1;Módulo 2 (a confirmar): 1 = plano de saúde previsto em acordo/convenção coletiva (crédito permitido – art. 57, §3º, IV, 'f' e art. 238) – 0 = sem crédito
+convencao_saude;0;Módulo 2 (a confirmar): 1 = plano de saúde previsto em acordo/convenção coletiva (crédito permitido – art. 57, §3º, IV, 'f' e art. 238) – 0 = sem crédito
 parcela_empresa_saude;1;Módulo 2: fração do plano de saúde custeada pela empresa (0 a 1) – o crédito é proporcional a ela (exclui coparticipação e desconto em folha)
 convencao_educacao;1;Módulo 2 (a confirmar): 1 = bolsas de estudo previstas em convenção e oferecidas a todos os empregados (crédito – art. 57, §3º, IV, 'g') – 0 = sem crédito
 fracao_simples_ativa;1;Módulo 2: 1 = aplica a coluna fracao_simples dos tratamentos (fração do crédito quando o fornecedor é do Simples – art. 47, §9º, II) – 0 = crédito integral

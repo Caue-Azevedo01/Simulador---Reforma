@@ -179,12 +179,16 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     calc_loc = calc[calc["tratamento"].astype(str).str.startswith("loc_")]
     from .dre_consolidada import TRAT_DEPREC
     calc_dep = calc[calc["tratamento"].isin(TRAT_DEPREC)]
+    from .dre_consolidada import combustiveis
+    comb = combustiveis(cfg)
+    calc_comb = calc[calc["tratamento"].isin(set(comb["tratamento"]))]
     pres_tot = {a: sum(presumido(c, a) for c in ef_reg.index) for a in range(2027, 2034)}
     from .config import _csv, _num
     pr_loc = _csv("locacao_partes_relacionadas.csv", cfg.pasta) if (cfg.pasta / "locacao_partes_relacionadas.csv").exists() else pd.DataFrame()
     if len(pr_loc):
         pr_loc["proporcao_12m"] = _num(pr_loc["proporcao_12m"])
-    return dict(L=L, filhos=filhos_de, grupo=grupo, frac=frac, calc_loc=calc_loc, calc_dep=calc_dep,
+    return dict(L=L, filhos=filhos_de, grupo=grupo, frac=frac, calc_loc=calc_loc, calc_dep=calc_dep, calc_comb=calc_comb, comb=comb,
+                ibs_anos={a: float(par.at[a, "ibs"]) for a in par.index}, ibs_comb_fator=cfg.gerais_num("ibs_combustivel_fator", 1.0),
                 aliq33=(float(par.at[2033, "cbs"]), float(par.at[2033, "ibs"])), ef_reg=ef_reg, pres_tot=pres_tot, renov=renov, classes_loc=classes_locacao(cfg), pr_loc=pr_loc, cbs_frac=cbs_frac, efd=efd, ef=ef, origem=origem, ecd=ecd, cl=cl,
                 meses_energia=meses_en, energia_mes=en, trat=trat, casado=casado, topo=topo, cod_conta=cod_conta,
                 nome_efd=nome_efd)
@@ -376,6 +380,8 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
             slide_de["_LOCACAO"] = n; n += 1
         if k == DEPREC:
             slide_de["_DEPREC"] = n; n += 2
+        if k == UTIL:
+            slide_de["_COMB"] = n; n += 1
     idx_grupo = lambda k: sorted([j for j, kk in grupo.items() if kk == k], key=lambda j: -abs(L[j]["v"]["ecd"]))
     folhas = lambda k: [L[j] for j in idx_grupo(k)]
     soma = lambda ls, c: sum(l["v"][c] for l in ls)
@@ -516,6 +522,11 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
             botao(s_l, 9.1, 1.75, "◂ Voltar à DRE", ("_PAG", pag_de[pr[0]] if pr else 0))
             botao(s_l, 10.95, 1.8, "Grupo ▸", k)
             obj["_LOCACAO"] = s_l
+        if k == UTIL and len(M["calc_comb"]):
+            s_c = _slide_combustiveis(d, M)
+            pr = [j for j in sorted(j for j, kk in grupo.items() if kk == k) if j in pag_de]
+            botao(s_c, 9.1, 1.75, "◂ Voltar à DRE", ("_PAG", pag_de[pr[0]] if pr else 0))
+            botao(s_c, 10.95, 1.8, "Grupo ▸", k)
         if k == DEPREC:
             s_d = _slide_depreciacao(d, M)
             pr = [j for j in sorted(j for j, kk in grupo.items() if kk == k) if j in pag_de]
@@ -540,6 +551,78 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
 
 
 DEPREC = "DEPRECIACAO"
+UTIL = "UTILIDADES"
+
+
+def _slide_combustiveis(d, M):
+    """Diesel e GLP: regra do monofásico hoje e na reforma (CBS ad rem em R$ por litro/kg, crédito para uso na atividade), exemplo de
+    cálculo de CBS e IBS e o efeito no Cliente."""
+    from pptx.util import Inches
+    from .apresentacao import LIGHT, NAVY
+    s = d.slide("Créditos sobre despesas", "Diesel e gás (GLP) – monofásico na reforma: regra do crédito e exemplo",
+                "R$ milhões no Cliente; exemplo em R$. CBS em R$ por litro/kg (Portaria MF 3.074/2026); preço médio por litro/kg é premissa.")
+    comb = M["comb"].set_index("tratamento")
+    d.box(s, 0.6, 1.8, 5.9, 2.9, LIGHT)
+    d.tb(s, 0.72, 1.85, 5.7, 2.85, [
+        [("Regra", {"bold": True, "color": NAVY, "size": 11})],
+        [("Hoje: ", {"bold": True, "color": NAVY}),
+         ("PIS/COFINS e ICMS monofásicos, cobrados na refinaria ou no importador e embutidos no preço. No comércio, o diesel do gerador e da frota "
+          "e o GLP não dão crédito, salvo como energia térmica – a EFD de 2025 credita só parte do diesel (F100, nat. 04).", {})],
+        [("Na reforma (LC 214, arts. 172 a 180): ", {"bold": True, "color": NAVY}),
+         ("CBS e IBS cobrados uma única vez, na produção ou importação, em valor fixo por litro ou kg (ad rem). Quem compra para usar na "
+          "atividade toma crédito do valor cobrado – é integral, mas sobre o valor fixo, não sobre uma alíquota cheia. Combustível de veículo de "
+          "uso pessoal não dá crédito.", {})],
+        [("IBS: ", {"bold": True, "color": NAVY}),
+         ("0,1% em 2027–2028; o valor fixo do IBS a partir de 2029 ainda não foi definido – premissa proporcional ao cronograma do IBS.", {})]], size=9)
+    # exemplo
+    lin = []
+    for t_, rot, q in (("combustivel", "1.000 litros de diesel", 1000.0), ("gas", "1.000 kg de GLP", 1000.0)):
+        if t_ not in comb.index:
+            continue
+        pr, cbs_u = float(comb.at[t_, "preco_medio_unidade"]), float(comb.at[t_, "cbs_rs_unidade"])
+        for a in (2027, 2033):
+            ibs = M["ibs_anos"].get(a, 0.0) * M["ibs_comb_fator"] * pr * q
+            cbs = cbs_u * q
+            lin.append([f"{rot} ({a})", f"{pr * q:,.0f}".replace(",", "."), f"{cbs:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."),
+                        f"{ibs:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."),
+                        f"{cbs + ibs:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."),
+                        f"{(cbs + ibs) / (pr * q):.1%}".replace(".", ",")])
+    d.tb(s, 6.7, 1.8, 6.0, 0.3, [[("Exemplo de cálculo (R$)", {"bold": True, "color": NAVY, "size": 10})]], size=10)
+    t = d.tabela(s, 6.7, 2.1, 6.0, 0.34 * (len(lin) + 1), ["Compra", "Valor (preço médio)", "CBS (ad rem)", "IBS", "Crédito na compra", "% do valor"],
+                 lin, [1.75, 0.95, 0.8, 0.75, 0.95, 0.8], size=8)
+    for row in t.rows:
+        row.height = Inches(0.34)
+        for c_ in row.cells:
+            c_.margin_top = c_.margin_bottom = Inches(0.0)
+    y = 2.1 + 0.34 * (len(lin) + 1) + 0.05
+    txt = "; ".join(f"{r.combustivel}: CBS R$ {r.cbs_rs_unidade:.4f}/{r.unidade}, preço médio R$ {r.preco_medio_unidade:.2f}".replace(".", ",")
+                    for r in M["comb"].itertuples() if r.tratamento in ("combustivel", "gas"))
+    d.tb(s, 6.7, y, 6.0, 4.75 - y, txt + ". IBS 2033 = IBS do ano × valor (premissa). O crédito é do valor cobrado na nota.", size=7, italic=True)
+    # Cliente
+    cc, ef = M["calc_comb"], M["ef"]
+    nomes = {"combustivel": "Diesel e combustíveis", "gas": "Gás (GLP)", "combustivel_gasolina": "Gasolina", "combustivel_etanol": "Etanol"}
+    lin2 = []
+    tot = [0.0] * 6
+    for t_ in [x for x in nomes if x in set(cc["tratamento"])]:
+        x = cc[cc["tratamento"] == t_]
+        a0 = int(x["ano"].min())
+        contas = list(x["conta"].unique())
+        c25 = float(sum(float(ef.at[c, "cred"]) for c in contas if c in ef.index))
+        g = lambda col, a: float(x.loc[x["ano"] == a, col].sum())
+        vals = [-g("valor", a0), c25, g("cred_ibs_cbs", 2027), g("cred_ibs_cbs", 2033), g("efeito_A", 2027), g("efeito_A", 2033)]
+        tot = [a_ + b_ for a_, b_ in zip(tot, vals)]
+        lin2.append([nomes[t_]] + [_mi(v) for v in vals])
+    lin2.append(["Total"] + [_mi(v) for v in tot])
+    d.tb(s, 0.6, 4.85, 12.1, 0.3, [[("Cliente – despesa de 2025 e crédito (R$ mi)", {"bold": True, "color": NAVY, "size": 10})]], size=10)
+    t2 = d.tabela(s, 0.6, 5.15, 12.1, 0.28 * (len(lin2) + 1), ["Combustível", "Despesa 2025 (ECD)", "Crédito PIS/COFINS hoje (EFD)", "Crédito CBS/IBS 2027",
+                                                               "Crédito CBS/IBS 2033", "Efeito no resultado 2027", "Efeito no resultado 2033"], lin2,
+                  [2.5, 1.5, 1.7, 1.55, 1.55, 1.65, 1.65], size=9, destaque=lambda i: i == len(lin2) - 1)
+    for row in t2.rows:
+        row.height = Inches(0.28)
+    d.tb(s, 0.6, 5.2 + 0.28 * (len(lin2) + 1), 12.1, 0.4,
+         "Efeito positivo: sai o PIS/COFINS e o ICMS monofásicos embutidos no preço (hoje sem crédito) e entra CBS/IBS com crédito. Conferir a "
+         "parte do diesel já creditada na EFD como energia térmica.", size=8, italic=True)
+    return s
 
 
 def _slide_depreciacao(d, M):
