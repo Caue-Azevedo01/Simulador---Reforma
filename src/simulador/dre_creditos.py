@@ -146,7 +146,12 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
         q = max(0.0, 1 - ((a - 2026) - 0.5) / 4)
         return float(ef_reg.at[c, "F120"]) * (1 - fr) + float(ef_reg.at[c, "F130"]) * q
 
-    custo_m2 = calc.pivot_table(index="conta", columns="ano", values="valor_A", aggfunc="sum")
+    cd_ = calc.copy()
+    g0_ = cd_["g0"].replace(0, 1.0)
+    D_ = -cd_["valor"]
+    pleno_ = (cd_["pago_ano"] + cd_["ibs_cbs_cobrado_pleno"] - cd_["cred_ibs_cbs_pleno"]) / g0_      # sobre o preço pago (sem refazer o crédito de hoje)
+    cd_["liq"] = np.where(cd_["tipo"] == "despesa", -(D_ + (pleno_ - D_) * cd_["frac"] + cd_["estorno"]), cd_["valor_A"])
+    custo_m2 = cd_.pivot_table(index="conta", columns="ano", values="liq", aggfunc="sum")
 
     def valores(l):
         cs = l["contas"]
@@ -238,7 +243,7 @@ def _topo(R: dict, cl: pd.DataFrame, cod_conta: dict) -> list[dict]:
             if abs(r.valor) < 1:
                 continue
             out.append(dict(cod=cod_conta.get(r.conta, ""), rot=str(r.descricao).title(), folha=True,
-                            val={a: float(r.valor) * float(fat.at[a, fator]) for a in ANOS_DRE}, cr=dict(zero)))
+                            val={a: float(r.valor) * (float(fat.at[a, fator]) if fator else 1.0) for a in ANOS_DRE}, cr=dict(zero)))
         return out
 
     def sub(rot, filhos, cod=""):
@@ -269,7 +274,7 @@ def _topo(R: dict, cl: pd.DataFrame, cod_conta: dict) -> list[dict]:
         f["cr"] = {a: cred_compras[a] * f["val"][ANOS_DRE[0]] / tot_cmv for a in ANOS_DRE}
     s_cmv = sub("Custo das Mercadorias Vendidas", cmv)
     mpdv = sub("Margem de PDV", [rl, s_cmv])
-    bonf = folhas(bon, "f_cmv")
+    bonf = folhas(bon, None)                       # bonificações mantidas no valor de 2025
     s_bon = sub("Recomposição da Margem e Outras Receitas Comerciais (bonificações)", bonf)
     mc = sub("Margem Comercial", [mpdv, s_bon])
     for x in [vb, s_rec] + rec + [s_dev] + dev + [s_imp] + imp + [rl, s_cmv] + cmv + [mpdv, s_bon] + bonf + [mc]:
@@ -678,8 +683,8 @@ def _slide_fluxo(d, M):
         ("4. Reforma (2027 e 2033)", "Cada conta recebe um tratamento de CBS/IBS pela LC 214/2025 (com a LC 227/2026 e o Decreto 12.955/2026), com as "
                                      "alíquotas do cronograma. Premissa: o fornecedor mantém o preço líquido – sai do preço o PIS/COFINS embutido (9,25%; "
                                      "3,65% nos serviços do regime cumulativo – Lei 10.833/2003, art. 10; 4,65% nos financeiros) e o ISS/ICMS conforme o "
-                                     "cronograma – e o CBS/IBS vem destacado por fora e volta como crédito (art. 47). A despesa de 2027 e 2033 é esse "
-                                     "custo líquido."),
+                                     "cronograma – e o CBS/IBS vem destacado por fora e volta como crédito (art. 47). A despesa de 2027 e 2033 é o preço "
+                                     "pago em 2025 sem o PIS/COFINS (e, em 2033, sem ISS/ICMS); o crédito aparece na coluna própria."),
         ("5. Leitura dos slides", "Valores em R$ mil (1 = mil reais; 10 = dez mil reais). Na DRE, as rubricas em negrito têm crédito (PIS/COFINS hoje ou CBS/IBS na reforma); clique na "
                                   "rubrica para ir ao slide do grupo, com as contas contábeis e os comentários de cada despesa (base legal e pontos "
                                   "a confirmar)."),

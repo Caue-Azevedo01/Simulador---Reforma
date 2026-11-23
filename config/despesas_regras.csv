@@ -36,7 +36,7 @@ ordem;palavras;contexto;exceto;tratamento;grupo_dre;confianca;observacao
 74;ASSISTENCIA MEDICA|ASSISTENCIA ODONTOLOGICA;;;beneficio_saude;Despesas com pessoal;0,5;Crédito condicionado à convenção coletiva e proporcional à parte da empresa (convencao_saude, parcela_empresa_saude)
 74,5;BOLSAS DE ESTUDO|BOLSA DE ESTUDO|AUXILIO EDUCACAO;;;beneficio_bolsa;Despesas com pessoal;0,6;Bolsa de estudo: redução de 60% e crédito condicionado à convenção (convencao_educacao)
 75;TREINAMENTO|CURSOS;;;beneficio_educacao;Despesas com pessoal;0,5;Treinamento ligado à atividade: alíquota padrão com crédito
-76;VALE TRANSPORTE;;;pessoal;Despesas com pessoal;0,6;Vale-transporte: transporte coletivo urbano com redução de alíquota – sem efeito relevante
+76;VALE TRANSPORTE;;;vale_transporte;Despesas com pessoal;0,6;Vale-transporte: transporte coletivo (PIS/COFINS cumulativo embutido) – sem IBS/CBS na reforma
 76,5;TRANSPORTE DE FUNCIONARIO;;;beneficio_sem_credito;Despesas com pessoal;0,5;Fretamento de empregados: premissa conservadora sem crédito (art. 57)
 77;ESTAGIARIOS|SEGURO DE VIDA;;;pessoal;Despesas com pessoal;0,7;Bolsa de estágio / seguro de vida
 78;EVENTOS SOCIAIS|ACIDENTE ASSOCIADOS;;;beneficio_sem_credito;Despesas com pessoal;0,55;Uso e consumo pessoal – sem crédito
