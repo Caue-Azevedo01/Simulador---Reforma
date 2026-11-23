@@ -18,8 +18,10 @@ import pandas as pd
 from . import banco
 
 TABELA = "efd_creditos"
+TABELA_AJ = "efd_ajustes"          # ajustes do crédito (M110/M510): estornos (redução) e acréscimos
 CRED = {str(c) for c in range(50, 67)}
-REGS = (b"A100", b"A170", b"C100", b"C170", b"C500", b"C501", b"C505", b"D100", b"D101", b"D105", b"F100", b"F120", b"F130", b"0500")
+REGS = (b"A100", b"A170", b"C100", b"C170", b"C500", b"C501", b"C505", b"D100", b"D101", b"D105", b"F100", b"F120", b"F130", b"0500",
+        b"M110", b"M510")
 # C170 de entrada que não é revenda: uso e consumo, insumos e ativo (a revenda é do módulo 1)
 CFOP_USO_CONSUMO = {"1556", "2556", "1407", "2407", "1551", "2551", "1101", "2101", "1406", "2406"}
 NAT = {"02": "Bens utilizados como insumo", "03": "Serviços utilizados como insumo", "04": "Energia elétrica e térmica",
@@ -34,6 +36,11 @@ def _longo(p: Path) -> str:
     if len(s) <= 240 or s.startswith("\\\\?\\"):
         return s
     return "\\\\?\\UNC\\" + s[2:] if s.startswith("\\\\") else "\\\\?\\" + s
+
+
+def _eh_arquivo(f) -> bool:
+    import os
+    return os.path.isfile(_longo(Path(f)))
 
 
 def localizar(pastas, ano: int) -> dict[str, Path]:
@@ -55,6 +62,7 @@ def localizar(pastas, ano: int) -> dict[str, Path]:
 def ler_arquivo(f: Path, mes: str) -> tuple[pd.DataFrame, dict]:
     num = lambda s: float(s.replace(",", ".")) if s else 0.0
     det = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0])
+    aj = defaultdict(float)
     contas = {}
     a100 = d100 = c100 = None
     with open(_longo(f), "rb") as fh:
@@ -87,27 +95,40 @@ def ler_arquivo(f: Path, mes: str) -> tuple[pd.DataFrame, dict]:
                 v = det[("F100", c[15], c[17])]; v[0] += num(c[6]); v[1] += num(c[8]); v[2] += num(c[10]); v[3] += num(c[14])
             elif reg == "F120" and c[8] in CRED:
                 v = det[("F120", c[2], c[16])]; v[0] += num(c[6]); v[1] += num(c[9]); v[2] += num(c[11]); v[3] += num(c[15])
+            elif reg in ("M110", "M510"):                       # ajuste do crédito: IND_AJ (0 = redução/estorno, 1 = acréscimo), descrição
+                desc = re.split(r" - NAT|\s+-\s+//", c[6])[0]
+                aj[(reg, c[2], re.sub(r"\d", "", desc).strip()[:80])] += num(c[3])
             elif reg == "F130" and c[11] in CRED:
                 v = det[("F130", c[2], c[19])]; v[0] += num(c[7]); v[1] += num(c[12]); v[2] += num(c[14]); v[3] += num(c[18])
     d = pd.DataFrame([dict(mes=mes, reg=k[0], nat=k[1], cod_cta=k[2], valor=v[0], bc_pis=v[1], vl_pis=v[2], vl_cofins=v[3]) for k, v in det.items()])
+    d.attrs["ajustes"] = [dict(mes=mes, reg=k[0], ind_aj=k[1], descricao=k[2], valor=v) for k, v in aj.items()]   # M110/M510 (lista)
     return d, contas
 
 
 def importar(pasta: Path | str, fontes, ano: int | None = None, progresso=print) -> dict:
     """fontes = pastas e/ou arquivos .txt da EFD-Contribuições; um arquivo por mês (a última retificadora). Sem ano: o ano com mais meses."""
     from .documentos import conectar
-    pastas = sorted({str(Path(f).parent) if Path(f).is_file() else str(f) for f in fontes})
-    so = {Path(f).name for f in fontes if Path(f).is_file()}
+    pastas = sorted({str(Path(f).parent) if _eh_arquivo(f) else str(f) for f in fontes})
+    so = {Path(f).name for f in fontes if _eh_arquivo(f)}
     if ano is None:
-        anos = [m.group(1) for p in pastas for f in Path(p).glob("PISCOFINS_*.txt") if (m := re.match(r"PISCOFINS_(\d{4})", f.name))
-                and (not so or f.name in so)]
+        nomes = so or {f.name for p in pastas for f in Path(_longo(Path(p))).glob("PISCOFINS_*.txt")}
+        anos = [m.group(1) for n_ in nomes if (m := re.match(r"PISCOFINS_(\d{4})", n_))]
         if not anos:
             raise ValueError("nenhum arquivo PISCOFINS_*.txt da EFD-Contribuições nas fontes indicadas")
         ano = int(max(set(anos), key=anos.count))
-    arqs = {m: f for m, f in localizar(pastas, ano).items() if not so or f.name in so}
-    partes, contas = [], {}
+    if so:                                      # arquivos indicados: usa exatamente eles (de cada mês, a última retificadora entre eles)
+        sel = {}
+        for f in (Path(x) for x in fontes if _eh_arquivo(x)):
+            m = re.match(r"PISCOFINS_(\d{6})01_\d{8}_\d+_\w+?_(\d{14})_", f.name)
+            if m and m.group(1).startswith(str(ano)) and (m.group(1) not in sel or m.group(2) > sel[m.group(1)][0]):
+                sel[m.group(1)] = (m.group(2), f)
+        arqs = {k: v[1] for k, v in sorted(sel.items())}
+    else:
+        arqs = localizar(pastas, ano)
+    partes, contas, ajs = [], {}, []
     for mes, f in arqs.items():
         d, c = ler_arquivo(f, mes)
+        ajs += d.attrs.pop("ajustes", [])
         partes.append(d.assign(arquivo=f.name)); contas.update(c)
         if progresso:
             progresso(f"   EFD {mes[4:]}/{mes[:4]}: {len(d)} linhas de crédito")
@@ -117,6 +138,8 @@ def importar(pasta: Path | str, fontes, ano: int | None = None, progresso=print)
     con = conectar(pasta)
     try:
         banco.gravar(con, TABELA, d, substituir=True)
+        aj = pd.DataFrame(ajs, columns=["mes", "reg", "ind_aj", "descricao", "valor"])
+        banco.gravar(con, TABELA_AJ, aj, substituir=True)
         con.commit()
     finally:
         con.close()
@@ -131,6 +154,18 @@ def ler(pasta: Path | str) -> pd.DataFrame:
     con = conectar(pasta)
     try:
         return banco.ler(con, f"SELECT * FROM {TABELA}") if banco.existe(con, TABELA) else pd.DataFrame()
+    finally:
+        con.close()
+
+
+def ler_ajustes(pasta: Path | str) -> pd.DataFrame:
+    """Ajustes do crédito da EFD (M110 – PIS, M510 – COFINS): ind_aj 0 = estorno (redução), 1 = acréscimo."""
+    from .documentos import caminho_dados, conectar
+    if not caminho_dados(pasta).exists():
+        return pd.DataFrame()
+    con = conectar(pasta)
+    try:
+        return banco.ler(con, f"SELECT * FROM {TABELA_AJ}") if banco.existe(con, TABELA_AJ) else pd.DataFrame()
     finally:
         con.close()
 

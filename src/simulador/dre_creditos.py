@@ -10,6 +10,7 @@ Saídas: Excel (DRE com créditos, EFD × ECD por conta, notas) e apresentação
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import numpy as np
@@ -177,6 +178,11 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     topo = _topo(R, cl, cod_conta)
     from .despesas import classes_locacao
     calc_loc = calc[calc["tratamento"].astype(str).str.startswith("loc_")]
+    from .config import _csv as _csv_
+    obs = _csv_("observacoes_rubricas.csv", cfg.pasta) if (cfg.pasta / "observacoes_rubricas.csv").exists() else pd.DataFrame(columns=["chave", "observacao"])
+    obs = sorted(((normaliza(k), t) for k, t in zip(obs["chave"], obs["observacao"])), key=lambda x: -len(x[0]))
+    from .despesas import tratamentos as _trat_tab
+    ajustes = efd_contribuicoes.ler_ajustes(pasta)
     from .dre_consolidada import TRAT_DEPREC
     calc_dep = calc[calc["tratamento"].isin(TRAT_DEPREC)]
     from .dre_consolidada import combustiveis
@@ -187,7 +193,8 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     pr_loc = _csv("locacao_partes_relacionadas.csv", cfg.pasta) if (cfg.pasta / "locacao_partes_relacionadas.csv").exists() else pd.DataFrame()
     if len(pr_loc):
         pr_loc["proporcao_12m"] = _num(pr_loc["proporcao_12m"])
-    return dict(L=L, filhos=filhos_de, grupo=grupo, frac=frac, calc_loc=calc_loc, calc_dep=calc_dep, calc_comb=calc_comb, comb=comb,
+    return dict(L=L, filhos=filhos_de, grupo=grupo, frac=frac, calc_loc=calc_loc, calc_dep=calc_dep, obs=obs, trat_tab=_trat_tab(cfg), ajustes=ajustes,
+                revisar=set(cl.loc[cl["revisar"].astype(bool), "conta"]) if "revisar" in cl.columns else set(), calc_comb=calc_comb, comb=comb,
                 ibs_anos={a: float(par.at[a, "ibs"]) for a in par.index}, ibs_comb_fator=cfg.gerais_num("ibs_combustivel_fator", 1.0),
                 aliq33=(float(par.at[2033, "cbs"]), float(par.at[2033, "ibs"])), ef_reg=ef_reg, pres_tot=pres_tot, renov=renov, classes_loc=classes_locacao(cfg), pr_loc=pr_loc, cbs_frac=cbs_frac, efd=efd, ef=ef, origem=origem, ecd=ecd, cl=cl,
                 meses_energia=meses_en, energia_mes=en, trat=trat, casado=casado, topo=topo, cod_conta=cod_conta,
@@ -258,7 +265,12 @@ def _topo(R: dict, cl: pd.DataFrame, cod_conta: dict) -> list[dict]:
 
 # ---------------------------------------------------------------------------------------------------------------- apresentação
 def _mi(v):
-    return f"{v / 1e6:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    """Valor em R$ mil para a apresentação: sem casas decimais, ou com 1 a 2 casas nos valores pequenos (para não aparecer 0 onde há valor)."""
+    x = (v or 0.0) / 1e3
+    if abs(x) < 0.005:
+        return "0"
+    dec = 2 if abs(x) < 1 else (1 if abs(x) < 10 else 0)
+    return f"{x:,.{dec}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
 def _linhas_dre(M: dict) -> list[dict]:
@@ -301,7 +313,60 @@ def _linhas_dre(M: dict) -> list[dict]:
         if l["desp"] and l["rms"]:
             cod = f"{l['desp']} · {l['rms']}"
         out.append(dict(cod=cod or "", rot=l["descr"], folha=l["folha"], val=val, cr=cr, idx=i))
+    # margens em % da receita líquida (margem comercial, lucro bruto, EBITDA e lucro líquido – primeira ocorrência)
+    rl = next((x for x in out if normaliza(x["rot"]).startswith("RECEITA LIQUIDA")), None)
+    if rl:
+        final, vistos = [], set()
+        for x in out:
+            final.append(x)
+            nn = normaliza(x["rot"])
+            chave = next((k for k in ("MARGEM COMERCIAL", "LUCRO BRUTO", "EBITDA", "LUCRO LIQUIDO") if nn == k), None)
+            if chave and chave not in vistos:
+                vistos.add(chave)
+                final.append(dict(cod="", rot=f"{x['rot']} (% da receita líquida)", folha=False, pct=True, idx=None,
+                                  val={a: (x["val"][a] / rl["val"][a]) if rl["val"][a] else 0.0 for a in ANOS}, cr={a: None for a in ANOS}))
+        out = final
     return out
+
+
+def _comentarios(M, js):
+    """Comentários das despesas de um slide: agrupa as rubricas pelo tratamento da conta principal (descrição e base legal do tratamento),
+    observações específicas (config/observacoes_rubricas.csv – a confirmar, quebras, ICMS), crédito de hoje pela EFD e a redução da despesa
+    líquida quando o CBS/IBS vem por fora e volta como crédito."""
+    L, tt, obs = M["L"], M["trat_tab"], M["obs"]
+    grupos, especiais = {}, []
+    for j in js:
+        l = L[j]; v = l["v"]; nome = l["descr"]; nn = normaliza(nome)
+        o = next((t for k, t in obs if k and k in nn), None)
+        conf = any(c in M["revisar"] for c in l["contas"])
+        if o:
+            especiais.append((nome, o))
+            continue
+        cs = sorted(l["contas"], key=lambda c: -abs(float(M["ecd"].get(c, 0.0))))
+        t_ = str(M["trat"].get(cs[0])) if cs else ""
+        if l.get("sint") or t_ not in tt.index:
+            chave, txt = ("sint", nome), ("Crédito de PIS/COFINS da EFD lançado em conta patrimonial ou de receita (sem despesa na DRE) – mantido para que "
+                                         "nada da EFD fique de fora (Lei 10.833/2003, art. 3º).")
+        else:
+            chave = t_
+            bl = str(tt.at[t_, "base_legal"]).strip(chr(34)).strip()
+            txt = str(tt.at[t_, "descricao"]).strip(chr(34)).rstrip(".") + (f" ({bl})." if bl and bl not in ("—", "-", "nan") else ".")
+        g = grupos.setdefault(chave, dict(nomes=[], txt=txt, c25=0.0, cr33=0.0, conf=False))
+        g["nomes"].append(nome); g["c25"] += v["c25"]; g["cr33"] += v[2033]; g["conf"] |= conf
+    out = []
+    for g in grupos.values():
+        nomes = ", ".join(g["nomes"][:6]) + (f" e mais {len(g['nomes']) - 6}" if len(g["nomes"]) > 6 else "")
+        txt = g["txt"]
+        if g["c25"] > 500:
+            txt += f" Hoje: crédito de PIS/COFINS na EFD de R$ {_mi(g['c25'])} mil."
+        if g["cr33"] > 500 and g["c25"] <= 500:
+            txt += (f" Na reforma o CBS/IBS vem destacado por fora e volta como crédito: a despesa líquida cai (crédito de R$ {_mi(g['cr33'])} mil "
+                    "em 2033).")
+        if g["conf"]:
+            txt += " Classificação a confirmar com o cliente."
+        txt = re.sub(r"\s*\((?:ver )?config/[^)]*\)", "", txt)          # referências internas do cadastro não vão para o cliente
+        out.append((nomes, txt))
+    return out + especiais
 
 
 def _link_run(run, origem, destino):
@@ -368,7 +433,8 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
         ps[-1].append(("T",))
         return ps
     part = {k: partes(k) for k in chaves}
-    n, slide_de = 3 + len(pags), {"_DRE": 3}
+    chaves = [k for k in chaves if any(x[0] == "R" for ps in part[k] for x in ps)]      # grupo sem despesa (ex.: embalagens) fica de fora
+    n, slide_de = 4 + len(pags), {"_DRE": 4}
     for k in chaves:
         slide_de[k] = n
         for ps in part[k]:
@@ -399,9 +465,10 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
         if cel.text_frame.paragraphs[0].runs:
             links.append((s, cel.text_frame.paragraphs[0].runs[0], destino_))
 
+    _slide_fluxo(d, M)
     # resumo
     s = d.slide("Créditos sobre despesas", "Resumo por grupo – crédito de PIS/COFINS hoje (EFD) e de CBS/IBS na reforma",
-                "R$ milhões. Despesa e base de crédito de 2025 pela ECD e pela EFD; 2027 = CBS + IBS de teste; 2033 = regime pleno. Clique no grupo para abrir.")
+                "R$ mil. Despesa e base de crédito de 2025 pela ECD e pela EFD; 2027 = CBS + IBS de teste; 2033 = regime pleno. Clique no grupo para abrir.")
     lin = [[TEXTOS[k]["titulo"], _mi(soma(folhas(k), "ecd")), _mi(soma(folhas(k), "base")), _mi(soma(folhas(k), "c25")), _mi(soma(folhas(k), 2027)),
             _mi(soma(folhas(k), 2033)), str(slide_de[k])] for k in chaves]
     tb_ = d.tabela(s, 0.6, 1.8, 12.1, 0.158 * (len(lin) + 1), ["Grupo de contas", "Despesa 2025 (ECD)", "Base de crédito 2025 (EFD)",
@@ -422,9 +489,11 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
     cod_ = lambda c: (c if len(c) <= 13 else c[:12] + "…") or " "      # célula vazia herdaria a fonte padrão (linha alta)
     for k_, pg in enumerate(pags, 1):
         s = d.slide("DRE com créditos", f"DRE com os créditos – 2025 (PIS/COFINS), 2027 e 2033 (CBS/IBS) ({k_}/{len(pags)})",
-                    "R$ milhões. 2025 pela ECD e EFD; anos seguintes pela simulação (módulos 1 e 2). Clique na rubrica para ver o detalhamento.")
+                    "R$ mil. 2025 pela ECD e EFD; anos seguintes pela simulação (módulos 1 e 2). Clique na rubrica para ver o detalhamento.")
         obj[("_PAG", k_ - 1)] = s
-        lin = [[cod_(r["cod"]), r["rot"][:44]] + [x for a in ANOS_PPT for x in (_mi(r["val"][a]), _mi(r["cr"][a]))]
+        pc_ = lambda v: f"{v:.1%}".replace(".", ",")
+        lin = [[cod_(r["cod"]), r["rot"][:44]] + [x for a in ANOS_PPT for x in ((pc_(r["val"][a]), " ") if r.get("pct")
+                                                                                else (_mi(r["val"][a]), _mi(r["cr"][a])))]
                for r in pg]
         tb_ = d.tabela(s, 0.6, 1.7, 12.1, 0.185 * (len(lin) + 1), cab, lin, [1.1, 3.8] + [1.2] * 6, size=7,
                        destaque=lambda i, pg=pg: not pg[i]["folha"])
@@ -440,6 +509,16 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
             r = pg[k_r - 1]; i = r.get("idx")
             if r["folha"]:
                 row.cells[1].margin_left = Inches(0.25)
+                if any(abs(r["cr"][a] or 0.0) >= 500 for a in ANOS_PPT):          # rubrica com crédito: em negrito
+                    for c_ in row.cells:
+                        for p_ in c_.text_frame.paragraphs:
+                            for run_ in p_.runs:
+                                run_.font.bold = True
+            if r.get("pct"):
+                for c_ in row.cells:
+                    for p_ in c_.text_frame.paragraphs:
+                        for run_ in p_.runs:
+                            run_.font.italic = True
             if i is None:
                 continue
             if r["folha"] and ("R", i) in slide_de:
@@ -451,7 +530,7 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
         if k_ > 1:
             botao(s, 9.1, 1.75, "◂ Página anterior", ("_PAG", k_ - 2))
         botao(s, 10.95, 1.8, "Resumo por grupo", "_RESUMO")
-    obj["_RESUMO"] = d.prs.slides[1]
+    obj["_RESUMO"] = d.prs.slides[2]
     # grupos: comentário + rubricas com as contas contábeis abaixo
     desc = M["cl"].drop_duplicates("conta").set_index("conta")["descricao"].astype(str).to_dict()
     nome_efd = M.get("nome_efd", {})
@@ -464,8 +543,9 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
         np_ = len(part[k])
         for p_, ps in enumerate(part[k]):
             s = d.slide("Créditos sobre despesas", t["titulo"] + (f" ({p_ + 1}/{np_})" if np_ > 1 else ""),
-                        "Possibilidade de crédito hoje e na reforma e pontos de atenção na legislação. R$ milhões; base e crédito de 2025 pela EFD."
-                        if p_ == 0 else "Rubricas do grupo e contas contábeis (continuação). R$ milhões; base e crédito de 2025 pela EFD.")
+                        "Crédito hoje e na reforma, com o comentário de cada despesa. R$ mil; base e crédito de 2025 pela EFD."
+                        if p_ == 0 else "Rubricas do grupo e contas contábeis (continuação), com o comentário de cada despesa. R$ mil; base e crédito "
+                                        "de 2025 pela EFD.")
             if p_ == 0:
                 obj[k] = s
             for x in ps:
@@ -481,7 +561,7 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
                     lin.append([f"{c} · {desc.get(c) or nome_efd.get(c, '')}"[:62]] + [_mi(v[c_]) for c_ in cols]); tipo.append("C")
                 else:
                     lin.append(["Total do grupo"] + [_mi(soma(ls, c)) for c in cols]); tipo.append("T")
-            larg = [2.5, 0.7, 0.7, 0.7, 0.7, 0.7] if p_ == 0 else [6.6, 1.1, 1.1, 1.1, 1.1, 1.1]
+            larg = [2.5, 0.7, 0.7, 0.7, 0.7, 0.7]
             tb_ = d.tabela(s, 0.6, 1.8, sum(larg), 0.2 * (len(lin) + 1), cab_g, lin, larg, size=7,
                            destaque=lambda i, tipo=tipo: tipo[i] != "C", cores=lambda i, j, tipo=tipo: MUTED if tipo[i] == "C" else None)
             for r_, row in enumerate(tb_.rows):
@@ -492,7 +572,8 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
                     row.cells[0].margin_left = Inches(0.25)
                 if r_ and tipo[r_ - 1] == "R" and ps[r_ - 1][1] in pag_de:
                     liga_celula(s, row.cells[0], ("_PAG", pag_de[ps[r_ - 1][1]]))
-            if p_ == 0:
+            y = 1.8
+            if p_ == 0:                                  # regra geral do grupo (hoje, reforma e atenção) – compacta
                 aten = list(t["atencao"])
                 if k == "UTILIDADES" and M["meses_energia"]:
                     en_, ms_ = M["energia_mes"], M["meses_energia"]
@@ -500,19 +581,29 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
                     falta = sum(ref_ - float(en_[m]) for m in ms_) * 0.0925
                     aten.insert(0, "Energia do mercado livre sem crédito na EFD: a base de energia cai em " + ", ".join(f"{m[4:]}/{m[:4]}" for m in ms_)
                                 + " (só faturas da distribuidora – C500) e não há NF-e de compra de energia da comercializadora (CFOP 1.252/1.253) "
-                                f"nem F100 de energia – crédito não tomado estimado em R$ {_mi(falta)} mi em 2025 (recuperável em até 5 anos).")
+                                f"nem F100 de energia – crédito não tomado estimado em R$ {_mi(falta)} mil em 2025 (recuperável em até 5 anos – Lei "
+                                "9.430/1996, art. 74 e Lei 10.833/2003, art. 3º, §4º).")
                 if np_ > 1:
                     aten.append("Rubricas e contas do grupo continuam " + ("no slide seguinte." if np_ == 2 else f"nos {np_ - 1} slides seguintes."))
-                blocos = [("Hoje – PIS/COFINS", t["hoje"], LIGHT), ("Na reforma – CBS/IBS (LC 214/2025)", t["reforma"], LIGHT),
-                          ("Pontos de atenção", aten, RGBColor(0xFD, 0xEB, 0xD0))]
-                pesos = [max(1, sum(len(x) for x in b[1])) for b in blocos]
-                alt = [max(1.0, 5.15 * p / sum(pesos)) for p in pesos]
-                alt = [a * 5.15 / sum(alt) for a in alt]
-                y = 1.8
-                for (tit, itens, cor), h_ in zip(blocos, alt):
-                    d.box(s, 6.8, y, 5.9, h_ - 0.08, cor)
-                    d.tb(s, 6.9, y + 0.04, 5.7, h_ - 0.16, [[(tit, {"bold": True, "color": NAVY, "size": 11})]] + [[("• " + x, {})] for x in itens], size=9)
-                    y += h_
+                par = ([[("Hoje (PIS/COFINS): ", {"bold": True, "color": NAVY})] + [(" ".join(t["hoje"]), {})]]
+                       + [[("Na reforma (CBS/IBS): ", {"bold": True, "color": NAVY})] + [(" ".join(t["reforma"]), {})]]
+                       + [[("Atenção: ", {"bold": True, "color": RGBColor(0xB4, 0x5F, 0x06)})] + [(" ".join(aten), {})]])
+                ch = sum(len(" ".join(x)) for x in (t["hoje"], t["reforma"], aten)) + 60
+                tam_r = 8 if ch < 1150 else 7
+                h_ = min(3.6, max(1.1, 0.4 + ch / (100 if tam_r == 8 else 118) * (0.15 if tam_r == 8 else 0.132)))
+                d.box(s, 6.8, y, 5.9, h_, LIGHT)
+                d.tb(s, 6.9, y + 0.04, 5.7, h_ - 0.08, [[("Regra do grupo", {"bold": True, "color": NAVY, "size": 10})]] + par, size=tam_r)
+                y += h_ + 0.08
+            com = _comentarios(M, [x[1] for x in ps if x[0] == "R"])
+            if com:
+                ch = sum(len(a_) + len(b_) for a_, b_ in com)
+                disp = 6.95 - y
+                tam = 8 if ch < disp * 300 else (7 if ch < disp * 400 else 6.5)
+                lin_ = sum((len(a_) + len(b_)) // {8: 100, 7: 118, 6.5: 128}[tam] + 1 for a_, b_ in com)
+                h_c = min(disp, 0.45 + lin_ * {8: 0.15, 7: 0.132, 6.5: 0.122}[tam] + 0.06 * len(com))
+                d.box(s, 6.8, y, 5.9, h_c, RGBColor(0xFD, 0xF4, 0xE6))
+                d.tb(s, 6.9, y + 0.04, 5.7, h_c - 0.08, [[("Comentários por despesa (deste slide)", {"bold": True, "color": NAVY, "size": 10})]]
+                     + [[(a_ + ": ", {"bold": True, "color": NAVY}), (b_, {})] for a_, b_ in com], size=tam)
             pr = [x[1] for x in ps if x[0] == "R" and x[1] in pag_de]
             botao(s, 9.1, 1.75, "◂ Voltar à DRE", ("_PAG", pag_de[pr[0]] if pr else 0))
             botao(s, 10.95, 1.8, "Resumo por grupo", "_RESUMO")
@@ -550,6 +641,39 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
     return slide_de
 
 
+def _slide_fluxo(d, M):
+    """Como o trabalho foi montado: estrutura da DRE, valores da ECD, créditos da EFD cruzados pela conta contábil, simulação da reforma e
+    leitura dos slides."""
+    from .apresentacao import GOLD, LIGHT, NAVY
+    s = d.slide("Créditos sobre despesas", "Como o trabalho foi montado",
+                "Da DRE gerencial do cliente aos créditos de PIS/COFINS (EFD) e de CBS/IBS (reforma), conta contábil por conta contábil.")
+    aj = M.get("ajustes", pd.DataFrame())
+    est = float(aj.loc[aj["ind_aj"].astype(str) == "0", "valor"].sum()) if len(aj) else 0.0
+    passos = [
+        ("1. Estrutura da DRE", "Modelo de DRE gerencial do cliente: cada rubrica com seus códigos reduzidos (Consinco · RMS), ligados às contas "
+                                "contábeis pelo plano de contas e pela planilha da DRE gerencial (tb_bl_consolidado)."),
+        ("2. Valores de 2025", "Saldo de cada conta contábil na ECD de 2025 (registro I155) – RMS de jan a mar e Consinco de abr a dez. Subtotais e "
+                               "margens seguem a hierarquia do modelo do cliente."),
+        ("3. Crédito de hoje", "EFD-Contribuições de 2025 (última retificadora de cada mês) cruzada pela conta contábil informada em cada registro "
+                               "(COD_CTA): F100, F120, F130, C500/C501/C505, A170, D100/D105 e C170 de uso e consumo (Lei 10.833/2003, art. 3º)."
+                               + (f" Estornos de crédito na EFD (M110/M510): R$ {_mi(est)} mil em 2025 – consumo interno, devoluções e perdas."
+                                  if est else "")),
+        ("4. Reforma (2027 e 2033)", "Cada conta recebe um tratamento de CBS/IBS pela LC 214/2025 (com a LC 227/2026 e o Decreto 12.955/2026), com as "
+                                     "alíquotas do cronograma. Premissa: o fornecedor mantém o preço sem tributos – o CBS/IBS vem destacado por fora e "
+                                     "volta como crédito (art. 47); onde hoje não há crédito, a despesa líquida cai."),
+        ("5. Leitura dos slides", "Valores em R$ mil. Na DRE, as rubricas em negrito têm crédito (PIS/COFINS hoje ou CBS/IBS na reforma); clique na "
+                                  "rubrica para ir ao slide do grupo, com as contas contábeis e os comentários de cada despesa (base legal e pontos "
+                                  "a confirmar)."),
+    ]
+    y = 1.85
+    for tit, txt in passos:
+        d.box(s, 0.6, y, 0.12, 0.88, GOLD, radius=False)
+        d.box(s, 0.8, y, 11.9, 0.88, LIGHT)
+        d.tb(s, 0.95, y + 0.06, 11.6, 0.8, [[(tit, {"bold": True, "color": NAVY, "size": 12})], [(txt, {})]], size=10)
+        y += 1.0
+    return s
+
+
 DEPREC = "DEPRECIACAO"
 UTIL = "UTILIDADES"
 
@@ -560,7 +684,7 @@ def _slide_combustiveis(d, M):
     from pptx.util import Inches
     from .apresentacao import LIGHT, NAVY
     s = d.slide("Créditos sobre despesas", "Diesel e gás (GLP) – monofásico na reforma: regra do crédito e exemplo",
-                "R$ milhões no Cliente; exemplo em R$. CBS em R$ por litro/kg (Portaria MF 3.074/2026); preço médio por litro/kg é premissa.")
+                "R$ mil no Cliente; exemplo em R$. CBS em R$ por litro/kg (Portaria MF 3.074/2026); preço médio por litro/kg é premissa.")
     comb = M["comb"].set_index("tratamento")
     d.box(s, 0.6, 1.8, 5.9, 2.9, LIGHT)
     d.tb(s, 0.72, 1.85, 5.7, 2.85, [
@@ -613,7 +737,7 @@ def _slide_combustiveis(d, M):
         tot = [a_ + b_ for a_, b_ in zip(tot, vals)]
         lin2.append([nomes[t_]] + [_mi(v) for v in vals])
     lin2.append(["Total"] + [_mi(v) for v in tot])
-    d.tb(s, 0.6, 4.85, 12.1, 0.3, [[("Cliente – despesa de 2025 e crédito (R$ mi)", {"bold": True, "color": NAVY, "size": 10})]], size=10)
+    d.tb(s, 0.6, 4.85, 12.1, 0.3, [[("Cliente – despesa de 2025 e crédito (R$ mil)", {"bold": True, "color": NAVY, "size": 10})]], size=10)
     t2 = d.tabela(s, 0.6, 5.15, 12.1, 0.28 * (len(lin2) + 1), ["Combustível", "Despesa 2025 (ECD)", "Crédito PIS/COFINS hoje (EFD)", "Crédito CBS/IBS 2027",
                                                                "Crédito CBS/IBS 2033", "Efeito no resultado 2027", "Efeito no resultado 2033"], lin2,
                   [2.5, 1.5, 1.7, 1.55, 1.55, 1.65, 1.65], size=9, destaque=lambda i: i == len(lin2) - 1)
@@ -672,10 +796,10 @@ def _slide_depreciacao(d, M):
             x = cd[cd["ano"] == a]
             fr = min(max((a - 2026) * M["renov"], 0.0), 1.0)
             lin.append([str(a), f"{fr:.0%}", _mi(pres.get(a, 0.0)), _mi(float(x["cred_ibs_cbs"].sum())), _mi(float(x["efeito_A"].sum()))])
-        d.tb(s, 0.6, 4.65, 12.1, 0.3, [[(f"Cliente – depreciação e amortização com crédito (R$ {_mi(D)} mi em 2025); crédito de PIS/COFINS de hoje "
-                                         f"pela EFD (F120): R$ {_mi(hoje)} mi – ~{min(sh, 1):.0%} da depreciação já tem crédito", {"bold": True, "color": NAVY, "size": 10})]], size=10)
-        t2 = d.tabela(s, 0.6, 4.95, 12.1, 0.27 * 5, ["Ano", "Bens novos (renovação de 10% ao ano)", "Crédito presumido de CBS – bens antigos (R$ mi)",
-                                                    "CBS/IBS na compra de bens novos (R$ mi)", "Efeito no resultado (R$ mi)"], lin,
+        d.tb(s, 0.6, 4.65, 12.1, 0.3, [[(f"Cliente – depreciação e amortização com crédito (R$ {_mi(D)} mil em 2025); crédito de PIS/COFINS de hoje "
+                                         f"pela EFD (F120): R$ {_mi(hoje)} mil – ~{min(sh, 1):.0%} da depreciação já tem crédito", {"bold": True, "color": NAVY, "size": 10})]], size=10)
+        t2 = d.tabela(s, 0.6, 4.95, 12.1, 0.27 * 5, ["Ano", "Bens novos (renovação de 10% ao ano)", "Crédito presumido de CBS – bens antigos (R$ mil)",
+                                                    "CBS/IBS na compra de bens novos (R$ mil)", "Efeito no resultado (R$ mil)"], lin,
                       [1.2, 2.6, 3.0, 2.8, 2.5], size=9)
         for row in t2.rows:
             row.height = Inches(0.27)
@@ -691,14 +815,14 @@ def _slide_depreciacao_cenarios(d, M):
     from pptx.util import Inches
     from .apresentacao import LIGHT, NAVY
     s = d.slide("Créditos sobre despesas", "Depreciação – bens já no ativo × bens adquiridos em 2025 pela regra nova",
-                "R$ milhões. EFD-Contribuições de 2025: cenário 1 pelo F120 (depreciação); cenário 2 pelo F130 (aquisições de 2025), com as alíquotas de 2033.")
+                "R$ mil. EFD-Contribuições de 2025: cenário 1 pelo F120 (depreciação); cenário 2 pelo F130 (aquisições de 2025), com as alíquotas de 2033.")
     ef_reg, pres, renov = M["ef_reg"], M["pres_tot"], M["renov"]
     f120 = float(ef_reg["F120"].sum())
     # cenário 1
     d.box(s, 0.6, 1.8, 5.75, 4.3, LIGHT)
     d.tb(s, 0.72, 1.86, 5.5, 1.3, [
         [("Cenário 1 – bens comprados até 2024 (já no ativo)", {"bold": True, "color": NAVY, "size": 11})],
-        [(f"Hoje o crédito de PIS/COFINS vem pela depreciação de edificações, benfeitorias e máquinas (F120: R$ {_mi(f120)} mi em 2025). "
+        [(f"Hoje o crédito de PIS/COFINS vem pela depreciação de edificações, benfeitorias e máquinas (F120: R$ {_mi(f120)} mil em 2025). "
           "A partir de 2027 ele continua como crédito presumido da CBS, do mesmo jeito (LC 214, art. 380; Decreto 12.955/2026, art. 604), e "
           "acaba quando os bens terminam de depreciar.", {})]], size=9)
     lin = []
@@ -706,7 +830,7 @@ def _slide_depreciacao_cenarios(d, M):
     for a in (2027, 2033):
         fr = min(max((a - 2026) * renov, 0.0), 1.0)
         lin.append([str(a), f"{1 - fr:.0%}", _mi(pres.get(a, 0.0)) + " (crédito presumido de CBS)"])
-    t = d.tabela(s, 0.75, 2.9, 5.45, 0.3 * (len(lin) + 1), ["Ano", "Bens antigos ainda depreciando", "Crédito do ano (R$ mi)"], lin,
+    t = d.tabela(s, 0.75, 2.9, 5.45, 0.3 * (len(lin) + 1), ["Ano", "Bens antigos ainda depreciando", "Crédito do ano (R$ mil)"], lin,
                  [0.9, 2.15, 2.4], size=9)
     for row in t.rows:
         row.height = Inches(0.3)
@@ -739,8 +863,8 @@ def _slide_depreciacao_cenarios(d, M):
     y = 2.5 + 0.33 * (len(lin) + 1) + 0.08
     d.tb(s, 6.55, y, 6.2, 6.9 - y,
          f"Na EFD de 2025 o F130 já é crédito integral no mês da aquisição (base = valor de aquisição: R$ {_mi(tot[0])} mi, crédito de "
-         f"R$ {_mi(tot[1])} mi) – nada fica para depois de 2027. Pela regra nova, o crédito passa de 9,25% para CBS + IBS "
-         f"({f'{(cbs + ibs) * 100:.1f}'.replace('.', ',')}% em 2033) sobre o preço sem o PIS/COFINS: R$ {_mi(tot[4])} mi. "
+         f"R$ {_mi(tot[1])} mil) – nada fica para depois de 2027. Pela regra nova, o crédito passa de 9,25% para CBS + IBS "
+         f"({f'{(cbs + ibs) * 100:.1f}'.replace('.', ',')}% em 2033) sobre o preço sem o PIS/COFINS: R$ {_mi(tot[4])} mil. "
          + "Benfeitorias e obras de 2025 (crédito hoje pela depreciação – F120) estão no cenário 1; pela regra nova também teriam crédito "
            "integral na compra (construção civil pode ter regra própria – a confirmar).", size=7, italic=True)
     return s
@@ -752,7 +876,7 @@ def _slide_locacao(d, M, ls):
     from .apresentacao import LIGHT, NAVY, RED
     frac = M["frac"]; f_ = f"{frac:.0%}"
     s = d.slide("Créditos sobre despesas", "Locação de imóveis por tipo de locador",
-                "R$ milhões. Aluguel de 2025 pela ECD, dividido pela proporção de cada classe (planilha de aluguéis do cliente); CBS/IBS e efeito "
+                "R$ mil. Aluguel de 2025 pela ECD, dividido pela proporção de cada classe (planilha de aluguéis do cliente); CBS/IBS e efeito "
                 "da simulação do módulo 2.")
     cl_, lc = M["calc_loc"], M["classes_loc"]
     nomes = {"loc_pr_integrou": "Partes relacionadas – imóvel já foi do Cliente", "loc_pr": "Partes relacionadas – demais imóveis",
@@ -803,13 +927,13 @@ def _slide_locacao(d, M, ls):
           "as demais proporções vêm da planilha de aluguéis por locador. A confirmar: a lista dos imóveis (quadro ao lado), a imunidade do "
           "Locador e do Locador, o regime do Locador e a opção dos locadores pelo art. 487.", {})],
         [("Hoje (PIS/COFINS): ", {"bold": True, "color": NAVY}),
-         (f"a EFD de 2025 mostra crédito de R$ {_mi(c25)} mi sobre a base cheia do aluguel. Sobre os imóveis que já foram da empresa o crédito é "
-          f"vedado (Lei 10.865/2004, art. 31, §3º): cerca de R$ {_mi(c25 * frac)} mi por ano expostos (contingência de até 5 anos). "
+         (f"a EFD de 2025 mostra crédito de R$ {_mi(c25)} mil sobre a base cheia do aluguel. Sobre os imóveis que já foram da empresa o crédito é "
+          f"vedado (Lei 10.865/2004, art. 31, §3º): cerca de R$ {_mi(c25 * frac)} mil por ano expostos (contingência de até 5 anos). "
           "O cálculo oficial segue a EFD (crédito tomado); o cenário legal está na chave credito_pc_hoje_pr_integrou.", {})],
         [("Na reforma (CBS/IBS): ", {"bold": True, "color": NAVY}),
          ("crédito ao locatário com redução de 70% (LC 214/2025, art. 261); a LC 214 não repete a vedação. Imune, isenta e Simples: sem crédito "
-          f"(custo sobe ~10,2%). Se vier restrição equivalente, perde-se o CBS/IBS dos imóveis que já foram da empresa: R$ {_mi(r27)} mi em 2027 e "
-          f"R$ {_mi(r33)} mi em 2033.", {})]], size=10 if w > 10 else 9)
+          f"(custo sobe ~10,2%). Se vier restrição equivalente, perde-se o CBS/IBS dos imóveis que já foram da empresa: R$ {_mi(r27)} mil em 2027 e "
+          f"R$ {_mi(r33)} mil em 2033.", {})]], size=10 if w > 10 else 9)
     return s
 
 

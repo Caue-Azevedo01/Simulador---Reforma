@@ -28,6 +28,7 @@ def _efd(tmp_path, nome="PISCOFINS_20250101_20250131_00000000000000_Original_202
            _c170("2", "1556", "200,00", "3,30", "15,20", "11060100003"),
            # F120: depreciação
            "|F120|09|1|1|1|80,00|0|50|80,00|1,65|1,32|50|80,00|7,6|6,08|51131000001||Máquinas|",
+           "|M110|0|10,00|06|X1|ESTORNO DEVIDO A BAIXA DA MERCADORIA - NAT: 1 - NBC: 101|01012025|",
            "|9999|20|"]
     p = tmp_path / nome
     p.write_text("\n".join(lin) + "\n", encoding="latin-1")
@@ -68,3 +69,18 @@ def test_modelo_dre(tmp_path):
     assert r.at["Lucro Bruto (%)", "pct"] == 1
     assert dict(zip(plano["reduzido"], plano["conta"]))["1983"] == "51120200002"
 
+
+
+def test_efd_ajustes_e_arquivos_indicados(tmp_path):
+    """Estornos do crédito (M110/M510) e importação só dos arquivos indicados, mesmo com retificadora mais nova na pasta."""
+    p = _efd(tmp_path)
+    d, _ = efd_contribuicoes.ler_arquivo(p, "202501")
+    import pandas as pd
+    aj = pd.DataFrame(d.attrs["ajustes"])
+    assert list(aj["descricao"]) == ["ESTORNO DEVIDO A BAIXA DA MERCADORIA"] and aj["valor"].sum() == pytest.approx(10.0)
+    _efd(tmp_path, "PISCOFINS_20250101_20250131_00000000000000_Retificadora_20250301101010_XYZ.txt")   # mais nova, não indicada
+    sel = efd_contribuicoes.importar(tmp_path / "proj", [str(p)], progresso=None)
+    assert sel["meses"] == ["202501"]
+    lido = efd_contribuicoes.ler(tmp_path / "proj")
+    assert set(lido["arquivo"]) == {p.name}
+    assert efd_contribuicoes.ler_ajustes(tmp_path / "proj")["valor"].sum() == pytest.approx(10.0)
