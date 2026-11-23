@@ -410,16 +410,17 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
     botao(s, 10.95, 1.8, "Ver a DRE ▸", ("_PAG", 0))
     # DRE montada, completa
     cab = ["Reduzido", "Rubrica", "2025", "Cred 2025 PIS/COFINS"]
-    for a in (2027, 2029, 2031, 2033):
+    ANOS_PPT = (2025, 2027, 2033)                 # no PowerPoint: ano-base, ano de teste e regime pleno
+    for a in ANOS_PPT[1:]:
         cab += [str(a), f"Cred {a} CBS/IBS"]
     cod_ = lambda c: (c if len(c) <= 13 else c[:12] + "…") or " "      # célula vazia herdaria a fonte padrão (linha alta)
     for k_, pg in enumerate(pags, 1):
-        s = d.slide("DRE com créditos", f"DRE com os créditos – 2025 (PIS/COFINS) e 2027 a 2033 (CBS/IBS) ({k_}/{len(pags)})",
+        s = d.slide("DRE com créditos", f"DRE com os créditos – 2025 (PIS/COFINS), 2027 e 2033 (CBS/IBS) ({k_}/{len(pags)})",
                     "R$ milhões. 2025 pela ECD e EFD; anos seguintes pela simulação (módulos 1 e 2). Clique na rubrica para ver o detalhamento.")
         obj[("_PAG", k_ - 1)] = s
-        lin = [[cod_(r["cod"]), r["rot"][:44]] + [x for a in (2025, 2027, 2029, 2031, 2033) for x in (_mi(r["val"][a]), _mi(r["cr"][a]))]
+        lin = [[cod_(r["cod"]), r["rot"][:44]] + [x for a in ANOS_PPT for x in (_mi(r["val"][a]), _mi(r["cr"][a]))]
                for r in pg]
-        tb_ = d.tabela(s, 0.6, 1.7, 12.1, 0.185 * (len(lin) + 1), cab, lin, [0.95, 3.05] + [0.81] * 10, size=7,
+        tb_ = d.tabela(s, 0.6, 1.7, 12.1, 0.185 * (len(lin) + 1), cab, lin, [1.1, 3.8] + [1.2] * 6, size=7,
                        destaque=lambda i, pg=pg: not pg[i]["folha"])
         for k_r, row in enumerate(tb_.rows):
             row.height = Inches(0.185)
@@ -580,7 +581,7 @@ def _slide_depreciacao(d, M):
         sh = float((cl_.loc[mdep, "cpa_efd"] * -cl_.loc[mdep, "valor"]).sum() / D) if D and mdep.any() else 0.0
         hoje = float(M["efd"].loc[M["efd"]["reg"] == "F120", ["vl_pis", "vl_cofins"]].sum().sum())
         lin = []
-        for a in (2027, 2029, 2031, 2033):
+        for a in (2027, 2033):
             x = cd[cd["ano"] == a]
             fr = min(max((a - 2026) * M["renov"], 0.0), 1.0)
             lin.append([str(a), f"{fr:.0%}", _mi(pres.get(a, 0.0)), _mi(float(x["cred_ibs_cbs"].sum())), _mi(float(x["efeito_A"].sum()))])
@@ -614,11 +615,11 @@ def _slide_depreciacao_cenarios(d, M):
           "A partir de 2027 ele continua como crédito presumido da CBS, do mesmo jeito (LC 214, art. 380; Decreto 12.955/2026, art. 604), e "
           "acaba quando os bens terminam de depreciar.", {})]], size=9)
     lin = []
-    for a in (2027, 2028, 2029, 2030, 2031, 2033):
+    lin.append(["2025 (hoje)", "100%", _mi(f120) + " (PIS/COFINS)"])
+    for a in (2027, 2033):
         fr = min(max((a - 2026) * renov, 0.0), 1.0)
-        q = max(0.0, 1 - ((a - 2026) - 0.5) / 4)
-        lin.append([str(a), f"{1 - fr:.0%}", _mi(pres.get(a, 0.0))])
-    t = d.tabela(s, 0.75, 2.9, 5.45, 0.3 * (len(lin) + 1), ["Ano", "Bens antigos ainda depreciando", "Crédito presumido de CBS (R$ mi)"], lin,
+        lin.append([str(a), f"{1 - fr:.0%}", _mi(pres.get(a, 0.0)) + " (crédito presumido de CBS)"])
+    t = d.tabela(s, 0.75, 2.9, 5.45, 0.3 * (len(lin) + 1), ["Ano", "Bens antigos ainda depreciando", "Crédito do ano (R$ mi)"], lin,
                  [0.9, 2.15, 2.4], size=9)
     for row in t.rows:
         row.height = Inches(0.3)
