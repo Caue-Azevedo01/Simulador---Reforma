@@ -598,6 +598,20 @@ def efd(pasta: Path, fontes: list[str]) -> int:
     return 0
 
 
+def ecd(pasta: Path, arquivos: list[str]) -> int:
+    """Lançamentos da ECD (I250) das contas da DRE: composição de cada rubrica (fornecedor / natureza do gasto) – detalhamento da DRE com créditos."""
+    from . import ecd_lancamentos
+    passo(5, "Lendo os lançamentos da ECD…")
+    n = [0]
+
+    def prog(txt):
+        n[0] += 1
+        passo(min(95, 5 + n[0] * 5), txt.strip())
+    r = ecd_lancamentos.importar(pasta, arquivos, progresso=prog)
+    passo(100, f"ECD: {r['arquivos']} arquivo(s), composição de {r['contas']} contas da DRE ({r['linhas']} históricos resumidos)")
+    return 0
+
+
 def main() -> None:
     try:
         sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
@@ -614,6 +628,7 @@ def main() -> None:
     x = sub.add_parser("pendencias"); x.add_argument("pasta"); x.add_argument("destino")
     rc_ = sub.add_parser("resultado"); rc_.add_argument("pasta"); rc_.add_argument("destino")
     ef_ = sub.add_parser("efd"); ef_.add_argument("pasta"); ef_.add_argument("fontes", nargs="+")
+    ec_ = sub.add_parser("ecd"); ec_.add_argument("pasta"); ec_.add_argument("arquivos", nargs="+")
     e.add_argument("--pptx", action="store_true", help="gera também a apresentação em PowerPoint (mesmo nome, .pptx)")
     e.add_argument("--modelo", default="resumido", choices=["resumido", "completo", "ambos"],
                    help="apresentação resumida (padrão), completa (balões na trajetória, todos os grupos e subgrupos, preço por subgrupo) ou ambas")
@@ -633,6 +648,8 @@ def main() -> None:
             rc = resultado_completo(Path(a.pasta), Path(a.destino))
         elif a.cmd == "efd":
             rc = efd(Path(a.pasta), a.fontes)
+        elif a.cmd == "ecd":
+            rc = ecd(Path(a.pasta), a.arquivos)
         elif a.cmd == "pendencias":
             rc = pendencias(Path(a.pasta), Path(a.destino))
         else:

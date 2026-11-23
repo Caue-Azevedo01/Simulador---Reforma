@@ -67,3 +67,18 @@ def test_modelo_dre(tmp_path):
     assert r.at["Alugueis e Condominios", "desp"] == "1978" and r.at["Alugueis e Condominios", "prov"] == "2397" and r.at["Alugueis e Condominios", "rms"] == "30086"
     assert r.at["Lucro Bruto (%)", "pct"] == 1
     assert dict(zip(plano["reduzido"], plano["conta"]))["1983"] == "51120200002"
+
+
+def test_ecd_composicao(tmp_path):
+    from simulador import ecd_lancamentos as e
+    assert e.chave("FF 98223-B54 (259-413) 84558324 10896-0 CENTRO DE MEDICINA HUMANA S/C") == "CENTRO DE MEDICINA HUMANA S/C"
+    k = e.chave("ASSESSORIA EM SAUDE - Lançamento integração Orçamento. - REF. NF 1261 REF.SERVIÇOS MEDICOS PRESTADOS NO MÊS 05/2025",
+                "ASSESSORIA EM SAUDE")
+    assert k == "SERVICOS MEDICOS PRESTADOS"
+    lin = ["|0000|LECD|01012025|31122025|EMPRESA|", "|I050|01012025|04|A|5|51130700014|5113|ASSESSORIA EM SAUDE|",
+           "|I200|1|10012025|100,00|N|", "|I250|51130700014||100,00|D|||FF 1-B (1-2) 3 10-0 CLINICA X||",
+           "|I250|21010100001||100,00|C|||FF 1-B (1-2) 3 10-0 CLINICA X||",
+           "|I200|2|31122025|100,00|E|", "|I250|51130700014||100,00|C|||ENCERRAMENTO DO EXERCICIO||"]
+    f = tmp_path / "ecd.txt"; f.write_text("\n".join(lin) + "\n", encoding="latin-1")
+    d = e.ler_arquivo(f, {"51130700014"})
+    assert len(d) == 1 and d.iloc[0]["chave"] == "CLINICA X" and d.iloc[0]["valor"] == 100.0     # sem o encerramento e sem a contrapartida

@@ -17,7 +17,7 @@ import pandas as pd
 import xlsxwriter
 from xlsxwriter.utility import xl_rowcol_to_cell as rc_
 
-from . import dre_gerencial, dre_modelo, efd_contribuicoes
+from . import dre_gerencial, dre_modelo, ecd_lancamentos, efd_contribuicoes
 from .config import Configuracao
 from .despesas import normaliza
 from .textos_despesas import ALIAS, LOCACAO, ORDEM, TEXTOS
@@ -155,7 +155,8 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     cod_conta.update({c: r_ for r_, c in red_cons.items()})
     topo = _topo(R, cl, cod_conta)
     return dict(L=L, filhos=filhos_de, grupo=grupo, frac=frac, cbs_frac=cbs_frac, efd=efd, ef=ef, origem=origem, ecd=ecd, cl=cl,
-                meses_energia=meses_en, energia_mes=en, trat=trat, casado=casado, topo=topo, cod_conta=cod_conta)
+                meses_energia=meses_en, energia_mes=en, trat=trat, casado=casado, topo=topo, cod_conta=cod_conta,
+                comp=ecd_lancamentos.ler(pasta), cfg=cfg)
 
 
 ANOS_DRE = [2025, 2027] + ANOS_PLENOS
@@ -264,57 +265,114 @@ def _linhas_dre(M: dict) -> list[dict]:
         cod = l["desp"] or l["rms"]
         if l["desp"] and l["rms"]:
             cod = f"{l['desp']} · {l['rms']}"
-        out.append(dict(cod=cod or "", rot=l["descr"], folha=l["folha"], val=val, cr=cr))
+        out.append(dict(cod=cod or "", rot=l["descr"], folha=l["folha"], val=val, cr=cr, idx=i))
     return out
 
 
+def _mil(v):
+    return f"{v / 1e3:,.1f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _link_run(run, origem, destino):
+    """Hiperlink de um trecho de texto para outro slide (célula de tabela: o python-pptx não tem atalho para isso)."""
+    from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+    from pptx.oxml.ns import qn
+    rid = origem.part.relate_to(destino.part, RT.SLIDE)
+    rpr = run._r.get_or_add_rPr()
+    for h in rpr.findall(qn("a:hlinkClick")):
+        rpr.remove(h)
+    h = rpr.makeelement(qn("a:hlinkClick"), {qn("r:id"): rid, "action": "ppaction://hlinksldjump"})
+    ext = rpr.find(qn("a:extLst"))
+    (ext.addprevious(h) if ext is not None else rpr.append(h))
+
+
+def _cor_hiperlink(prs, hexa="002366"):
+    """Hiperlinks na cor da BMS (no tema), no lugar do azul padrão do PowerPoint."""
+    import re as _re
+    from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+    th = prs.slide_master.part.part_related_by(RT.THEME)
+    xml = th.blob.decode("utf-8")
+    for tag in ("hlink", "folHlink"):
+        xml = _re.sub(rf"<a:{tag}>.*?</a:{tag}>", f'<a:{tag}><a:srgbClr val="{hexa}"/></a:{tag}>', xml, flags=_re.S)
+    th._blob = xml.encode("utf-8")
+
+
 def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
-    """Capa, resumo por grupo, um slide de comentário por grupo e, após o de ocupação, o da premissa de locação de imóveis."""
+    """Capa, resumo por grupo, DRE completa (slide 3 em diante), e por grupo: o slide de comentário, o da premissa de locação (após o de
+    ocupação) e um slide de detalhamento por rubrica (o que tem dentro pelos lançamentos da ECD, contas, crédito hoje e na reforma).
+    Navegação: cada rubrica da DRE leva ao seu detalhamento (e cada subtotal de grupo ao slide do grupo); cada slide tem o botão de volta
+    para a página da DRE onde a rubrica está."""
     from pptx.dml.color import RGBColor
-    from pptx.util import Inches
-    from .apresentacao import Deck, LIGHT, NAVY
+    from pptx.enum.text import PP_ALIGN
+    from pptx.util import Inches, Pt
+    from .apresentacao import GOLD, Deck, LIGHT, NAVY
     L, grupo, frac = M["L"], M["grupo"], M["frac"]
     d = Deck(f"{cliente} · Créditos sobre despesas: PIS/COFINS hoje × CBS/IBS na reforma · BMS Consultoria Tributária".strip(" ·"))
     d.capa(cliente, "EFD-Contribuições, ECD e simulação 2027–2033")
     for sh in d.prs.slides[0].shapes:
         if sh.has_text_frame and sh.text_frame.text.startswith("IBS/CBS por cClassTrib"):
-            sh.text_frame.paragraphs[0].runs[0].text = "Créditos sobre despesas – comentários por grupo"
+            sh.text_frame.paragraphs[0].runs[0].text = "Créditos sobre despesas – comentários por grupo e detalhamento por rubrica"
+    _cor_hiperlink(d.prs)
     chaves = [k for k in ORDEM if k in set(grupo.values())]
     dre = _linhas_dre(M)
     POR_PAG = 26
     pags = [dre[i:i + POR_PAG] for i in range(0, len(dre), POR_PAG)]
+    pag_de = {r["idx"]: k for k, pg in enumerate(pags) for r in pg if r.get("idx") is not None}     # índice da página da DRE
+    na_dre = {r["idx"]: r for r in dre if r.get("idx") is not None and r["folha"]}
+    det = {k: sorted([i for i in na_dre if grupo.get(i) == k],
+                     key=lambda i: -max(abs(L[i]["v"]["ecd"]), abs(L[i]["v"]["c25"]), abs(L[i]["v"][2033]))) for k in chaves}
     n, slide_de = 3 + len(pags), {"_DRE": 3}
     for k in chaves:
         slide_de[k] = n; n += 1
         if k == LOCACAO:
             slide_de["_LOCACAO"] = n; n += 1
-    folhas = lambda k: sorted([L[j] for j, kk in grupo.items() if kk == k], key=lambda l: -abs(l["v"]["ecd"]))
+        for i in det[k]:
+            slide_de[("R", i)] = n; n += 1
+    idx_grupo = lambda k: sorted([j for j, kk in grupo.items() if kk == k], key=lambda j: -abs(L[j]["v"]["ecd"]))
+    folhas = lambda k: [L[j] for j in idx_grupo(k)]
     soma = lambda ls, c: sum(l["v"][c] for l in ls)
+    obj, links = {}, []                     # slides por chave; (slide de origem, run ou forma, chave de destino) – ligados no fim
+
+    def botao(s, x, w, txt, destino_):
+        b = d.box(s, x, 0.24, w, 0.34, GOLD)
+        tf = b.text_frame; tf.text = txt
+        tf.margin_top = tf.margin_bottom = Inches(0)
+        p = tf.paragraphs[0]; p.alignment = PP_ALIGN.CENTER
+        f = p.runs[0].font; f.size = Pt(10); f.bold = True; f.color.rgb = NAVY
+        links.append((s, b, destino_))
+
+    def liga_celula(s, cel, destino_):
+        if cel.text_frame.paragraphs[0].runs:
+            links.append((s, cel.text_frame.paragraphs[0].runs[0], destino_))
+
     # resumo
     s = d.slide("Créditos sobre despesas", "Resumo por grupo – crédito de PIS/COFINS hoje (EFD) e de CBS/IBS na reforma",
-                "R$ milhões. Despesa e base de crédito de 2025 pela ECD e pela EFD; 2027 = CBS + IBS de teste; 2033 = regime pleno.")
+                "R$ milhões. Despesa e base de crédito de 2025 pela ECD e pela EFD; 2027 = CBS + IBS de teste; 2033 = regime pleno. Clique no grupo para abrir.")
     lin = [[TEXTOS[k]["titulo"], _mi(soma(folhas(k), "ecd")), _mi(soma(folhas(k), "base")), _mi(soma(folhas(k), "c25")), _mi(soma(folhas(k), 2027)),
             _mi(soma(folhas(k), 2033)), str(slide_de[k])] for k in chaves]
     tb_ = d.tabela(s, 0.6, 1.8, 12.1, 0.158 * (len(lin) + 1), ["Grupo de contas", "Despesa 2025 (ECD)", "Base de crédito 2025 (EFD)",
                                                                "Cred 2025 (PIS/COFINS)", "Cred 2027 (CBS + IBS)", "Cred 2033 (CBS + IBS)", "Slide"],
                    lin, [4.4, 1.45, 1.45, 1.4, 1.4, 1.4, 0.6], size=8)
-    for row in tb_.rows:
+    for r_, row in enumerate(tb_.rows):
         row.height = Inches(0.158)
         for c_ in row.cells:
             c_.margin_top = c_.margin_bottom = Inches(0.0)
-    # DRE montada, completa: despesa de cada ano (sem o crédito de hoje + crédito do ano) e a coluna de crédito
+        if r_:
+            liga_celula(s, row.cells[0], chaves[r_ - 1])
+    botao(s, 10.95, 1.8, "Ver a DRE ▸", ("_PAG", 0))
+    # DRE montada, completa
     cab = ["Reduzido", "Rubrica", "2025", "Cred 2025 PIS/COFINS"]
     for a in (2027, 2029, 2031, 2033):
         cab += [str(a), f"Cred {a} CBS/IBS"]
+    cod_ = lambda c: (c if len(c) <= 13 else c[:12] + "…") or " "      # célula vazia herdaria a fonte padrão (linha alta)
     for k_, pg in enumerate(pags, 1):
         s = d.slide("DRE com créditos", f"DRE com os créditos – 2025 (PIS/COFINS) e 2027 a 2033 (CBS/IBS) ({k_}/{len(pags)})",
-                    "R$ milhões. 2025 pela ECD e EFD; anos seguintes pela simulação (módulos 1 e 2).")
-        cod_ = lambda c: (c if len(c) <= 13 else c[:12] + "…") or " "      # célula vazia herdaria a fonte padrão (linha alta)
-        lin = [[cod_(r["cod"]), ("   " if r["folha"] else "") + r["rot"][:44]] + [x for a in (2025, 2027, 2029, 2031, 2033) for x in (_mi(r["val"][a]), _mi(r["cr"][a]))]
+                    "R$ milhões. 2025 pela ECD e EFD; anos seguintes pela simulação (módulos 1 e 2). Clique na rubrica para ver o detalhamento.")
+        obj[("_PAG", k_ - 1)] = s
+        lin = [[cod_(r["cod"]), r["rot"][:44]] + [x for a in (2025, 2027, 2029, 2031, 2033) for x in (_mi(r["val"][a]), _mi(r["cr"][a]))]
                for r in pg]
         tb_ = d.tabela(s, 0.6, 1.7, 12.1, 0.185 * (len(lin) + 1), cab, lin, [0.95, 3.05] + [0.81] * 10, size=7,
                        destaque=lambda i, pg=pg: not pg[i]["folha"])
-        from pptx.enum.text import PP_ALIGN
         for k_r, row in enumerate(tb_.rows):
             row.height = Inches(0.185)
             for k_c, c_ in enumerate(row.cells):
@@ -322,23 +380,44 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
                 if k_c in (0, 1) and k_r:
                     for p_ in c_.text_frame.paragraphs:
                         p_.alignment = PP_ALIGN.LEFT
-            for c_ in row.cells:
-                c_.margin_top = c_.margin_bottom = Inches(0.0)
+            if not k_r:
+                continue
+            r = pg[k_r - 1]; i = r.get("idx")
+            if r["folha"]:
+                row.cells[1].margin_left = Inches(0.25)
+            if i is None:
+                continue
+            if r["folha"] and ("R", i) in slide_de:
+                liga_celula(s, row.cells[1], ("R", i))
+            elif not r["folha"] and i in M["casado"]:
+                ks = {grupo.get(j) for j in M["filhos"].get(i, []) if grupo.get(j) in chaves}
+                if len(ks) == 1:
+                    liga_celula(s, row.cells[1], ks.pop())
+        if k_ > 1:
+            botao(s, 9.1, 1.75, "◂ Página anterior", ("_PAG", k_ - 2))
+        botao(s, 10.95, 1.8, "Resumo por grupo", "_RESUMO")
+    obj["_RESUMO"] = d.prs.slides[1]
+    # grupos e rubricas
+    comp = M.get("comp", pd.DataFrame())
     for k in chaves:
         t = TEXTOS[k]
         s = d.slide("Créditos sobre despesas", t["titulo"],
                     "Possibilidade de crédito hoje e na reforma e pontos de atenção na legislação. R$ milhões; base e crédito de 2025 pela EFD.")
-        ls = folhas(k)
-        mostra = [l for l in ls if max(abs(l["v"]["ecd"]), abs(l["v"]["base"]), abs(l["v"][2027])) >= 0.5e3][:13]
-        resto = [l for l in ls if l not in mostra]
-        lin = [[l["descr"][:30], _mi(l["v"]["ecd"]), _mi(l["v"]["base"]), _mi(l["v"]["c25"]), _mi(l["v"][2027]), _mi(l["v"][2033])] for l in mostra]
+        obj[k] = s
+        ids = idx_grupo(k); ls = [L[j] for j in ids]
+        mostra = [j for j in ids if max(abs(L[j]["v"]["ecd"]), abs(L[j]["v"]["base"]), abs(L[j]["v"][2027])) >= 0.5e3][:13]
+        resto = [L[j] for j in ids if j not in mostra]
+        lin = [[L[j]["descr"][:30], _mi(L[j]["v"]["ecd"]), _mi(L[j]["v"]["base"]), _mi(L[j]["v"]["c25"]), _mi(L[j]["v"][2027]), _mi(L[j]["v"][2033])]
+               for j in mostra]
         if resto:
             lin.append([f"Demais rubricas ({len(resto)})"] + [_mi(soma(resto, c)) for c in ("ecd", "base", "c25", 2027, 2033)])
         lin.append(["Total do grupo"] + [_mi(soma(ls, c)) for c in ("ecd", "base", "c25", 2027, 2033)])
         tb_ = d.tabela(s, 0.6, 1.8, 6.0, 0.27 * (len(lin) + 1), ["Rubrica", "ECD 2025", "Base EFD", "Cred 2025", "Cred 2027", "Cred 2033"], lin,
                        [2.1, 0.8, 0.8, 0.75, 0.75, 0.8], size=8, destaque=lambda i, n_=len(lin): i == n_ - 1)
-        for row in tb_.rows:
+        for r_, row in enumerate(tb_.rows):
             row.height = Inches(0.27)
+            if 0 < r_ <= len(mostra) and ("R", mostra[r_ - 1]) in slide_de:
+                liga_celula(s, row.cells[0], ("R", mostra[r_ - 1]))
         aten = list(t["atencao"])
         if k == "UTILIDADES" and M["meses_energia"]:
             aten.insert(0, "Na EFD, base de crédito de energia abaixo do padrão em " + ", ".join(f"{m[4:]}/{m[:4]}" for m in M["meses_energia"])
@@ -353,12 +432,129 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
             d.box(s, 6.8, y, 5.9, h_ - 0.08, cor)
             d.tb(s, 6.9, y + 0.04, 5.7, h_ - 0.16, [[(tit, {"bold": True, "color": NAVY, "size": 11})]] + [[("• " + x, {})] for x in itens], size=9)
             y += h_
+        pg0 = min((pag_de[i] for i in det[k] if i in pag_de), default=0)
+        botao(s, 9.1, 1.75, "◂ Voltar à DRE", ("_PAG", pg0))
+        botao(s, 10.95, 1.8, "Resumo por grupo", "_RESUMO")
         if k == LOCACAO:
-            _slide_locacao(d, M, [l for l in ls if l["v"]["aluguel"]])
+            s_l = _slide_locacao(d, M, [l for l in ls if l["v"]["aluguel"]])
+            botao(s_l, 9.1, 1.75, "◂ Voltar à DRE", ("_PAG", pg0))
+            botao(s_l, 10.95, 1.8, "Grupo ▸", k)
+            obj["_LOCACAO"] = s_l
+        for i in det[k]:
+            s_r = _slide_rubrica(d, M, i, na_dre[i], k, comp, slide_de)
+            obj[("R", i)] = s_r
+            botao(s_r, 9.1, 1.75, "◂ Voltar à DRE", ("_PAG", pag_de.get(i, 0)))
+            botao(s_r, 10.95, 1.8, "Grupo ▸", k)
     d.encerramento()
+    for x in links:
+        s, alvo, chave_ = x
+        if chave_ not in obj:
+            continue
+        if hasattr(alvo, "click_action"):
+            alvo.click_action.target_slide = obj[chave_]
+        else:
+            _link_run(alvo, s, obj[chave_])
     Path(destino).parent.mkdir(parents=True, exist_ok=True)
     d.prs.save(str(destino))
     return slide_de
+
+
+def _slide_rubrica(d, M, i, r, k, comp, slide_de):
+    """Detalhamento de uma rubrica: valores por ano, contas contábeis (ECD × EFD), o que tem dentro (lançamentos da ECD) e o crédito
+    hoje e na reforma (tratamento do módulo 2)."""
+    from pptx.util import Inches
+    from .apresentacao import LIGHT, NAVY
+    L = M["L"]; l = L[i]; v = l["v"]
+    cod = l["desp"] or l["rms"]
+    if l["desp"] and l["rms"]:
+        cod = f"{l['desp']} · {l['rms']}"
+    tit = (f"{cod} – " if cod else "") + l["descr"]
+    s = d.slide("Detalhamento da rubrica", tit[:64],
+                f"{TEXTOS[k]['titulo']}. R$ milhões; 2025 pela ECD e EFD, anos seguintes pela simulação (módulos 1 e 2).")
+    cab = ["Valores da rubrica", "2025", "Cred 2025 PIS/COFINS"]
+    for a in (2027, 2029, 2031, 2033):
+        cab += [str(a), f"Cred {a} CBS/IBS"]
+    lin = [["Despesa e crédito"] + [x for a in (2025, 2027, 2029, 2031, 2033) for x in (_mi(r["val"][a]), _mi(r["cr"][a]))]]
+    tb_ = d.tabela(s, 0.6, 1.8, 12.1, 0.5, cab, lin, [1.7] + [1.04] * 10, size=9)
+    tb_.rows[0].height = Inches(0.3); tb_.rows[1].height = Inches(0.22)
+    # contas contábeis
+    cl = M["cl"].drop_duplicates("conta").set_index("conta")
+    ef, origem = M["ef"], M["origem"]
+    nome_efd = M["efd"].drop_duplicates("cod_cta").set_index("cod_cta")["nome_cta"] if "nome_cta" in M["efd"] else {}
+    cts = sorted(l["contas"], key=lambda c: -abs(float(M["ecd"].get(c, 0.0)) if not isinstance(M["ecd"].get(c, 0.0), pd.Series) else 0.0))
+    linc = []
+    for c in cts[:7]:
+        e_ = M["ecd"].get(c, 0.0); e_ = float(e_.sum() if isinstance(e_, pd.Series) else e_)
+        b_ = float(ef.at[c, "base"]) if c in ef.index else 0.0
+        cr_ = float(ef.at[c, "cred"]) if c in ef.index else 0.0
+        ds = str(cl.at[c, "descricao"]) if c in cl.index else str(nome_efd.get(c, ""))
+        linc.append([c, ds[:26], _mi(e_), _mi(b_), _mi(cr_), str(origem.get(c, "") or "—")[:20]])
+    if len(cts) > 7:
+        linc.append([f"+ {len(cts) - 7} contas", "", "", "", "", ""])
+    d.tb(s, 0.6, 2.42, 6.4, 0.3, [[("Contas contábeis da rubrica", {"bold": True, "color": NAVY, "size": 11})]], size=11)
+    hc = 0.24
+    tc = d.tabela(s, 0.6, 2.72, 6.4, hc * (len(linc) + 1), ["Conta", "Descrição", "ECD 2025", "Base EFD", "Cred EFD", "Origem na EFD"], linc,
+                  [1.05, 1.9, 0.8, 0.8, 0.7, 1.15], size=8)
+    from pptx.enum.text import PP_ALIGN
+    for row in tc.rows:
+        row.height = Inches(hc)
+        for j_, c_ in enumerate(row.cells):
+            c_.margin_top = c_.margin_bottom = Inches(0.0)
+            if j_ in (1, 5):
+                c_.text_frame.paragraphs[0].alignment = PP_ALIGN.LEFT
+    # crédito hoje e na reforma
+    from .despesas import tratamentos
+    if "_trat_tab" not in M:
+        M["_trat_tab"] = tratamentos(M.get("cfg"))
+    tt = M["_trat_tab"]
+    trs = [t_ for t_ in dict.fromkeys(str(M["trat"].get(c, "")) for c in l["contas"]) if t_ and t_ in tt.index]
+    y = 2.72 + hc * (len(linc) + 1) + 0.15
+    ecd_ = v["ecd"]
+    p25 = f" ({abs(v['c25'] / v['base']):.2%} da base)".replace(".", ",") if v["base"] else ""
+    itens = []
+    if v["c25"]:
+        itens.append(("Hoje: ", f"crédito de PIS/COFINS na EFD de R$ {_mi(v['c25'])} mi sobre base de R$ {_mi(v['base'])} mi{p25}; "
+                                f"diferença base EFD × despesa ECD de R$ {_mi(v['base'] + ecd_)} mi."))
+    else:
+        itens.append(("Hoje: ", "sem crédito de PIS/COFINS na EFD para as contas da rubrica."))
+    pc = f" ({abs(v[2033] / ecd_):.1%} da despesa)".replace(".", ",") if ecd_ else ""
+    itens.append(("Na reforma: ", f"crédito de CBS/IBS de R$ {_mi(v[2027])} mi em 2027 (teste) e R$ {_mi(v[2033])} mi em 2033{pc}."))
+    for t_ in trs[:2]:
+        itens.append(("Tratamento: ", f"{tt.at[t_, 'descricao']} ({tt.at[t_, 'base_legal']})."))
+    if v["aluguel"]:
+        itens.append(("Locação: ", f"premissa de {M['frac']:.0%} em imóveis que já pertenceram à sociedade – ver slide {slide_de.get('_LOCACAO', '')}."))
+    d.box(s, 0.6, y, 6.4, 6.9 - y, LIGHT)
+    d.tb(s, 0.72, y + 0.06, 6.15, 6.8 - y, [[("Crédito hoje e na reforma", {"bold": True, "color": NAVY, "size": 11})]]
+         + [[(a, {"bold": True, "color": NAVY}), (b, {})] for a, b in itens], size=9)
+    # o que tem dentro
+    d.tb(s, 7.2, 2.42, 5.5, 0.3, [[("O que tem dentro – lançamentos da ECD 2025", {"bold": True, "color": NAVY, "size": 11})]], size=11)
+    cp = comp[comp["conta"].isin(l["contas"])] if len(comp) else pd.DataFrame()
+    if cp.empty:
+        d.tb(s, 7.2, 2.8, 5.5, 1.0, "Sem lançamentos de resultado na ECD para as contas da rubrica (crédito em conta patrimonial ou ECD não "
+                                    "importada em Complementos).", size=9)
+        return s
+    g = cp.groupby("chave", as_index=False).agg(valor=("valor", "sum"), n=("n", "sum"))
+    g["valor"] = -g["valor"]                                                   # sinal da DRE (despesa negativa)
+    tot = float(g["valor"].sum())
+    g = g.assign(a=g["valor"].abs()).sort_values("a", ascending=False)
+    top = g[g["chave"] != "(demais lançamentos)"].head(12)
+    dem = g[~g.index.isin(top.index)]
+    pct = lambda x: f"{x / tot:.0%}" if tot else ""
+    lin = [[str(x.chave)[:46], _mil(x.valor), pct(x.valor), f"{int(x.n):,}".replace(",", ".")] for x in top.itertuples()]
+    if len(dem):
+        lin.append([f"Demais ({len(dem)} históricos)", _mil(dem["valor"].sum()), pct(dem["valor"].sum()), f"{int(dem['n'].sum()):,}".replace(",", ".")])
+    lin.append(["Total dos lançamentos", _mil(tot), "100%" if tot else "", f"{int(g['n'].sum()):,}".replace(",", ".")])
+    hr = 0.235
+    tr = d.tabela(s, 7.2, 2.72, 5.5, hr * (len(lin) + 1), ["Fornecedor / histórico", "R$ mil", "%", "Lanç."], lin, [3.65, 0.8, 0.5, 0.55], size=8,
+                  destaque=lambda i_, n_=len(lin): i_ == n_ - 1)
+    for row in tr.rows:
+        row.height = Inches(hr)
+        for c_ in row.cells:
+            c_.margin_top = c_.margin_bottom = Inches(0.0)
+    d.tb(s, 7.2, 2.78 + hr * (len(lin) + 1), 5.5, 0.4,
+         "Histórico resumido do lançamento: jan–mar (RMS) traz o fornecedor; abr–dez (Consinco) traz a natureza do gasto. Sem os lançamentos de "
+         "encerramento do exercício.", size=7, italic=True)
+    return s
 
 
 def _slide_locacao(d, M, ls):
@@ -392,6 +588,7 @@ def _slide_locacao(d, M, ls):
          ("a LC 214/2025 dá crédito ao locatário (locação com redução de 70% – art. 261) e não reproduz expressamente essa vedação. Ainda não se "
           "sabe se haverá restrição equivalente: a simulação considera o crédito integral e as colunas “com restrição” e “variação” mostram o "
           f"efeito se {f_} do aluguel deixar de gerar crédito.", {})]], size=11)
+    return s
 
 
 # ---------------------------------------------------------------------------------------------------------------- Excel
@@ -479,7 +676,8 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
             ws.write(r, CJ["Contas contábeis"], ", ".join(l["contas"]), F["com"])
             ws.write(r, CJ["Origem do crédito na EFD"], ", ".join(sorted({M["origem"].get(c_) for c_ in l["contas"] if M["origem"].get(c_)})), F["com"])
             k = M["grupo"].get(i, "OUTRAS")
-            ref = f"Ver slide {slide_de.get(k, '')} – {TEXTOS[k]['titulo']}"
+            ref = (f"Ver slide {slide_de[('R', i)]} (detalhamento da rubrica) e {slide_de.get(k, '')} – {TEXTOS[k]['titulo']}" if ('R', i) in slide_de
+                   else f"Ver slide {slide_de.get(k, '')} – {TEXTOS[k]['titulo']}")
             if l["v"]["aluguel"]:
                 ref += f"; premissa de locação: slide {slide_de.get('_LOCACAO', '')}"
             ws.write(r, CJ["Comentários (slide do grupo)"], ref + (f" ({arquivo_pptx})" if arquivo_pptx else ""), F["com"])
