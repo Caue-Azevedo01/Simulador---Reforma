@@ -423,8 +423,32 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
     for j, c in enumerate(cab):
         ws.write(H0, j, c, F["hd2"] if 13 <= j < 13 + 3 * len(ANOS_PLENOS) else F["hd"])
     ws.set_row(H0, 45)
-    # posição de cada linha (rubricas de locação ganham 1 linha de memória)
-    lx, x = {}, H0 + 1
+    # topo da DRE gerencial (Vendas Brutas → Margem Comercial): valores da simulação por ano (receita, impostos e CMV mudam com a reforma)
+    topo = M["topo"]
+    x = H0 + 1
+    for t in topo:
+        fn, ft = (F["rs"], None) if t["folha"] else (F["rsb"], F["txb"])
+        ws.write(x, 0, t["cod"] or "", F["cod"] if t["folha"] else F["codb"])
+        for j in (1, 2, 3, 5, CJ["Base de crédito EFD 2025"], CJ["Diferença (base EFD − despesa ECD)"]):
+            ws.write_blank(x, j, None, fn)
+        ws.write(x, 4, ("    " if t["folha"] else "") + t["rot"], ft)
+        ws.write_number(x, CJ["Saldo ECD 2025"], t["val"][2025], fn)
+        ws.write_number(x, CJ["Cred 2025 (PIS/COFINS – EFD)"], t["cr"][2025], fn)
+        ws.write_formula(x, CJ["2025 Ex. Cred"], f"={rc_(x, CJ['Saldo ECD 2025'])}-{rc_(x, CJ['Cred 2025 (PIS/COFINS – EFD)'])}", fn,
+                         t["val"][2025] - t["cr"][2025])
+        ws.write_number(x, CJ["Cred 2027 (CBS + IBS)"], t["cr"][2027], fn)
+        ws.write_number(x, CJ["2027 + Cred"], t["val"][2027], fn)
+        for a in ANOS_PLENOS:
+            ws.write_number(x, CJ[f"Cred CBS {a}"], t["cr"][a] * cbs_frac[a], fn)
+            ws.write_number(x, CJ[f"Cred IBS {a}"], t["cr"][a] * (1 - cbs_frac[a]), fn)
+            ws.write_number(x, CJ[f"{a} + Cred"], t["val"][a], fn)
+        ws.write(x, CJ["Comentários (slide do grupo)"], "Topo da DRE gerencial: 2025 pela ECD (contas da DRE gerencial) e anos seguintes pela simulação "
+                 "(módulo 1: receita, tributos sobre vendas, CMV e crédito das compras de mercadorias)", F["com"])
+        if t["rot"] == "Margem Comercial":
+            x_mc = x
+        x += 1
+    # posição de cada linha do modelo (rubricas de locação ganham 1 linha de memória)
+    lx = {}
     for i, l in enumerate(L):
         lx[i] = x; x += 1
         if l["folha"] and l["v"]["aluguel"]:
@@ -459,16 +483,20 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
             if l["v"]["aluguel"]:
                 ref += f"; premissa de locação: slide {slide_de.get('_LOCACAO', '')}"
             ws.write(r, CJ["Comentários (slide do grupo)"], ref + (f" ({arquivo_pptx})" if arquivo_pptx else ""), F["com"])
-        else:
+        else:                                           # subtotal: soma das folhas; total sem subtotal casado (Lucro Bruto, EBITDA, Lucro) + Margem Comercial
             fs = [lx[j] for j in filhos.get(i, [])]
-            for col in num_cols:
+            for col in num_cols + ["2025 Ex. Cred", "2027 + Cred"] + [f"{a} + Cred" for a in ANOS_PLENOS]:
                 j = CJ[col]
                 f_ = "=" + "+".join(rc_(rr, j) for rr in fs) if fs else "=0"
-                ws.write_formula(r, j, f_ if len(f_) < 8000 else f"=SUM({rc_(min(fs), j)}:{rc_(max(fs), j)})", fn)
-        ws.write_formula(r, CJ["2025 Ex. Cred"], f"={c('Saldo ECD 2025')}-{c('Cred 2025 (PIS/COFINS – EFD)')}", fn)
-        ws.write_formula(r, CJ["2027 + Cred"], f"={c('2025 Ex. Cred')}+{c('Cred 2027 (CBS + IBS)')}", fn)
-        for a in ANOS_PLENOS:
-            ws.write_formula(r, CJ[f"{a} + Cred"], f"={c('2025 Ex. Cred')}+{c(f'Cred CBS {a}')}+{c(f'Cred IBS {a}')}", fn)
+                f_ = f_ if len(f_) < 8000 else f"=SUM({rc_(min(fs), j)}:{rc_(max(fs), j)})"
+                if i not in M["casado"] and col not in ("Base de crédito EFD 2025", "Diferença (base EFD − despesa ECD)"):
+                    f_ += f"+{rc_(x_mc, j)}"
+                ws.write_formula(r, j, f_, fn)
+        if folha:
+            ws.write_formula(r, CJ["2025 Ex. Cred"], f"={c('Saldo ECD 2025')}-{c('Cred 2025 (PIS/COFINS – EFD)')}", fn)
+            ws.write_formula(r, CJ["2027 + Cred"], f"={c('2025 Ex. Cred')}+{c('Cred 2027 (CBS + IBS)')}", fn)
+            for a in ANOS_PLENOS:
+                ws.write_formula(r, CJ[f"{a} + Cred"], f"={c('2025 Ex. Cred')}+{c(f'Cred CBS {a}')}+{c(f'Cred IBS {a}')}", fn)
         if folha and l["v"]["aluguel"]:                 # memória da premissa de locação (não entra nos totais)
             v = l["v"]; rm = r + 1
             ws.write(rm, 4, f"        dos quais {frac:.0%} em imóveis que já pertenceram à sociedade (premissa – não somado)", F["memot"])
