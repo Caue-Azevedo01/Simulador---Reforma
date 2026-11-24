@@ -46,7 +46,8 @@ TEXTOS = {
                  "coletiva (alíneas 'f' e 'g').",
                  "Plano de saúde: a empresa não vai apropriar o crédito na reforma (não está na convenção coletiva) – o IBS/CBS do plano "
                  "fica no custo (LC 214/2025, art. 57, §3º, IV, 'f').",
-                 "Uniformes e EPI: crédito integral; transporte coletivo (vale-transporte) é isento – não há o que creditar (LC 214/2025, art. 57, §3º)."],
+                 "Uniformes e EPI: crédito integral; transporte público coletivo (vale-transporte) tem redução de 100% das alíquotas – não há IBS/CBS a "
+                 "creditar (LC 214/2025, art. 57, §3º). Hoje o transporte municipal já tem PIS/COFINS zero (Lei 12.860/2013)."],
         atencao=["Crédito do vale-refeição/alimentação: pelo IBS/CBS informado pela emissora (regime de serviços financeiros) – depende de regulamento.",
                  "Plano de saúde: se for incluído na convenção, o crédito é proporcional à parte paga pela empresa (art. 238).",
                  "Eventos sociais e acidentes de clientes: uso pessoal ou sem aquisição tributada – sem crédito."]),
@@ -67,8 +68,9 @@ TEXTOS = {
     "OCUPACAO": dict(
         titulo="Despesas de ocupação (aluguel, condomínio e IPTU)",
         hoje=["Aluguel de imóvel pago a pessoa jurídica gera crédito de PIS/COFINS (Lei 10.833, art. 3º, IV).",
-              "Vedação: aluguel de imóvel que já pertenceu à própria empresa ou a pessoa ligada (Lei 10.865/2004, art. 31, §3º). Premissa: "
-              "parte dos imóveis locados já pertenceu à sociedade (ver o slide da premissa de locação).",
+              "Vedação: aluguel de imóvel que já integrou o patrimônio do próprio Cliente (Lei 10.865/2004, art. 31, §3º) – imóvel de sócio ou "
+              "de outra empresa do grupo que nunca foi do Cliente não entra na vedação. Premissa: parte dos imóveis locados já pertenceu ao "
+              "Cliente (ver o slide da premissa de locação).",
               "IPTU e taxas: a EFD credita (F100) – base legal frágil (tributo não é aluguel) (Lei 10.833/2003, art. 3º, IV)."],
         reforma=["Locação de imóvel com redução de 70% da alíquota (LC 214, art. 261, parágrafo único) e crédito ao locatário contribuinte.",
                  "Locador pessoa física só é contribuinte acima dos limites do art. 251 (receita de locação e número de imóveis): abaixo disso, sem crédito.",
@@ -82,7 +84,8 @@ TEXTOS = {
         hoje=["Energia elétrica consumida nos estabelecimentos gera crédito de PIS/COFINS (Lei 10.833, art. 3º, III).",
               "Mercado livre (comercializadora desde out/2024): a energia vem por NF-e da comercializadora e a TUSD pela fatura da distribuidora – "
               "as duas dão crédito de 9,25%; hoje só a fatura da distribuidora está na EFD (C500) (Lei 10.833/2003, art. 3º, III).",
-              "Água e esgoto: a EFD credita (F100, nat. 13); óleo diesel do gerador: creditado como energia térmica (nat. 04) (Lei 10.833/2003, art. 3º, II e III)."],
+              "Água e esgoto: a EFD credita (F100, nat. 13); óleo diesel do gerador: creditado como energia térmica (nat. 04) – base frágil: o art. 3º, III, trata da energia consumida, "
+              "não do combustível que a gera (risco de glosa) (Lei 10.833/2003, art. 3º, II e III)."],
         reforma=["Energia, água, gás e telecomunicações: crédito integral de IBS/CBS (art. 47) e fim do ICMS embutido (ICMS-energia e comunicação).",
                  "Combustíveis e GLP no monofásico ad rem: CBS em R$ por litro/kg (diesel R$ 0,3515/l – Portaria MF 3.074/2026) e crédito para uso na atividade (art. 180).",
                  "Cativo ou mercado livre: mesmo direito ao crédito integral de CBS/IBS (energia e TUSD); o ganho vem do fim do ICMS sobre a energia (LC 214/2025, art. 47)."],
@@ -92,8 +95,9 @@ TEXTOS = {
                  "Ressarcimentos de energia e água recebidos de terceiros (lojistas) reduzem o custo – avaliar se há débito na refaturação."]),
     "MANUTENCAO": dict(
         titulo="Manutenção preventiva e corretiva",
-        hoje=["Crédito de PIS/COFINS sobre manutenção só como insumo (Lei 10.833, art. 3º, II) – para o comércio, restrito a máquinas e equipamentos "
-              "ligados à atividade (frio alimentar, produção). A EFD credita parte (F100, nat. 02 e 03).",
+        hoje=["Crédito de PIS/COFINS sobre manutenção só como insumo, e insumo só existe na produção de bens ou na prestação de serviços (Lei 10.833, "
+              "art. 3º, II); na revenda, a RFB (Parecer Normativo Cosit 5/2018) e a maioria do CARF negam – no supermercado, defensável só na produção "
+              "própria (padaria, açougue, rotisseria). A EFD credita parte (F100, nat. 02 e 03): risco de glosa (5 anos).",
               "Locação de máquinas e equipamentos de PJ gera crédito (art. 3º, IV); manutenção predial, em regra, não."],
         reforma=["Crédito amplo: serviços e materiais de manutenção, inclusive predial e de ar-condicionado, geram crédito integral de IBS/CBS (art. 47).",
                  "Manutenção de veículo de uso pessoal: sem crédito (art. 57)."],
@@ -124,15 +128,17 @@ TEXTOS = {
         titulo="Segurança alimentar e material de consumo",
         hoje=["Material operacional (bandejas, caixas, gaiolas, pallets) e de limpeza: crédito de PIS/COFINS só como insumo – a EFD credita parte "
               "(F100, nat. 02) (Lei 10.833/2003, art. 3º, II).",
-              "Coleta de lixo e controle de pragas: gastos exigidos pela vigilância sanitária – insumo por imposição legal (STJ, Tema 779); a EFD "
-              "credita a coleta (nat. 13)."],
+              "Coleta de lixo e controle de pragas: exigidos pela vigilância sanitária, mas o insumo por imposição legal (STJ, Tema 779) vale para a "
+              "produção de bens e a prestação de serviços – na revenda a RFB nega (Parecer Normativo Cosit 5/2018); defensável só na produção "
+              "própria. A EFD credita a coleta (nat. 13): risco de glosa (5 anos)."],
         reforma=["Crédito integral de IBS/CBS sobre materiais e serviços (art. 47).",
                  "Produtos de limpeza com redução de 60% (Anexo VIII) geram crédito menor – a alíquota do fornecedor define o crédito (LC 214/2025, Anexo VIII)."],
         atencao=["Coleta de lixo por órgão público (taxa) não gera crédito; por empresa privada, sim.",
                  "Material de cozinha de refeitório próprio: crédito pela alimentação no estabelecimento (art. 57, §3º, IV)."]),
     "PERDAS": dict(
         titulo="Prevenção de perdas",
-        hoje=["Segurança, vigilância e inventário terceirizados: crédito de PIS/COFINS só como insumo – para o comércio o CARF costuma negar (Lei 10.833/2003, art. 3º, II; STJ, Tema 779)."],
+        hoje=["Segurança, vigilância e inventário terceirizados: crédito de PIS/COFINS só como insumo, que não existe na revenda (Lei 10.833/2003, "
+              "art. 3º, II; Parecer Normativo Cosit 5/2018) – o CARF nega no comércio."],
         reforma=["Crédito integral de IBS/CBS sobre os serviços de segurança, vigilância e inventário (art. 47)."],
         atencao=["Vigilância e segurança: cessão de mão de obra – conferir a retenção e o destaque do IBS/CBS na nota.",
                  "Caixas, gaiolas e pallets: bens de uso na atividade, com crédito integral."]),
@@ -153,7 +159,7 @@ TEXTOS = {
                  "Profissões intelectuais (auditoria, contabilidade, engenharia, consultoria econômica) podem ter redução de 30% (art. 127): "
                  "muda só o valor do crédito, não o resultado."],
         atencao=["Fornecedor do Simples: crédito limitado ao IBS/CBS informado (art. 47, §9º) – mapear os prestadores.",
-                 "Serviços de partes relacionadas: valor de mercado (art. 12, §2º) e documentação do serviço prestado."]),
+                 "Serviços de partes relacionadas: valor de mercado como base (LC 214/2025, art. 12, §4º – conferir) e documentação do serviço prestado."]),
     "LEGAIS": dict(
         titulo="Despesas legais (impostos, taxas e contribuições)",
         hoje=["Impostos e taxas não são aquisição: sem crédito – mas a EFD de 2025 credita PIS/COFINS sobre impostos e taxas municipais "
@@ -167,7 +173,8 @@ TEXTOS = {
         titulo="Despesas com viagens",
         hoje=["Hospedagem, refeições, passagens, condução, pedágios e diárias: sem crédito de PIS/COFINS (Lei 10.833/2003, art. 3º).",
               "Combustível e aluguel de veículos: sem crédito no comércio (combustível monofásico) (Lei 10.833/2003, art. 3º e Lei 10.865/2004 (monofásico))."],
-        reforma=["Hotelaria e bares/restaurantes: redução de 40% e crédito vedado ao adquirente (arts. 275–277) – o IBS/CBS vira custo (LC 214/2025).",
+        reforma=["Bares e restaurantes: redução de 40% e crédito vedado ao adquirente (LC 214/2025, arts. 275 e 276) – o IBS/CBS vira custo. Hotelaria: "
+                 "redução de 40%; a vedação do crédito ao adquirente está sendo tratada igual (premissa conservadora – a confirmar no art. 277 e seguintes).",
                  "Aluguel de veículos: crédito integral (locação de bem móvel); combustível: CBS ad rem com crédito para uso na atividade (LC 214/2025, arts. 47 e 172 a 180).",
                  "Diárias pagas ao empregado: fora do campo (sem fornecimento) (LC 214/2025, art. 4º)."],
         atencao=["Passagens aéreas e transporte de passageiros: regime e crédito por modal ainda a confirmar no regulamento.",
@@ -203,7 +210,8 @@ TEXTOS = {
     "LOGISTICA": dict(
         titulo="Despesas com logística",
         hoje=["Frete na venda gera crédito (Lei 10.833, art. 3º, IX); frete na compra de mercadoria integra o custo e gera crédito junto com ela.",
-              "Fretes de transportador do Simples: crédito presumido de 75% (Lei 10.833, art. 3º, §§19–20) – separar optantes e não optantes.",
+              "Frete pago a pessoa jurídica (inclusive do Simples): crédito normal de 9,25%; frete pago a transportador autônomo pessoa física: sem "
+              "crédito. O crédito presumido de 75% (Lei 10.833, art. 3º, §§19–20) é só da empresa de transporte que subcontrata – não se aplica ao Cliente.",
               "Frete entre estabelecimentos da empresa (transferência): o STJ e o CARF divergem – risco (Lei 10.833/2003, art. 3º, IX)."],
         reforma=["Transporte de cargas: crédito integral de IBS/CBS (art. 47), inclusive entre estabelecimentos.",
                  "Transportador autônomo (pessoa física) ou do Simples: crédito presumido ou limitado – a confirmar no regulamento (LC 214/2025, art. 47, §9º)."],
@@ -238,8 +246,9 @@ TEXTOS = {
         titulo="Despesas de holding (G&A)",
         hoje=["Holding cobra por nota de débito \"conforme contrato de rateio\" (ex.: ND nº 00031, jun/2026, R$ 1,33 mi): pessoal, assessoria e "
               "consultoria, honorários advocatícios, aluguel e tecnologia – sem crédito de PIS/COFINS (Lei 10.833/2003, art. 3º)."],
-        reforma=["Premissa do estudo: nota de débito não é documento fiscal – sem IBS/CBS e sem crédito (LC 214, art. 47; parecer BMS de "
-                 "compartilhamento de custos).",
+        reforma=["Premissa do estudo: rateio por nota de débito sem IBS/CBS e sem crédito (parecer BMS de compartilhamento de custos). Atenção: a "
+                 "incidência depende da operação onerosa (LC 214/2025, art. 4º), não do documento – se a Holding presta serviço centralizado (pessoal, "
+                 "jurídico, TI) e cobra por rateio, há risco de fornecimento tributado: efeito neutro no Cliente (crédito) e contingência na Holding.",
                  "Se a holding passar a faturar serviço próprio (assessoria, consultoria, gestão) com nota fiscal, há débito na holding e crédito "
                  "no Cliente; reembolso por conta e ordem só fica fora da base com a nota original em nome do Cliente (art. 12, §2º, IV)."],
         atencao=["Requisitar o contrato de rateio, os critérios por rubrica, as faturas originais e os comprovantes de pagamento (parecer).",

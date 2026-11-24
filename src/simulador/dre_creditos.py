@@ -108,6 +108,8 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
             base = next((k for k in range(i) if "|" in l["descr"] and L[k]["descr"].strip().lower() == l["descr"].split("|")[0].strip().lower()), None)
             # "EBITDA | ex-IFRS16" = o EBITDA de cima (as linhas de IFRS 16 já estão fora); senão, as folhas acima
             filhos_de[i] = list(filhos_de[base]) if base is not None and base in filhos_de else [j for j in range(i) if L[j]["folha"]]
+            if "IFRS" in normaliza(l["descr"]):           # "ex-IFRS16": sem o estorno do aluguel, a amortização do direito de uso e os juros
+                filhos_de[i] = [j for j in filhos_de[i] if not _ifrs16(L[j]["descr"])]
     for j, l in enumerate(L):
         if l["sint"]:
             for fs in filhos_de.values():
@@ -226,7 +228,12 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     cod_conta.update({c: r_ for r_, c in red_cons.items()})
     topo = _topo(R, cl, cod_conta)
     from .despesas import classes_locacao
-    calc_loc = calc[calc["tratamento"].astype(str).str.startswith("loc_")]
+    calc_loc = calc[calc["tratamento"].astype(str).str.startswith("loc_")].copy()
+    calc_loc["efeito_m2"] = calc_loc["efeito_A"]                        # cálculo do módulo 2 (locador presumido tira só 3,65%)
+    if int(cfg.gerais_num("dre_regra_credito_efd", 1)) and len(calc_loc):
+        rl_ = _regra_efd_linhas(calc, ef)
+        calc_loc["cred_ibs_cbs"] = rl_.loc[calc_loc.index, "cred"]
+        calc_loc["efeito_A"] = rl_.loc[calc_loc.index, "efeito"]
     from .config import _csv as _csv_
     obs = _csv_("observacoes_rubricas.csv", cfg.pasta) if (cfg.pasta / "observacoes_rubricas.csv").exists() else pd.DataFrame(columns=["chave", "observacao"])
     obs = sorted(((normaliza(k), t) for k, t in zip(obs["chave"], obs["observacao"])), key=lambda x: -len(x[0]))
@@ -242,12 +249,41 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     pr_loc = _csv("locacao_partes_relacionadas.csv", cfg.pasta) if (cfg.pasta / "locacao_partes_relacionadas.csv").exists() else pd.DataFrame()
     if len(pr_loc):
         pr_loc["proporcao_12m"] = _num(pr_loc["proporcao_12m"])
-    return dict(L=L, filhos=filhos_de, grupo=grupo, frac=frac, calc_loc=calc_loc, calc_dep=calc_dep, obs=obs, trat_tab=_trat_tab(cfg), ajustes=ajustes,
+    M = dict(L=L, filhos=filhos_de, grupo=grupo, frac=frac, calc_loc=calc_loc, calc_dep=calc_dep, obs=obs, trat_tab=_trat_tab(cfg), ajustes=ajustes,
                 revisar=set(cl.loc[cl["revisar"].astype(bool), "conta"]) if "revisar" in cl.columns else set(), calc_comb=calc_comb, comb=comb,
                 ibs_anos={a: float(par.at[a, "ibs"]) for a in par.index}, ibs_comb_fator=cfg.gerais_num("ibs_combustivel_fator", 1.0),
                 aliq33=(float(par.at[2033, "cbs"]), float(par.at[2033, "ibs"])), ef_reg=ef_reg, pres_tot=pres_tot, renov=renov, classes_loc=classes_locacao(cfg), pr_loc=pr_loc, cbs_frac=cbs_frac, efd=efd, ef=ef, origem=origem, ecd=ecd, cl=cl,
                 meses_energia=meses_en, energia_mes=en, trat=trat, casado=casado, topo=topo, cod_conta=cod_conta,
                 nome_efd=nome_efd)
+    _ajusta_ir(M, cfg)
+    return M
+
+
+def _ifrs16(descr: str) -> bool:
+    n = normaliza(descr)
+    return "IFRS" in n or n == "DIREITO DE USO"
+
+
+def _ajusta_ir(M: dict, cfg: Configuracao) -> None:
+    """IR/CSLL dos anos simulados = IR/CSLL de 2025 + alíquota marginal (34%: IRPJ 25% e CSLL 9%) × variação do lucro antes dos impostos
+    (estimativa: sem prejuízo fiscal, incentivos ou JCP adicional). JCP e diferidos ficam no valor de 2025. Parâmetros recalcular_ir_csll e
+    aliquota_ir_csll_marginal."""
+    if not int(cfg.gerais_num("recalcular_ir_csll", 1)):
+        return
+    aliq = cfg.gerais_num("aliquota_ir_csll_marginal", 0.34)
+    lair = next((x for x in _linhas_dre(M) if normaliza(x["rot"]).startswith("LUCRO LIQUIDO ANTES")), None)
+    if lair is None:
+        return
+    parte = {"IMPOSTO DE RENDA": 0.25 / 0.34, "CONTRIBUICAO SOCIAL": 0.09 / 0.34}
+    for l in M["L"]:
+        n = normaliza(l["descr"])
+        if not l["folha"] or n not in parte:
+            continue
+        for a in [2027] + ANOS_PLENOS:
+            adj = -aliq * parte[n] * (lair["val"][a] - lair["val"][ANOS_DRE[0]])
+            for v in [l["v"]] + ([l["vc"][l["contas"][0]]] if l["contas"] and l["contas"][0] in l["vc"] else []):
+                v["liq"][a] += adj
+                v["dec"][a]["ir_csll"] += adj
 
 
 ANOS_DRE = [2025, 2027] + ANOS_PLENOS
@@ -262,10 +298,17 @@ DEC = {"pc_preco": "PIS/COFINS embutido que sai do preço do fornecedor",
        "deb_rec": "Débito de CBS/IBS na receita (preço mantido)",
        "trib_rec": "PIS/COFINS/ISS de hoje na receita que sai",
        "icms_nr": "ICMS não recuperável que some",
-       "presumido": "Crédito presumido de CBS (bens antigos)"}
+       "presumido": "Crédito presumido de CBS (bens antigos)",
+       "ir_csll": "IR/CSLL sobre a variação do lucro (34%)"}
 
 
 def _regra_efd(calc: pd.DataFrame, ef: pd.DataFrame) -> pd.DataFrame:
+    """Regra por conta e ano (soma das linhas de _regra_efd_linhas)."""
+    o = _regra_efd_linhas(calc, ef)
+    return o.groupby(["conta", "ano"])[["liq", "red", "red_ii", "cred"] + list(DEC)].sum()
+
+
+def _regra_efd_linhas(calc: pd.DataFrame, ef: pd.DataFrame) -> pd.DataFrame:
     """Custo das despesas pela regra da DRE com créditos, índice (conta, ano):
     - parte da conta com crédito de PIS/COFINS na EFD (base − crédito, limitada ao saldo): o saldo da ECD já está líquido – valor mantido;
     - parte sem crédito (saldo bruto): sai o PIS/COFINS embutido pelo fornecedor (pc_embutido: 9,25%, 3,65% ou 4,65%) a partir de 2027;
@@ -299,7 +342,8 @@ def _regra_efd(calc: pd.DataFrame, ef: pd.DataFrame) -> pd.DataFrame:
     o["ibs_cbs"] = -cob * fr
     o["cred_ibs_cbs"] = cr * fr
     o["estorno"] = -x["estorno"]
-    return o.groupby(["conta", "ano"])[["liq", "red", "red_ii", "cred"] + list(DEC)].sum()
+    o["efeito"] = o["liq"] - x["valor"]
+    return o
 
 
 def _decompor_calc(calc: pd.DataFrame) -> pd.DataFrame:
@@ -323,6 +367,7 @@ def _decompor_calc(calc: pd.DataFrame) -> pd.DataFrame:
     o["trib_rec"] = z(rec, R * pce - x["base_A"] * pce * pcv + R * ii - x["base_A"] * ii * f)
     o["icms_nr"] = z(icm, x["valor"] * f - x["valor"])
     o["presumido"] = 0.0
+    o["ir_csll"] = 0.0
     return o.groupby(["conta", "ano"])[list(DEC)].sum()
 
 
@@ -1060,6 +1105,7 @@ def _slide_locacao(d, M, ls):
                     "Efeito no resultado 2027", "Efeito no resultado 2033"], lin, [3.7, 1.0, 1.2, 1.25, 1.2, 1.2, 1.3, 1.25], size=9,
                    destaque=lambda i: i == len(lin) - 1, cores=lambda i, j: RED if j >= 6 and lin[i][j].startswith("-") else None)
     c25 = sum(l["v"]["c25"] for l in ls)
+    ef_m2 = float(cl_.loc[cl_["ano"] == 2027, "efeito_m2"].sum()) if len(cl_) and "efeito_m2" in cl_ else 0.0
     it = cl_[cl_["tratamento"] == "loc_pr_integrou"] if len(cl_) else cl_
     r27 = float(it.loc[it["ano"] == 2027, "cred_ibs_cbs"].sum()) if len(it) else 0.0
     r33 = float(it.loc[it["ano"] == 2033, "cred_ibs_cbs"].sum()) if len(it) else 0.0
@@ -1093,10 +1139,14 @@ def _slide_locacao(d, M, ls):
          (f"a EFD de 2025 mostra crédito de R$ {_mi(c25)} mil sobre a base cheia do aluguel. Sobre os imóveis que já foram da empresa o crédito é "
           f"vedado (Lei 10.865/2004, art. 31, §3º): cerca de R$ {_mi(c25 * frac)} mil por ano expostos (contingência de até 5 anos). "
           "O cálculo oficial segue a EFD (crédito tomado); o cenário legal (sem esse crédito) está calculado à parte.", {})],
-        [("Por que a despesa de aluguel sobe: ", {"bold": True, "color": NAVY}),
-         ("a ECD de 2025 já vem líquida do crédito de PIS/COFINS de 9,25% (lançado em PIS/COFINS a recuperar). Na reforma esse crédito acaba e "
-          "o locador no lucro presumido só tira do preço os 3,65% que embute; o CBS/IBS vem por fora e volta como crédito. Por isso a despesa "
-          f"sobe ~6,2%: R$ {_mi(-tot[4])} mil por ano a partir de 2027.", {})],
+        [("Regra da DRE: ", {"bold": True, "color": NAVY}),
+         (f"a parte do aluguel com crédito de PIS/COFINS na EFD já está líquida na ECD e mantém o valor; a parte sem crédito perde o PIS/COFINS "
+          f"embutido pelo locador; o CBS/IBS vem por fora e volta como crédito. Efeito no resultado: R$ {_mi(tot[4])} mil em 2027 e "
+          f"R$ {_mi(tot[5])} mil em 2033.", {})],
+        [("Risco não refletido na DRE: ", {"bold": True, "color": RED}),
+         (f"os locadores do grupo estão no lucro presumido e embutem só 3,65% de PIS/COFINS. Se tirarem do preço só esses 3,65%, o Cliente "
+          f"perde o crédito de 9,25% sem compensação e o aluguel sobe ~6,2%: R$ {_mi(-ef_m2)} mil por ano a partir de 2027 – negociar o "
+          "preço líquido nos contratos.", {})],
         [("Na reforma (CBS/IBS): ", {"bold": True, "color": NAVY}),
          ("crédito ao locatário com redução de 70% (LC 214/2025, art. 261); a LC 214 não repete a vedação. Imune, isenta e Simples: sem crédito "
           f"(custo sobe ~10,2%). Se vier restrição equivalente, perde-se o CBS/IBS dos imóveis que já foram da empresa: R$ {_mi(r27)} mil em 2027 e "
