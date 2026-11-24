@@ -230,20 +230,27 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     from .despesas import classes_locacao
     calc_loc = calc[calc["tratamento"].astype(str).str.startswith("loc_")].copy()
     calc_loc["efeito_m2"] = calc_loc["efeito_A"]                        # cálculo do módulo 2 (locador presumido tira só 3,65%)
-    if int(cfg.gerais_num("dre_regra_credito_efd", 1)) and len(calc_loc):
-        rl_ = _regra_efd_linhas(calc, ef)
-        calc_loc["cred_ibs_cbs"] = rl_.loc[calc_loc.index, "cred"]
-        calc_loc["efeito_A"] = rl_.loc[calc_loc.index, "efeito"]
+    regra_ = int(cfg.gerais_num("dre_regra_credito_efd", 1))
+    rl_ = _regra_efd_linhas(calc, ef) if regra_ else None
+
+    def pela_regra(sub):
+        """Slides de detalhe (locação, combustíveis, depreciação) com os mesmos números da DRE: crédito e efeito pela regra da EFD."""
+        sub = sub.copy()
+        if rl_ is not None and len(sub):
+            sub["cred_ibs_cbs"] = rl_.loc[sub.index, "cred"]
+            sub["efeito_A"] = rl_.loc[sub.index, "efeito"]
+        return sub
+    calc_loc = pela_regra(calc_loc)
     from .config import _csv as _csv_
     obs = _csv_("observacoes_rubricas.csv", cfg.pasta) if (cfg.pasta / "observacoes_rubricas.csv").exists() else pd.DataFrame(columns=["chave", "observacao"])
     obs = sorted(((normaliza(k), t) for k, t in zip(obs["chave"], obs["observacao"])), key=lambda x: -len(x[0]))
     from .despesas import tratamentos as _trat_tab
     ajustes = efd_contribuicoes.ler_ajustes(pasta)
     from .dre_consolidada import TRAT_DEPREC
-    calc_dep = calc[calc["tratamento"].isin(TRAT_DEPREC)]
+    calc_dep = pela_regra(calc[calc["tratamento"].isin(TRAT_DEPREC)])
     from .dre_consolidada import combustiveis
     comb = combustiveis(cfg)
-    calc_comb = calc[calc["tratamento"].isin(set(comb["tratamento"]))]
+    calc_comb = pela_regra(calc[calc["tratamento"].isin(set(comb["tratamento"]))])
     pres_tot = {a: sum(presumido(c, a) for c in ef_reg.index) for a in range(2027, 2034)}
     from .config import _csv, _num
     pr_loc = _csv("locacao_partes_relacionadas.csv", cfg.pasta) if (cfg.pasta / "locacao_partes_relacionadas.csv").exists() else pd.DataFrame()
@@ -900,13 +907,16 @@ def _slide_combustiveis(d, M):
         [("Regra", {"bold": True, "color": NAVY, "size": 11})],
         [("Hoje: ", {"bold": True, "color": NAVY}),
          ("PIS/COFINS e ICMS monofásicos, cobrados na refinaria ou no importador e embutidos no preço. No comércio, o diesel do gerador e da frota "
-          "e o GLP não dão crédito, salvo como energia térmica – a EFD de 2025 credita só parte do diesel (F100, nat. 04).", {})],
+          "e o GLP não dão crédito. A EFD de 2025 credita parte do diesel como energia térmica (F100, nat. 04) – base frágil: o art. 3º, III, "
+          "da Lei 10.833 trata da energia consumida, não do combustível que a gera (risco de glosa).", {})],
         [("Na reforma (LC 214, arts. 172 a 180): ", {"bold": True, "color": NAVY}),
          ("CBS e IBS cobrados uma única vez, na produção ou importação, em valor fixo por litro ou kg (ad rem). Quem compra para usar na "
           "atividade toma crédito do valor cobrado – é integral, mas sobre o valor fixo, não sobre uma alíquota cheia. Combustível de veículo de "
           "uso pessoal não dá crédito.", {})],
         [("IBS: ", {"bold": True, "color": NAVY}),
-         ("0,1% em 2027–2028; o valor fixo do IBS a partir de 2029 ainda não foi definido – premissa proporcional ao cronograma do IBS.", {})]], size=9)
+         ("0,1% em 2027–2028; o valor fixo (R$ por litro/kg) do IBS a partir de 2029 e da CBS a partir de 2028 ainda não foi definido. ", {}),
+         ("Estimativa: IBS igual à alíquota do ano sobre o preço e CBS no valor de 2027 – o crédito de 2033 depende desses valores.",
+          {"bold": True})]], size=9)
     # exemplo
     lin = []
     for t_, rot, q in (("combustivel", "1.000 litros de diesel", 1000.0), ("gas", "1.000 kg de GLP", 1000.0)):
@@ -930,7 +940,8 @@ def _slide_combustiveis(d, M):
     y = 2.1 + 0.34 * (len(lin) + 1) + 0.05
     txt = "; ".join(f"{r.combustivel}: CBS R$ {r.cbs_rs_unidade:.4f}/{r.unidade}, preço médio R$ {r.preco_medio_unidade:.2f}".replace(".", ",")
                     for r in M["comb"].itertuples() if r.tratamento in ("combustivel", "gas"))
-    d.tb(s, 6.7, y, 6.0, 4.75 - y, txt + ". IBS 2033 = IBS do ano × valor (premissa). O crédito é do valor cobrado na nota.", size=7, italic=True)
+    d.tb(s, 6.7, y, 6.0, 4.75 - y, txt + ". IBS 2033 = alíquota do IBS do ano × preço e CBS no valor de 2027 – ESTIMATIVA: os valores ad rem de 2033 ainda não foram "
+         "definidos. O crédito é do valor cobrado na nota.", size=7, italic=True)
     # Cliente
     cc, ef = M["calc_comb"], M["ef"]
     nomes = {"combustivel": "Diesel e combustíveis", "gas": "Gás (GLP)", "combustivel_gasolina": "Gasolina", "combustivel_etanol": "Etanol"}
@@ -1024,7 +1035,7 @@ def _slide_depreciacao_cenarios(d, M):
     from pptx.util import Inches
     from .apresentacao import LIGHT, NAVY
     s = d.slide("Créditos sobre despesas", "Depreciação – bens já no ativo × bens adquiridos em 2025 pela regra nova",
-                "Valores em R$ mil (1 = mil reais). EFD-Contribuições de 2025: cenário 1 pelo F120 (depreciação); cenário 2 pelo F130 (aquisições de 2025), com as alíquotas de 2033.")
+                "Valores em R$ mil (1 = mil reais). EFD de 2025: cenário 1 pelo F120; cenário 2 pelo F130 (aquisições), alíquotas de 2033.")
     ef_reg, pres, renov = M["ef_reg"], M["pres_tot"], M["renov"]
     f120 = float(ef_reg["F120"].sum())
     # cenário 1
@@ -1075,7 +1086,10 @@ def _slide_depreciacao_cenarios(d, M):
          f"R$ {_mi(tot[1])} mil) – nada fica para depois de 2027. Pela regra nova, o crédito passa de 9,25% para CBS + IBS "
          f"({f'{(cbs + ibs) * 100:.1f}'.replace('.', ',')}% em 2033) sobre o preço sem o PIS/COFINS: R$ {_mi(tot[4])} mil. "
          + "Benfeitorias e obras de 2025 (crédito hoje pela depreciação – F120) estão no cenário 1; pela regra nova também teriam crédito "
-           "integral na compra (construção civil pode ter regra própria – a confirmar).", size=7, italic=True)
+           "integral na compra (construção civil pode ter regra própria – a confirmar). Risco hoje: no comércio, o crédito do F130 só cabe para "
+           "máquinas e equipamentos usados na produção de bens ou serviços (Lei 10.833/2003, art. 3º, VI) – no supermercado, a produção própria "
+           f"(padaria, açougue). Do crédito de R$ {_mi(tot[1])} mil tomado em 2025, a parte de ativo imobilizado genérico, móveis e utensílios e "
+           "computadores da loja tem risco de glosa (5 anos) – separar o que é de produção.", size=7, italic=True)
     return s
 
 
