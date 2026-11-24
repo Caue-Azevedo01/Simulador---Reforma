@@ -590,20 +590,75 @@ def _linhas_dre(M: dict) -> list[dict]:
     return out
 
 
+def _efeito_rubrica(l) -> dict | None:
+    """Valor de 2025 e de cada ano e os fatores da variação (PIS/COFINS e ICMS/ISS que saem, CBS/IBS sem crédito e outros) – sinal da DRE."""
+    v = l["v"]
+    if l.get("sint") or "liq" not in v:
+        return None
+    e = {"ecd": v["ecd"]}
+    for a in (2027, 2033):
+        e[a] = dict(v=v["liq"][a], pc=v.get("red", {}).get(a, 0.0), ii=v.get("red_ii", {}).get(a, 0.0), cu=_outros(v, a))
+    return e
+
+
+def _soma_efeito(x, e):
+    if e is None:
+        return x
+    if x is None:
+        return {"ecd": e["ecd"], 2027: dict(e[2027]), 2033: dict(e[2033])}
+    x["ecd"] += e["ecd"]
+    for a in (2027, 2033):
+        for k in ("v", "pc", "ii", "cu"):
+            x[a][k] += e[a][k]
+    return x
+
+
+def _texto_custo(e) -> str:
+    """Por que o custo muda: valor de 2025, 2027 e 2033, o que sai do custo (PIS/COFINS, ICMS/ISS) e o que aumenta (CBS/IBS sem crédito,
+    estornos) – R$ mil."""
+    if e is None or max(abs(e[a]["v"] - e["ecd"]) for a in (2027, 2033)) < 500:
+        return ""
+    desp = e["ecd"] <= 0
+    val = (lambda x: _mi(-x)) if desp else _mi
+    nome = "Custo" if desp else "Valor"
+    t = f" {nome} (R$ mil): 2025 {val(e['ecd'])} → 2027 {val(e[2027]['v'])} → 2033 {val(e[2033]['v'])}."
+    saem = []
+    if max(e[2027]["pc"], e[2033]["pc"]) >= 500:
+        saem.append(f"PIS/COFINS {_mi(e[2033]['pc'])} (a partir de 2027)")
+    if e[2033]["ii"] >= 500:
+        saem.append(f"ICMS/ISS {_mi(e[2033]['ii'])} (de 2029 a 2033)")
+    if saem:
+        t += " Sai do custo: " + " e ".join(saem) + "."
+    sobe = -e[2033]["cu"] if desp else e[2033]["cu"]
+    if abs(e[2033]["cu"]) >= 500 or abs(e[2027]["cu"]) >= 500:
+        if e[2033]["cu"] < 0:
+            t += f" Aumenta o custo: CBS/IBS sem crédito ou estorno de crédito {_mi(-e[2027]['cu'])} em 2027 e {_mi(-e[2033]['cu'])} em 2033."
+        else:
+            t += f" Outros efeitos que reduzem o custo: {_mi(e[2027]['cu'])} em 2027 e {_mi(e[2033]['cu'])} em 2033."
+    d33 = e[2033]["v"] - e["ecd"]
+    if abs(d33) >= 500:
+        if desp:
+            t += (f" Por isso o custo {'sobe' if d33 < 0 else 'cai'} R$ {_mi(abs(d33))} mil em 2033"
+                  + (" – o CBS/IBS sem crédito supera os tributos que saem." if d33 < 0 and saem else "."))
+        else:
+            t += f" Por isso o valor {'sobe' if d33 > 0 else 'cai'} R$ {_mi(abs(d33))} mil em 2033."
+    return t
+
+
 def _comentarios(M, js):
     """Comentários das despesas de um slide: agrupa as rubricas pelo tratamento da conta principal (descrição e base legal do tratamento),
-    observações específicas (config/observacoes_rubricas.csv – a confirmar, quebras, ICMS), crédito de hoje pela EFD e a redução da despesa
-    líquida quando o CBS/IBS vem por fora e volta como crédito."""
+    observações específicas (config/observacoes_rubricas.csv – a confirmar, quebras, ICMS), crédito de hoje pela EFD e por que o custo muda
+    (tributos que saem do custo e CBS/IBS que vira custo)."""
     L, tt, obs = M["L"], M["trat_tab"], M["obs"]
-    grupos, especiais = {}, []
+    grupos, especiais = {}, {}
     for j in js:
         l = L[j]; v = l["v"]; nome = l["descr"]; nn = normaliza(nome)
         o = next((t for k, t in obs if k and k in nn), None)
         conf = any(c in M["revisar"] for c in l["contas"])
+        ef_ = _efeito_rubrica(l)
         if o:
-            d33 = v.get("dec", {}).get(2033, {})
-            muda = not l.get("sint") and v["c25"] <= 500 and v[2033] <= 500 and abs(v.get("liq", {}).get(2033, v["ecd"]) - v["ecd"]) >= 500
-            especiais.append((nome, o.rstrip(), d33 if muda else None))
+            e = especiais.setdefault(o.rstrip(), dict(nomes=[], ef=None))
+            e["nomes"].append(nome); e["ef"] = _soma_efeito(e["ef"], ef_)
             continue
         cs = sorted(l["contas"], key=lambda c: -abs(float(M["ecd"].get(c, 0.0))))
         cs = [c for c in cs if str(M["trat"].get(c)) != "fora"] or cs      # conta de compensação não define o texto da rubrica
@@ -615,40 +670,26 @@ def _comentarios(M, js):
             chave = t_
             bl = str(tt.at[t_, "base_legal"]).strip(chr(34)).strip()
             txt = str(tt.at[t_, "descricao"]).strip(chr(34)).rstrip(".") + (f" ({bl})." if bl and bl not in ("—", "-", "nan") else ".")
-        g = grupos.setdefault(chave, dict(nomes=[], txt=txt, c25=0.0, cr33=0.0, conf=False, ecd=0.0, liq=0.0, sint=bool(l.get("sint"))))
+        g = grupos.setdefault(chave, dict(nomes=[], txt=txt, c25=0.0, cr33=0.0, conf=False, sint=bool(l.get("sint")), ef=None))
         g["nomes"].append(nome); g["c25"] += v["c25"]; g["cr33"] += v[2033]; g["conf"] |= conf
-        g["ecd"] += v["ecd"]; g["liq"] += v.get("liq", {}).get(2027, v["ecd"])
-        g.setdefault("dec", dict.fromkeys(DEC, 0.0)); g.setdefault("liq33", 0.0)
-        for k_, x_ in v.get("dec", {}).get(2033, {}).items():
-            g["dec"][k_] += x_
-        g["liq33"] += v.get("liq", {}).get(2033, v["ecd"])
+        g["ef"] = _soma_efeito(g["ef"], ef_)
     out = []
     for g in grupos.values():
         nomes = ", ".join(g["nomes"][:6]) + (f" e mais {len(g['nomes']) - 6}" if len(g["nomes"]) > 6 else "")
         txt = g["txt"]
         if g["c25"] > 500:
             txt += f" Hoje: crédito de PIS/COFINS na EFD de R$ {_mi(g['c25'])} mil."
-        if g["cr33"] > 500 and g["c25"] <= 500:
-            txt += (f" Na reforma o CBS/IBS vem destacado por fora e volta como crédito: a despesa líquida cai (crédito de R$ {_mi(g['cr33'])} mil "
-                    "em 2033).")
-        if not g["sint"] and g["ecd"] < -500 and g["c25"] > 500 and g["liq"] < g["ecd"] * 1.005:   # despesa (negativa) maior em 2027
-            txt += (" A despesa sobe em 2027: parte do CBS/IBS desta despesa não volta como crédito e vira custo (o saldo da ECD já vem "
-                    "líquido do crédito de PIS/COFINS de hoje).")
-        if g["c25"] <= 500 and g["cr33"] <= 500 and not g["sint"] and abs(g["liq33"] - g["ecd"]) >= 500:
-            txt += f" O que muda o valor de 2025 para 2033 (R$ mil): {_texto_dec(g['dec'])}."
+        if g["cr33"] > 500:
+            txt += f" Crédito de CBS/IBS de R$ {_mi(g['cr33'])} mil em 2033 (compensa o CBS/IBS cobrado por fora)."
+        txt += _texto_custo(g["ef"])
         if g["conf"]:
             txt += " Classificação a confirmar com o cliente."
         txt = re.sub(r"\s*\((?:ver )?config/[^)]*\)", "", txt)          # referências internas do cadastro não vão para o cliente
+        txt = re.sub(r"\s*\(parâmetros? [^)]*\)", "", txt)
+        txt = re.sub(r":\s*tratamento [a-z_]+\)", ")", txt)
         out.append((nomes, txt))
-    # observações iguais (ex.: viagens a serviço) num só comentário, com a variação somada
-    junt = {}
-    for nome, o, d33 in especiais:
-        e = junt.setdefault(o, dict(nomes=[], dec=None))
-        e["nomes"].append(nome)
-        if d33 is not None:
-            e["dec"] = dict(d33) if e["dec"] is None else {k_: e["dec"].get(k_, 0.0) + x_ for k_, x_ in d33.items()}
-    for o, e in junt.items():
-        out.append((", ".join(e["nomes"]), o + (f" O que muda o valor de 2025 para 2033 (R$ mil): {_texto_dec(e['dec'])}." if e["dec"] else "")))
+    for o, e in especiais.items():                  # observações iguais (ex.: viagens a serviço) num só comentário
+        out.append((", ".join(e["nomes"]), o + _texto_custo(e["ef"])))
     return out
 
 
@@ -751,17 +792,18 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
     _slide_fluxo(d, M)
     # resumo
     s = d.slide("Créditos sobre despesas", "Resumo por grupo – crédito de PIS/COFINS hoje (EFD) e de CBS/IBS na reforma",
-                "Valores em R$ mil (1 = mil reais). Despesa e base de crédito de 2025 pela ECD e pela EFD; 2027 = CBS + IBS de teste; 2033 = regime pleno. Clique no grupo para abrir.")
+                "Valores em R$ mil. Despesa e base de crédito de 2025 pela ECD e pela EFD; 2027 = CBS + IBS de teste; 2033 = regime pleno. Clique no grupo.")
     lin = [[TEXTOS[k]["titulo"], _mi(soma(folhas(k), "ecd")), _mi(soma(folhas(k), "base")), _mi(soma(folhas(k), "c25")), _mi(soma(folhas(k), 2027)),
             _mi(soma(folhas(k), 2033)), str(slide_de[k])] for k in chaves]
+    lin.append(["Total"] + [_mi(sum(soma(folhas(k), c_) for k in chaves)) for c_ in ("ecd", "base", "c25", 2027, 2033)] + [" "])
     tb_ = d.tabela(s, 0.6, 1.8, 12.1, 0.158 * (len(lin) + 1), ["Grupo de contas", "Despesa 2025 (ECD)", "Base de crédito 2025 (EFD)",
                                                                "Cred 2025 (PIS/COFINS)", "Cred 2027 (CBS + IBS)", "Cred 2033 (CBS + IBS)", "Slide"],
-                   lin, [4.4, 1.45, 1.45, 1.4, 1.4, 1.4, 0.6], size=8)
+                   lin, [4.4, 1.45, 1.45, 1.4, 1.4, 1.4, 0.6], size=8, destaque=lambda i: i == len(lin) - 1)
     for r_, row in enumerate(tb_.rows):
         row.height = Inches(0.158)
         for c_ in row.cells:
             c_.margin_top = c_.margin_bottom = Inches(0.0)
-        if r_:
+        if 0 < r_ <= len(chaves):
             liga_celula(s, row.cells[0], chaves[r_ - 1])
     botao(s, 10.95, 1.8, "Ver a DRE ▸", ("_PAG", 0))
     # DRE montada, completa
@@ -907,9 +949,9 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
             if com:
                 ch = sum(len(a_) + len(b_) for a_, b_ in com)
                 disp = 6.95 - y
-                tam = 8 if ch < disp * 300 else (7 if ch < disp * 400 else 6.5)
-                lin_ = sum((len(a_) + len(b_)) // {8: 100, 7: 118, 6.5: 128}[tam] + 1 for a_, b_ in com)
-                h_c = min(disp, 0.45 + lin_ * {8: 0.15, 7: 0.132, 6.5: 0.122}[tam] + 0.06 * len(com))
+                tam = 8 if ch < disp * 300 else (7 if ch < disp * 400 else (6.5 if ch < disp * 460 else (6 if ch < disp * 540 else 5.5)))
+                lin_ = sum((len(a_) + len(b_)) // {8: 100, 7: 118, 6.5: 128, 6: 140, 5.5: 152}[tam] + 1 for a_, b_ in com)
+                h_c = min(disp, 0.45 + lin_ * {8: 0.15, 7: 0.132, 6.5: 0.122, 6: 0.112, 5.5: 0.103}[tam] + 0.06 * len(com))
                 d.box(s, 6.8, y, 5.9, h_c, RGBColor(0xFD, 0xF4, 0xE6))
                 d.tb(s, 6.9, y + 0.04, 5.7, h_c - 0.08, [[("Comentários por despesa", {"bold": True, "color": NAVY, "size": 10})]]
                      + [[(a_ + ": ", {"bold": True, "color": NAVY}), (b_, {})] for a_, b_ in com], size=tam)
