@@ -642,7 +642,7 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
         return ps
     part = {k: partes(k) for k in chaves}
     chaves = [k for k in chaves if any(x[0] == "R" for ps in part[k] for x in ps)]      # grupo sem despesa (ex.: embalagens) fica de fora
-    n, slide_de = 4 + len(pags), {"_DRE": 4}
+    n, slide_de = 5 + len(pags), {"_DRE": 4, "_CONC": 4 + len(pags)}
     for k in chaves:
         slide_de[k] = n
         for ps in part[k]:
@@ -748,6 +748,10 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
             botao(s, 9.1, 1.75, "◂ Página anterior", ("_PAG", k_ - 2))
         botao(s, 10.95, 1.8, "Resumo por grupo", "_RESUMO")
     obj["_RESUMO"] = d.prs.slides[2]
+    s = _slide_conciliacao(d, M, dre)                   # 2025: ECD (base da apresentação) × DRE gerencial do cliente
+    obj["_CONC"] = s
+    botao(s, 9.1, 1.75, "◂ Ver a DRE", ("_PAG", 0))
+    botao(s, 10.95, 1.8, "Resumo por grupo", "_RESUMO")
     # grupos: comentário + rubricas com as contas contábeis abaixo
     desc = M["cl"].drop_duplicates("conta").set_index("conta")["descricao"].astype(str).to_dict()
     nome_efd = M.get("nome_efd", {})
@@ -1100,6 +1104,70 @@ def _slide_depreciacao_cenarios(d, M):
     return s
 
 
+def _slide_conciliacao(d, M, dre):
+    """2025 – DRE gerencial do cliente (modelo) × saldos da ECD usados na apresentação: as linhas que mais pesam, a diferença e o porquê
+    (IFRS 16, JCP, reclassificações entre rubricas e IR/CSLL)."""
+    from .apresentacao import LIGHT, NAVY, RED
+    L = M["L"]
+    a0 = ANOS_DRE[0]
+
+    def linha(nome):
+        x = next((r for r in dre if r.get("idx") is not None and not r.get("pct") and normaliza(r["rot"]) == nome), None)
+        if x is None:
+            return None, None
+        h = L[x["idx"]]["h"]
+        h = None if h is None or (isinstance(h, float) and np.isnan(h)) else float(h)
+        return h, float(x["val"][a0])
+
+    folhas = [l for l in L if l["folha"] and not l.get("sint")]
+    soma_h = lambda f: sum(float(l["h"] or 0.0) for l in folhas if f(l) and not (isinstance(l["h"], float) and np.isnan(l["h"])))
+    soma_e = lambda f: sum(l["v"]["ecd"] for l in folhas if f(l))
+    jcp = lambda l: "CAPITAL PROPRIO" in normaliza(l["descr"])
+    ifrs = lambda l: _ifrs16(l["descr"])
+    lin_ = []
+    for rot, nome in (("EBITDA", "EBITDA"), ("EBITDA ex-IFRS 16", "EBITDA | EX-IFRS16"), ("Depreciação e amortização (sem IFRS 16)", "DEPRECIACAO/AMORTIZACAO"),
+                      ("Resultado financeiro (sem IFRS 16)", "RESULTADO FINANCEIRO"), ("Lucro antes dos impostos", "LUCRO LIQUIDO ANTES DOS IMPOSTOS"),
+                      ("IR/CSLL", "IMPOSTO DE RENDA E CONTRIBUICAO")):
+        h, e = linha(nome)
+        if h is not None:
+            lin_.append([rot, _mi(h), _mi(e), _mi(e - h)])
+    lin_.append(["Juros sobre capital próprio", _mi(soma_h(jcp)), _mi(soma_e(jcp)), _mi(soma_e(jcp) - soma_h(jcp))])
+    h, e = linha("LUCRO LIQUIDO")
+    if h is not None:
+        lin_.append(["Lucro líquido", _mi(h), _mi(e), _mi(e - h)])
+    s = d.slide("DRE com créditos", "Conciliação 2025 – DRE gerencial do cliente × ECD (base da apresentação)",
+                "Valores em R$ mil (1 = mil reais). A apresentação parte dos saldos da ECD de 2025 (conta a conta); a DRE do cliente é gerencial.")
+    d.tabela(s, 0.6, 1.8, 6.4, 0.3 * (len(lin_) + 1), ["Linha", "DRE do cliente", "ECD (apresentação)", "Diferença"], lin_,
+             [2.8, 1.2, 1.2, 1.2], size=9, destaque=lambda i: lin_[i][0] in ("Lucro antes dos impostos", "Lucro líquido"),
+             cores=lambda i, j: RED if j == 3 and lin_[i][3].startswith("-") else None)
+    h_lair, e_lair = linha("LUCRO LIQUIDO ANTES DOS IMPOSTOS")
+    est = soma_e(lambda l: ifrs(l) and "ALUGUE" in normaliza(l["descr"]))
+    amort = soma_e(lambda l: normaliza(l["descr"]) == "DIREITO DE USO")
+    juros = soma_e(lambda l: ifrs(l) and "JUROS" in normaliza(l["descr"]))
+    dif = sorted(((l["v"]["ecd"] - float(l["h"] or 0.0), l["descr"]) for l in folhas
+                  if not ifrs(l) and not jcp(l) and not (isinstance(l["h"], float) and np.isnan(l["h"]))), key=lambda t: -abs(t[0]))[:6]
+    top = "; ".join(f"{n_.strip().title()} {'+' if v_ > 0 else '−'}{_mi(abs(v_))}" for v_, n_ in dif)
+    txt = [
+        [("Mesmo resultado antes dos impostos: ", {"bold": True, "color": NAVY}),
+         (f"R$ {_mi(h_lair)} mil no cliente e R$ {_mi(e_lair)} mil na ECD (diferença de R$ {_mi(e_lair - h_lair)} mil) – as duas partem da mesma "
+          "contabilidade; as diferenças por linha são de classificação.", {})] if h_lair is not None else [("", {})],
+        [("IFRS 16: ", {"bold": True, "color": NAVY}),
+         (f"a DRE do cliente é gerencial, com o aluguel como despesa; a ECD traz os lançamentos do IFRS 16 – estorno do aluguel "
+          f"(+{_mi(est)} no EBITDA), amortização do direito de uso ({_mi(amort)}) e juros do arrendamento ({_mi(juros)}). Para comparar, "
+          "use as linhas ex-IFRS 16 da apresentação.", {})],
+        [("Juros sobre capital próprio: ", {"bold": True, "color": NAVY}),
+         (f"a ECD registra o JCP ({_mi(soma_e(jcp))}) no resultado; a DRE do cliente não o deduz do lucro líquido – é a maior parte da "
+          "diferença no lucro líquido.", {})],
+        [("Reclassificações entre linhas (maiores, ECD − cliente): ", {"bold": True, "color": NAVY}), (top + ".", {})],
+        [("IR/CSLL: ", {"bold": True, "color": NAVY}),
+         ("a diferença vem do valor usado na DRE gerencial (estimativa ou apuração do cliente) – a conciliar com a ECF.", {})],
+        [("Efeito no estudo: ", {"bold": True, "color": NAVY}),
+         ("nenhum – os créditos e a variação de 2027 e 2033 são calculados conta a conta sobre a ECD; a diferença é só de apresentação.", {})]]
+    d.box(s, 7.2, 1.8, 5.5, 5.1, LIGHT)
+    d.tb(s, 7.35, 1.9, 5.2, 4.9, txt, size=9)
+    return s
+
+
 def _slide_locacao(d, M, ls):
     """Locação de imóveis por classe de locador (módulo 2): proporção, aluguel, crédito de PIS/COFINS hoje, CBS/IBS e efeito no resultado;
     a premissa dos imóveis que já integraram o patrimônio e o crédito tomado na EFD sobre essa parte (vedado)."""
@@ -1197,14 +1265,19 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
                    "sem o PIS/COFINS embutido (9,25%; 3,65% nos serviços do art. 10 da Lei 10.833; 4,65% nos financeiros) e sem ISS/ICMS conforme o "
                    "cronograma + CBS/IBS por fora − crédito.", F["sub"])
     cab = ["Desp", "Prov", "Ver", "Conta (RMS)", "Descrição", "2025 – modelo do cliente", "Saldo ECD 2025", "Base de crédito EFD 2025",
-           "Diferença (base EFD − despesa ECD)", "Cred 2025 (PIS/COFINS – EFD)", "2025 Ex. Cred", "Cred 2027 (CBS + IBS)", "2027 + Cred"]
+           "Diferença (base EFD − despesa ECD)", "Cred 2025 (PIS/COFINS – EFD)", "2025 Ex. Cred", "Cred 2027 (CBS + IBS)", "2027 + Cred",
+           "PIS/COFINS retirado 2027", "ICMS/ISS retirado 2027"]
     for a in ANOS_PLENOS:
-        cab += [f"Cred CBS {a}", f"Cred IBS {a}", f"{a} + Cred"]
+        cab += [f"Cred CBS {a}", f"Cred IBS {a}", f"{a} + Cred", f"PIS/COFINS retirado {a}", f"ICMS/ISS retirado {a}"]
+    ANOS_R = [2027] + ANOS_PLENOS
+    nome_cab = {f"{a} + Cred": f"{a} vlr. cont." for a in ANOS_R}
+    nome_cab["Saldo ECD 2025"] = "2025 vlr. cont. (ECD)"
     cab += ["Contas contábeis", "Origem do crédito na EFD", "Comentários (slide do grupo)"]
     CJ = {c: j for j, c in enumerate(cab)}
     H0 = 3
+    p0, p1 = CJ[f"Cred CBS {ANOS_PLENOS[0]}"], CJ[f"ICMS/ISS retirado {ANOS_PLENOS[-1]}"]
     for j, c in enumerate(cab):
-        ws.write(H0, j, c, F["hd2"] if 13 <= j < 13 + 3 * len(ANOS_PLENOS) else F["hd"])
+        ws.write(H0, j, nome_cab.get(c, c), F["hd2"] if p0 <= j <= p1 else F["hd"])
     ws.set_row(H0, 45)
     # topo da DRE gerencial (Vendas Brutas → Margem Comercial): valores da simulação por ano (receita, impostos e CMV mudam com a reforma)
     topo = M["topo"]
@@ -1221,6 +1294,9 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
                          t["val"][2025] - t["cr"][2025])
         ws.write_number(x, CJ["Cred 2027 (CBS + IBS)"], t["cr"][2027], fn)
         ws.write_number(x, CJ["2027 + Cred"], t["val"][2027], fn)
+        for a in ANOS_R:
+            ws.write_number(x, CJ[f"PIS/COFINS retirado {a}"], 0.0, fn)
+            ws.write_number(x, CJ[f"ICMS/ISS retirado {a}"], 0.0, fn)
         for a in ANOS_PLENOS:
             ws.write_number(x, CJ[f"Cred CBS {a}"], t["cr"][a] * cbs_frac[a], fn)
             ws.write_number(x, CJ[f"Cred IBS {a}"], t["cr"][a] * (1 - cbs_frac[a]), fn)
@@ -1269,11 +1345,11 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
             ws.write(r, CJ["Comentários (slide do grupo)"], ref + (f" ({arquivo_pptx})" if arquivo_pptx else ""), F["com"])
         else:                                           # subtotal: soma das folhas; total sem subtotal casado (Lucro Bruto, EBITDA, Lucro) + Margem Comercial
             fs = [lx[j] for j in filhos.get(i, [])]
-            for col in num_cols + ["2025 Ex. Cred", "2027 + Cred"] + [f"{a} + Cred" for a in ANOS_PLENOS]:
+            for col in num_cols + ["2025 Ex. Cred", "2027 + Cred"] + [f"{a} + Cred" for a in ANOS_PLENOS] +                     [f"{t_} retirado {a}" for a in ANOS_R for t_ in ("PIS/COFINS", "ICMS/ISS")]:
                 j = CJ[col]
                 f_ = "=" + "+".join(rc_(rr, j) for rr in fs) if fs else "=0"
                 f_ = f_ if len(f_) < 8000 else f"=SUM({rc_(min(fs), j)}:{rc_(max(fs), j)})"
-                if i not in M["casado"] and col not in ("Base de crédito EFD 2025", "Diferença (base EFD − despesa ECD)"):
+                if i not in M["casado"] and col not in ("Base de crédito EFD 2025", "Diferença (base EFD − despesa ECD)") and "retirado" not in col:
                     f_ += f"+{rc_(x_mc, j)}"
                 ws.write_formula(r, j, f_, fn)
         if folha:
@@ -1281,6 +1357,9 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
             ws.write_number(r, CJ["2027 + Cred"], l["v"]["liq"][2027], fn)          # despesa líquida do módulo 2 (preço sem tributos embutidos)
             for a in ANOS_PLENOS:
                 ws.write_number(r, CJ[f"{a} + Cred"], l["v"]["liq"][a], fn)
+            for a in ANOS_R:                                # tributos que saem do preço (R$, + = despesa menor)
+                ws.write_number(r, CJ[f"PIS/COFINS retirado {a}"], l["v"].get("red", {}).get(a, 0.0), fn)
+                ws.write_number(r, CJ[f"ICMS/ISS retirado {a}"], l["v"].get("red_ii", {}).get(a, 0.0), fn)
         if folha and l["v"]["aluguel"]:                 # memória da premissa de locação (não entra nos totais)
             v = l["v"]; rm = r + 1
             ws.write(rm, 4, f"        dos quais {frac:.0%} em imóveis que já pertenceram à sociedade (premissa – não somado)", F["memot"])
@@ -1294,8 +1373,8 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
             ws.write(rm, CJ["Comentários (slide do grupo)"], "Hoje: crédito de PIS/COFINS vedado nessa parte (Lei 10.865, art. 31, §3º). Na reforma: "
                                                               "crédito de CBS/IBS que deixaria de existir se a restrição valer – variação no slide da premissa.",
                      F["com"])
-    ws.set_column(0, 3, 8); ws.set_column(4, 4, 44); ws.set_column(5, 12 + 3 * len(ANOS_PLENOS), 15)
-    ws.set_column(13, 12 + 3 * len(ANOS_PLENOS), 15, None, {"level": 1})
+    ws.set_column(0, 3, 8); ws.set_column(4, 4, 44); ws.set_column(5, p1, 15)
+    ws.set_column(p0, p1, 15, None, {"level": 1})
     ws.set_column(CJ["Contas contábeis"], CJ["Origem do crédito na EFD"], 26); ws.set_column(CJ["Comentários (slide do grupo)"], CJ["Comentários (slide do grupo)"], 80)
     ws.freeze_panes(H0 + 1, 5)
 
