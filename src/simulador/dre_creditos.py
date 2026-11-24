@@ -900,12 +900,13 @@ def _slide_fluxo(d, M):
                                   "rubrica para ir ao slide do grupo, com as contas contábeis e os comentários de cada despesa (base legal e pontos "
                                   "a confirmar)."),
     ]
-    y = 1.85
+    y = 1.8
     for tit, txt in passos:
-        d.box(s, 0.6, y, 0.12, 0.88, GOLD, radius=False)
-        d.box(s, 0.8, y, 11.9, 0.88, LIGHT)
-        d.tb(s, 0.95, y + 0.06, 11.6, 0.8, [[(tit, {"bold": True, "color": NAVY, "size": 12})], [(txt, {})]], size=10)
-        y += 1.0
+        h = 0.52 + 0.17 * max(1, -(-len(txt) // 210))         # altura pelo tamanho do texto (~210 caracteres por linha)
+        d.box(s, 0.6, y, 0.12, h, GOLD, radius=False)
+        d.box(s, 0.8, y, 11.9, h, LIGHT)
+        d.tb(s, 0.95, y + 0.05, 11.6, h - 0.08, [[(tit, {"bold": True, "color": NAVY, "size": 12})], [(txt, {})]], size=10)
+        y += h + 0.06
     return s
 
 

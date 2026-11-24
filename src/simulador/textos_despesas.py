@@ -123,7 +123,7 @@ TEXTOS = {
         titulo="Material de expediente",
         hoje=["Material de escritório não é insumo: sem crédito de PIS/COFINS (Lei 10.833/2003, art. 3º, II; STJ, Tema 779)."],
         reforma=["Fim da restrição ao uso e consumo: crédito integral de IBS/CBS (art. 47), exceto bens de uso pessoal (art. 57)."],
-        atencao=["Fornecedor do Simples: crédito limitado ao IBS/CBS informado.", "Ganho no resultado pela saída do PIS/COFINS e do ICMS embutidos no preço."]),
+        atencao=["Fornecedor do Simples: crédito limitado ao IBS/CBS informado."]),
     "CONSUMO": dict(
         titulo="Segurança alimentar e material de consumo",
         hoje=["Material operacional (bandejas, caixas, gaiolas, pallets) e de limpeza: crédito de PIS/COFINS só como insumo – a EFD credita parte "
