@@ -566,8 +566,8 @@ def _comentarios(M, js):
             txt += (f" Na reforma o CBS/IBS vem destacado por fora e volta como crédito: a despesa líquida cai (crédito de R$ {_mi(g['cr33'])} mil "
                     "em 2033).")
         if not g["sint"] and g["ecd"] < -500 and g["c25"] > 500 and g["liq"] < g["ecd"] * 1.005:   # despesa (negativa) maior em 2027
-            txt += (" A despesa sobe em 2027: a ECD já vem líquida do crédito de PIS/COFINS de hoje (9,25%, lançado em PIS/COFINS a recuperar), "
-                    "que acaba; o fornecedor só tira do preço o que embute (3,65% no lucro presumido) e o CBS/IBS volta como crédito.")
+            txt += (" A despesa sobe em 2027: parte do CBS/IBS desta despesa não volta como crédito e vira custo (o saldo da ECD já vem "
+                    "líquido do crédito de PIS/COFINS de hoje).")
         if g["c25"] <= 500 and g["cr33"] <= 500 and not g["sint"] and abs(g["liq33"] - g["ecd"]) >= 500:
             txt += f" O que muda o valor de 2025 para 2033 (R$ mil): {_texto_dec(g['dec'])}."
         if g["conf"]:

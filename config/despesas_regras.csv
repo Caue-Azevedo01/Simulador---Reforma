@@ -44,7 +44,7 @@ ordem;palavras;contexto;exceto;tratamento;grupo_dre;confianca;observacao
 81;ALUGUEL PJ|ALUGUEL VARIAVEL|ALUGUEIS E CONDOMINIOS;;;aluguel_imovel_pj;Ocupação;0,8;Aluguel de imóvel de PJ
 82;CONDOMINIO;;;condominio;Ocupação;0,7;Condomínio
 83;IPTU;;;tributo;Ocupação;0,95;IPTU
-84;RESSARCIMENTO IPTU;;;tributo;Ocupação;0,9;Ressarcimento de IPTU
+82,5;RESSARCIMENTO IPTU;;;receita_aluguel;Ocupação;0,9;Reembolso de IPTU pelas galerias das lojas – integra a cessão do espaço (informado pelo cliente em 24/11/2026)
 90;ENERGIA;;;energia;Utilidades e energia;0,95;Energia elétrica (inclui provisões, reversões e ressarcimentos)
 91;AGUA;;;agua;Utilidades e energia;0,9;Água e esgoto
 92;GAS;;;gas;Utilidades e energia;0,85;Gás (GLP): monofásico ad rem – gás natural fica na alíquota padrão até sair a alíquota
