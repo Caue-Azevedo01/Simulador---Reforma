@@ -535,9 +535,8 @@ def _comentarios(M, js):
         conf = any(c in M["revisar"] for c in l["contas"])
         if o:
             d33 = v.get("dec", {}).get(2033, {})
-            if not l.get("sint") and v["c25"] <= 500 and v[2033] <= 500 and abs(v.get("liq", {}).get(2033, v["ecd"]) - v["ecd"]) >= 500:
-                o = o.rstrip() + f" O que muda o valor de 2025 para 2033 (R$ mil): {_texto_dec(d33)}."
-            especiais.append((nome, o))
+            muda = not l.get("sint") and v["c25"] <= 500 and v[2033] <= 500 and abs(v.get("liq", {}).get(2033, v["ecd"]) - v["ecd"]) >= 500
+            especiais.append((nome, o.rstrip(), d33 if muda else None))
             continue
         cs = sorted(l["contas"], key=lambda c: -abs(float(M["ecd"].get(c, 0.0))))
         cs = [c for c in cs if str(M["trat"].get(c)) != "fora"] or cs      # conta de compensação não define o texto da rubrica
@@ -574,7 +573,16 @@ def _comentarios(M, js):
             txt += " Classificação a confirmar com o cliente."
         txt = re.sub(r"\s*\((?:ver )?config/[^)]*\)", "", txt)          # referências internas do cadastro não vão para o cliente
         out.append((nomes, txt))
-    return out + especiais
+    # observações iguais (ex.: viagens a serviço) num só comentário, com a variação somada
+    junt = {}
+    for nome, o, d33 in especiais:
+        e = junt.setdefault(o, dict(nomes=[], dec=None))
+        e["nomes"].append(nome)
+        if d33 is not None:
+            e["dec"] = dict(d33) if e["dec"] is None else {k_: e["dec"].get(k_, 0.0) + x_ for k_, x_ in d33.items()}
+    for o, e in junt.items():
+        out.append((", ".join(e["nomes"]), o + (f" O que muda o valor de 2025 para 2033 (R$ mil): {_texto_dec(e['dec'])}." if e["dec"] else "")))
+    return out
 
 
 def _link_run(run, origem, destino):
