@@ -1104,6 +1104,24 @@ def _slide_depreciacao_cenarios(d, M):
     return s
 
 
+_ACENTOS = {"SALARIOS": "Salários", "ALUGUEIS": "Aluguéis", "CONDOMINIOS": "Condomínios", "RECUPERACAO": "Recuperação",
+            "OPERACIONAIS": "Operacionais", "DEPRECIACAO": "Depreciação", "AMORTIZACAO": "Amortização", "ENERGIA": "Energia",
+            "ELETRICA": "Elétrica", "COMISSAO": "Comissão", "CARTAO": "Cartão", "CREDITO": "Crédito", "APLICACOES": "Aplicações",
+            "INVENTARIO": "Inventário", "PROVISAO": "Provisão", "FERIAS": "Férias", "ATUALIZACAO": "Atualização", "MONETARIA": "Monetária"}
+
+
+def _nome_rubrica(n: str) -> str:
+    """Nome da rubrica do cliente para texto corrido: sem o '(-)', com acento nas palavras comuns e preposições em minúscula."""
+    out = []
+    for i, w in enumerate(re.sub(r"^\(-\)\s*", "", str(n).strip()).split()):
+        k = normaliza(w)
+        if i and k in ("E", "DE", "DO", "DA", "DOS", "DAS", "S/", "P/"):
+            out.append(w.lower())
+        else:
+            out.append(_ACENTOS.get(k, w.capitalize() if w.isupper() or w.islower() else w))
+    return " ".join(out)
+
+
 def _slide_conciliacao(d, M, dre):
     """2025 – DRE gerencial do cliente (modelo) × saldos da ECD usados na apresentação: as linhas que mais pesam, a diferença e o porquê
     (IFRS 16, JCP, reclassificações entre rubricas e IR/CSLL)."""
@@ -1146,17 +1164,17 @@ def _slide_conciliacao(d, M, dre):
     juros = soma_e(lambda l: ifrs(l) and "JUROS" in normaliza(l["descr"]))
     dif = sorted(((l["v"]["ecd"] - float(l["h"] or 0.0), l["descr"]) for l in folhas
                   if not ifrs(l) and not jcp(l) and not (isinstance(l["h"], float) and np.isnan(l["h"]))), key=lambda t: -abs(t[0]))[:6]
-    top = "; ".join(f"{n_.strip().title()} {'+' if v_ > 0 else '−'}{_mi(abs(v_))}" for v_, n_ in dif)
+    top = "; ".join(f"{_nome_rubrica(n_)} {'+' if v_ > 0 else '−'}{_mi(abs(v_))}" for v_, n_ in dif)
     txt = [
         [("Mesmo resultado antes dos impostos: ", {"bold": True, "color": NAVY}),
          (f"R$ {_mi(h_lair)} mil no cliente e R$ {_mi(e_lair)} mil na ECD (diferença de R$ {_mi(e_lair - h_lair)} mil) – as duas partem da mesma "
           "contabilidade; as diferenças por linha são de classificação.", {})] if h_lair is not None else [("", {})],
         [("IFRS 16: ", {"bold": True, "color": NAVY}),
          (f"a DRE do cliente é gerencial, com o aluguel como despesa; a ECD traz os lançamentos do IFRS 16 – estorno do aluguel "
-          f"(+{_mi(est)} no EBITDA), amortização do direito de uso ({_mi(amort)}) e juros do arrendamento ({_mi(juros)}). Para comparar, "
+          f"(+{_mi(est)} no EBITDA), amortização do direito de uso (−{_mi(abs(amort))}) e juros do arrendamento (−{_mi(abs(juros))}). Para comparar, "
           "use as linhas ex-IFRS 16 da apresentação.", {})],
         [("Juros sobre capital próprio: ", {"bold": True, "color": NAVY}),
-         (f"a ECD registra o JCP ({_mi(soma_e(jcp))}) no resultado; a DRE do cliente não o deduz do lucro líquido – é a maior parte da "
+         (f"a ECD registra o JCP (−{_mi(abs(soma_e(jcp)))}) no resultado; a DRE do cliente não o deduz do lucro líquido – é a maior parte da "
           "diferença no lucro líquido.", {})],
         [("Reclassificações entre linhas (maiores, ECD − cliente): ", {"bold": True, "color": NAVY}), (top + ".", {})],
         [("IR/CSLL: ", {"bold": True, "color": NAVY}),
@@ -1261,9 +1279,11 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
     ws.write(0, 0, "DRE gerencial com os créditos: PIS/COFINS de 2025 pela EFD-Contribuições (base do crédito) × saldo da ECD; CBS/IBS de 2027 a 2033 "
                    "pela simulação", F["tit"])
     ws.write(1, 0, "Despesas negativas e créditos positivos. Diferença = base de crédito na EFD − despesa na ECD (a confirmar com o cliente). "
-                   "2025 Ex. Cred = saldo da ECD sem o crédito de PIS/COFINS; ano + Cred = despesa líquida do ano pelo módulo 2: preço do fornecedor "
-                   "sem o PIS/COFINS embutido (9,25%; 3,65% nos serviços do art. 10 da Lei 10.833; 4,65% nos financeiros) e sem ISS/ICMS conforme o "
-                   "cronograma + CBS/IBS por fora − crédito.", F["sub"])
+                   "2025 Ex. Cred = saldo da ECD sem o crédito de PIS/COFINS. 'ano vlr. cont.' = valor do lançamento na DRE no ano: conta com crédito "
+                   "de PIS/COFINS na EFD mantém o saldo (já líquido do crédito); parte sem crédito perde o PIS/COFINS embutido (9,25% no lucro real; "
+                   "3,65% no presumido e nos serviços do art. 10 da Lei 10.833; 4,65% nos financeiros) – coluna 'PIS/COFINS retirado'; ICMS/ISS embutido "
+                   "sai com o cronograma (2029–2032 e extinto em 2033) – coluna 'ICMS/ISS retirado'; CBS/IBS por fora, compensado pelo crédito (sem "
+                   "crédito, vira custo). IR/CSLL dos anos simulados: 34% sobre a variação do lucro antes dos impostos.", F["sub"])
     cab = ["Desp", "Prov", "Ver", "Conta (RMS)", "Descrição", "2025 – modelo do cliente", "Saldo ECD 2025", "Base de crédito EFD 2025",
            "Diferença (base EFD − despesa ECD)", "Cred 2025 (PIS/COFINS – EFD)", "2025 Ex. Cred", "Cred 2027 (CBS + IBS)", "2027 + Cred",
            "PIS/COFINS retirado 2027", "ICMS/ISS retirado 2027"]
@@ -1362,7 +1382,7 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
                 ws.write_number(r, CJ[f"ICMS/ISS retirado {a}"], l["v"].get("red_ii", {}).get(a, 0.0), fn)
         if folha and l["v"]["aluguel"]:                 # memória da premissa de locação (não entra nos totais)
             v = l["v"]; rm = r + 1
-            ws.write(rm, 4, f"        dos quais {frac:.0%} em imóveis que já pertenceram à sociedade (premissa – não somado)", F["memot"])
+            ws.write(rm, 4, f"        dos quais {frac:.0%} em imóveis que já integraram o patrimônio do Cliente (premissa – não somado)", F["memot"])
             ws.write_number(rm, CJ["Saldo ECD 2025"], v["ecd"] * frac, F["memo"])
             ws.write_number(rm, CJ["Base de crédito EFD 2025"], v["base"] * frac, F["memo"])
             ws.write_number(rm, CJ["Cred 2025 (PIS/COFINS – EFD)"], v["c25"] * frac, F["memo"])
@@ -1457,10 +1477,19 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
              "Saldo da ECD: valor da conta no ano (I155). A diferença entre a base de crédito da EFD e a despesa da ECD é apresentada por conta para "
              "confirmação do cliente (timing de documentos, contas trocadas, partes sem crédito).",
              "Créditos da EFD em contas que não são rubricas de despesa (ativo, receita, estoque) estão em linhas próprias (em itálico).",
-             f"Locação de imóveis: premissa de {frac:.0%} de imóveis que já pertenceram à sociedade – linha de memória abaixo de cada rubrica de aluguel "
-             "e slide próprio com a variação do crédito de CBS/IBS com e sem a restrição.",
-             "Crédito de 2027 a 2033: CBS e IBS sobre a despesa na simulação do módulo 2 (tratamento de cada conta pela LC 214/2025 com a LC 227/2026); "
-             "divisão CBS × IBS pela proporção das alíquotas do ano. Perdas: estorno do crédito (negativo)."]
+             f"Locação de imóveis: premissa de {frac:.0%} de imóveis que já integraram o patrimônio do Cliente (crédito de PIS/COFINS vedado – "
+             "Lei 10.865/2004, art. 31, §3º) – linha de memória abaixo de cada rubrica de aluguel e slide próprio por tipo de locador, com o risco "
+             "do locador no lucro presumido.",
+             "Regra da DRE de 2027 a 2033: conta com crédito de PIS/COFINS na EFD mantém o saldo da ECD (já líquido do crédito); a parte sem crédito "
+             "perde o PIS/COFINS embutido (colunas 'PIS/COFINS retirado'); ICMS/ISS embutido sai com o cronograma (colunas 'ICMS/ISS retirado'); CBS e "
+             "IBS sobre esse valor pelo tratamento de cada conta (LC 214/2025 com a LC 227/2026), com crédito quando permitido – divisão CBS × IBS pela "
+             "proporção das alíquotas do ano. Perdas: estorno do crédito (negativo). Depreciação: efeito pela renovação do imobilizado (10% ao ano) e "
+             "crédito presumido de CBS dos bens antigos (LC 214, art. 380).",
+             "IR/CSLL de 2027 a 2033: IR/CSLL de 2025 + 34% (IRPJ 25% e CSLL 9%) sobre a variação do lucro antes dos impostos – estimativa, sem "
+             "prejuízo fiscal, incentivos ou JCP adicional. Linhas ex-IFRS 16: sem o estorno do aluguel, a amortização do direito de uso e os juros "
+             "do arrendamento.",
+             "Contas da ECD fora do modelo do cliente incluídas nas rubricas por config/dre_contas_extras.csv (depreciação e amortização do RMS de "
+             "jan–mar/2025: R$ 5,9 mi). Conciliação de 2025 com a DRE gerencial do cliente (IFRS 16, JCP, reclassificações e IR/CSLL) no slide próprio."]
     for i, n_ in enumerate(notas):
         wn.write(i, 0, n_)
     wn.set_column(0, 0, 180)
