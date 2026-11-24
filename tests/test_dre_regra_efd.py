@@ -1,35 +1,54 @@
-"""Regra da DRE com créditos (24/11/2026): conta com crédito de PIS/COFINS na EFD mantém o saldo; sem crédito, sai só o PIS/COFINS."""
+"""Regra da DRE com créditos (24/11/2026): conta com crédito de PIS/COFINS na EFD mantém o saldo (sem refazer o PIS/COFINS); sem crédito,
+sai o PIS/COFINS embutido; ISS/ICMS embutidos saem com o cronograma (fator_icms) nas duas partes."""
 import pandas as pd
 import pytest
 
 from simulador.dre_creditos import _regra_efd
 
 
-def _calc(conta, valor, pce, ii, k, creditavel=1.0):
+def _calc(conta, valor, pce, ii, k, creditavel=1.0, f=0.0):
     return dict(conta=conta, ano=2033, tipo="despesa", valor=valor, pc_embutido=pce, pis_cofins_vigente=0.0, iss_icms_embutido=ii,
-                fator_icms=0.0, k=k, ibs_cbs_cobrado_pleno=1.0, cred_ibs_cbs_pleno=creditavel, creditavel=creditavel, frac=1.0, estorno=0.0)
+                fator_icms=f, base_cred_pc=1.0, k=k, ibs_cbs_cobrado_pleno=1.0, cred_ibs_cbs_pleno=creditavel, creditavel=creditavel,
+                frac=1.0, estorno=0.0)
 
 
-def test_conta_com_credito_mantem_valor_e_credita_sobre_ele():
-    calc = pd.DataFrame([_calc("A", -9075.0, 0.0925, 0.05, 0.28)])
+SEM_EFD = pd.DataFrame({"base": [], "cred": []})
+
+
+def test_conta_com_credito_sem_iss_mantem_valor_e_credita_sobre_ele():
+    calc = pd.DataFrame([_calc("A", -9075.0, 0.0925, 0.0, 0.28)])
     ef = pd.DataFrame({"base": [10000.0], "cred": [925.0]}, index=["A"])
     r = _regra_efd(calc, ef).loc[("A", 2033)]
-    assert r["red"] == pytest.approx(0.0)
+    assert r["red"] == pytest.approx(0.0) and r["red_ii"] == pytest.approx(0.0)
     assert r["liq"] == pytest.approx(-9075.0)
     assert r["cred"] == pytest.approx(0.28 * 9075.0)
 
 
-def test_conta_sem_credito_tira_so_pis_cofins_e_mantem_iss():
+def test_conta_com_credito_perde_iss_sobre_o_preco_pago():
+    calc = pd.DataFrame([_calc("A", -9075.0, 0.0925, 0.05, 0.28)])
+    ef = pd.DataFrame({"base": [10000.0], "cred": [925.0]}, index=["A"])
+    r = _regra_efd(calc, ef).loc[("A", 2033)]
+    assert r["red_ii"] == pytest.approx(500.0)              # 5% de 10.000 (preço pago)
+    assert r["liq"] == pytest.approx(-8575.0)
+
+
+def test_conta_sem_credito_tira_pis_cofins_e_iss_em_2033():
     calc = pd.DataFrame([_calc("B", -10000.0, 0.0925, 0.05, 0.28)])
-    ef = pd.DataFrame({"base": [], "cred": []})
-    r = _regra_efd(calc, ef).loc[("B", 2033)]
-    assert r["red"] == pytest.approx(925.0)
+    r = _regra_efd(calc, SEM_EFD).loc[("B", 2033)]
+    assert r["red"] == pytest.approx(925.0) and r["red_ii"] == pytest.approx(500.0)
+    assert r["liq"] == pytest.approx(-8575.0)
+
+
+def test_iss_fica_enquanto_existe_e_sai_da_base_do_cbs():
+    calc = pd.DataFrame([_calc("B", -10000.0, 0.0925, 0.05, 0.10, f=1.0)])   # 2027–2028: ISS integral
+    r = _regra_efd(calc, SEM_EFD).loc[("B", 2033)]
+    assert r["red_ii"] == pytest.approx(0.0)
     assert r["liq"] == pytest.approx(-9075.0)
+    assert r["cred"] == pytest.approx(0.10 * (9075.0 - 500.0))
 
 
 def test_sem_credito_de_ibs_cbs_o_tributo_vira_custo():
     calc = pd.DataFrame([_calc("C", -10000.0, 0.0365, 0.0, 0.28, creditavel=0.0)])
-    ef = pd.DataFrame({"base": [], "cred": []})
-    r = _regra_efd(calc, ef).loc[("C", 2033)]
+    r = _regra_efd(calc, SEM_EFD).loc[("C", 2033)]
     assert r["liq"] == pytest.approx(-(9635.0 * 1.28))
     assert r["cred"] == pytest.approx(0.0)
