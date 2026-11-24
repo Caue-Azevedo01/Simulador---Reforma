@@ -37,7 +37,7 @@ ordem;palavras;contexto;exceto;tratamento;grupo_dre;confianca;observacao
 74,5;BOLSAS DE ESTUDO|BOLSA DE ESTUDO|AUXILIO EDUCACAO;;;beneficio_bolsa;Despesas com pessoal;0,6;Bolsa de estudo: redução de 60% e crédito condicionado à convenção (convencao_educacao)
 75;TREINAMENTO|CURSOS;;;beneficio_educacao;Despesas com pessoal;0,5;Treinamento ligado à atividade: alíquota padrão com crédito
 76;VALE TRANSPORTE;;;vale_transporte;Despesas com pessoal;0,6;Vale-transporte: transporte coletivo (PIS/COFINS cumulativo embutido) – sem IBS/CBS na reforma
-76,5;TRANSPORTE DE FUNCIONARIO;;;beneficio_sem_credito;Despesas com pessoal;0,5;Fretamento de empregados: premissa conservadora sem crédito (art. 57)
+76,5;TRANSPORTE DE FUNCIONARIO;;;servico_pj;Despesas com pessoal;0,5;Fretamento de empregados (turno noturno e CDs): crédito pela tese do vale-transporte (art. 57, §3º, IV – decisão de 24/11/2026)
 77;ESTAGIARIOS|SEGURO DE VIDA;;;pessoal;Despesas com pessoal;0,7;Bolsa de estágio / seguro de vida
 78;EVENTOS SOCIAIS|ACIDENTE ASSOCIADOS;;;beneficio_sem_credito;Despesas com pessoal;0,55;Uso e consumo pessoal – sem crédito
 80;ALUGUEL PF;;;aluguel_imovel_pf;Ocupação;0,8;Locador pessoa física
