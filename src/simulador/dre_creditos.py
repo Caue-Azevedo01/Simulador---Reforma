@@ -71,6 +71,13 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
         cs = list(dict.fromkeys(c for c in cs if c))
         L.append(dict(desp=r.desp, prov=r.prov, ver=r.ver, rms=r.rms, descr=r.descricao, h=r.valor_cliente, contas=cs,
                       folha=bool(reds or r.rms), pct=bool(r.pct), sint=False))
+    # contas da ECD que o modelo do cliente não liga a nenhuma rubrica (config/dre_contas_extras.csv: conta;rubrica)
+    from .config import _csv as _csv_x
+    if (cfg.pasta / "dre_contas_extras.csv").exists():
+        for r in _csv_x("dre_contas_extras.csv", cfg.pasta).itertuples():
+            alvo = next((l for l in L if l["folha"] and normaliza(l["descr"]) == normaliza(r.rubrica)), None)
+            if alvo is not None and r.conta not in alvo["contas"]:
+                alvo["contas"].append(r.conta)
     # conta repetida em mais de uma rubrica do modelo (ex.: reduzido do RMS usado em duas linhas): fica só na primeira
     vistas = set()
     for l in L:
