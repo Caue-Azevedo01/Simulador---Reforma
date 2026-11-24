@@ -233,6 +233,7 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
         for r in red.sort_values("reduzido", key=lambda x: x.str.len()).itertuples():
             cod_conta.setdefault(r.conta, str(r.reduzido))
     cod_conta.update({c: r_ for r_, c in red_cons.items()})
+    R["embutidos"] = _embutidos_m1(pasta)
     topo = _topo(R, cl, cod_conta)
     from .despesas import classes_locacao
     calc_loc = calc[calc["tratamento"].astype(str).str.startswith("loc_")].copy()
@@ -271,6 +272,41 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
                 nome_efd=nome_efd)
     _ajusta_ir(M, cfg)
     return M
+
+
+def _borda_esq(cel, cor="E59A19", largura=19050, lado="lnL"):
+    """Linha vertical na célula (divisão entre os anos na tabela da DRE): lnL à esquerda, lnR à direita."""
+    from pptx.oxml.ns import qn
+    tcPr = cel._tc.get_or_add_tcPr()
+    for e in tcPr.findall(qn(f"a:{lado}")):
+        tcPr.remove(e)
+    ln = tcPr.makeelement(qn(f"a:{lado}"), {"w": str(largura), "cap": "flat", "cmpd": "sng", "algn": "ctr"})
+    sf = ln.makeelement(qn("a:solidFill"), {})
+    sf.append(sf.makeelement(qn("a:srgbClr"), {"val": cor}))
+    ln.append(sf)
+    ln.append(ln.makeelement(qn("a:prstDash"), {"val": "solid"}))
+    tcPr.insert(0 if lado == "lnL" else len(tcPr.findall(qn("a:lnL"))), ln)
+
+
+def _outros(v: dict, a: int) -> float:
+    """Parte da variação 2025 → ano que não é PIS/COFINS nem ICMS/ISS retirado nem IR/CSLL: CBS/IBS que vira custo (sem crédito), estorno
+    de crédito (perdas, doações), débito sobre receitas e crédito de PIS/COFINS de hoje lançado fora da despesa. Sinal da DRE."""
+    return float(v["liq"][a] - v["ecd"] - v.get("red", {}).get(a, 0.0) - v.get("red_ii", {}).get(a, 0.0)
+                 - v.get("dec", {}).get(a, {}).get("ir_csll", 0.0))
+
+
+def _embutidos_m1(pasta) -> dict:
+    """PIS/COFINS monofásico e ICMS-ST embutidos que saem do custo das mercadorias, por ano (módulo 1 – simulador.db)."""
+    import sqlite3
+    arq = Path(pasta) / "simulador.db"
+    if not arq.exists():
+        return {}
+    try:
+        with sqlite3.connect(f"file:{arq.as_posix()}?mode=ro", uri=True) as con:
+            t = pd.read_sql("SELECT ano, SUM(mono_fora) AS mono, SUM(st_fora) AS st FROM resultado_agregado WHERE dimensao = 'total' GROUP BY ano", con)
+    except Exception:  # noqa: BLE001
+        return {}
+    return {int(r.ano): (float(r.mono or 0.0), float(r.st or 0.0)) for r in t.itertuples()}
 
 
 def _ifrs16(descr: str) -> bool:
@@ -411,9 +447,24 @@ def _topo(R: dict, cl: pd.DataFrame, cod_conta: dict) -> list[dict]:
     def sub(rot, filhos, cod=""):
         val = {a: sum(f["val"][a] for f in filhos) for a in ANOS_DRE}
         cr = {a: sum(f["cr"][a] for f in filhos) for a in ANOS_DRE}
-        return dict(cod=cod, rot=rot, folha=False, val=val, cr=cr)
+        x_ = dict(cod=cod, rot=rot, folha=False, val=val, cr=cr)
+        for k_ in ("rd", "ri", "cu"):
+            x_[k_] = {a: sum(f[k_][a] for f in filhos) for a in ANOS_DRE}
+        return x_
+
+    def decompoe(f, pc=0.0, ii=0.0):
+        """Variação 2025 → ano de uma linha do topo: PIS/COFINS e ICMS que saem (pc, ii – frações da variação ou valores) e o resto."""
+        f["rd"], f["ri"], f["cu"] = {}, {}, {}
+        for a in ANOS_DRE:
+            dv = f["val"][a] - f["val"][ANOS_DRE[0]]
+            rd_ = pc(a) if callable(pc) else pc * dv
+            ri_ = ii(a) if callable(ii) else ii * dv
+            f["rd"][a], f["ri"][a], f["cu"][a] = rd_, ri_, dv - rd_ - ri_
+        return f
 
     rec = folhas(lo == "receita", "f_rb"); dev = folhas(lo == "devolucao", "f_rb")
+    for f in rec + dev:
+        decompoe(f)
     s_rec = sub("Receita com Venda", rec); s_dev = sub("Descontos e Vendas Canceladas", dev)
     vb = sub("Vendas Brutas", [s_rec, s_dev])
     trib = cl[lo == "tributo"]
@@ -424,6 +475,8 @@ def _topo(R: dict, cl: pd.DataFrame, cod_conta: dict) -> list[dict]:
         imp.append(dict(cod="", rot="IPI s/ Vendas", folha=True, val=ser(A["ipi"]), cr=dict(zero)))
     imp += [dict(cod="", rot="CBS s/ Vendas", folha=True, val=ser(A["cbs"]), cr=dict(zero)),
             dict(cod="", rot="IBS s/ Vendas", folha=True, val=ser(A["ibs"]), cr=dict(zero))]
+    for f in imp:
+        decompoe(f, pc=1.0 if f["rot"].startswith("PIS") else 0.0, ii=1.0 if f["rot"].startswith("ICMS") else 0.0)
     s_imp = sub("Impostos sobre vendas", imp)
     rl = sub("Receita Líquida", [vb, s_imp])
     cmv = folhas((lo == "cmv") & ~perd & ~bon, "f_cmv")
@@ -432,11 +485,17 @@ def _topo(R: dict, cl: pd.DataFrame, cod_conta: dict) -> list[dict]:
     cred_compras = {a: (float(m1.at[a, "pis_cofins_credito"]) * esc if a == ANOS_DRE[0] else float(ap.at[a, "cred_ibs_cbs_compras"]))
                     for a in ANOS_DRE}
     tot_cmv = sum(f["val"][ANOS_DRE[0]] for f in cmv) or 1.0
+    # PIS/COFINS monofásico e ICMS-ST embutidos que saem do custo (módulo 1, mesma escala do CMV da DRE: valor de 2025 × fração do custo simulado)
+    emb = R.get("embutidos", {})
+    c0 = float(fat.at[ANOS_DRE[0], "cmv_sim"]) if "cmv_sim" in fat.columns else 0.0
     for f in cmv:
         f["cr"] = {a: cred_compras[a] * f["val"][ANOS_DRE[0]] / tot_cmv for a in ANOS_DRE}
+        v0 = -f["val"][ANOS_DRE[0]]
+        decompoe(f, pc=lambda a, v0=v0: v0 * emb.get(a, (0.0, 0.0))[0] / c0 if c0 else 0.0,
+                 ii=lambda a, v0=v0: v0 * emb.get(a, (0.0, 0.0))[1] / c0 if c0 else 0.0)
     s_cmv = sub("Custo das Mercadorias Vendidas", cmv)
     mpdv = sub("Margem de PDV", [rl, s_cmv])
-    bonf = folhas(bon, None)                       # bonificações mantidas no valor de 2025
+    bonf = [decompoe(f) for f in folhas(bon, None)]  # bonificações mantidas no valor de 2025
     s_bon = sub("Recomposição da Margem e Outras Receitas Comerciais (bonificações)", bonf)
     mc = sub("Margem Comercial", [mpdv, s_bon])
     for x in [vb, s_rec] + rec + [s_dev] + dev + [s_imp] + imp + [rl, s_cmv] + cmv + [mpdv, s_bon] + bonf + [mc]:
@@ -470,8 +529,9 @@ def _linhas_dre(M: dict) -> list[dict]:
     L, filhos, casado = M["L"], M["filhos"], M["casado"]
     topo = M["topo"]
     mc = next(x for x in topo if x["rot"] == "Margem Comercial")
-    out = [dict(x) for x in topo]
     ANOS = ANOS_DRE
+    # topo (receita, tributos sobre vendas, CMV): a variação vem do módulo 1 – entra inteira na coluna "CBS/IBS sem crédito e outros"
+    out = [dict(x) for x in topo]
 
     def vals(l):
         v = l["v"]
@@ -481,7 +541,10 @@ def _linhas_dre(M: dict) -> list[dict]:
             cr[a] = v[a]
             rd[a] = v.get("red", {}).get(a, 0.0)
             ri[a] = v.get("red_ii", {}).get(a, 0.0)
-        return val, cr, rd, ri
+        cu = {ANOS[0]: 0.0}
+        for a in ANOS[1:]:
+            cu[a] = _outros(v, a) if "liq" in v else 0.0
+        return val, cr, rd, ri, cu
 
     vc = {}
     for i, l in enumerate(L):
@@ -491,22 +554,26 @@ def _linhas_dre(M: dict) -> list[dict]:
         if l["pct"]:
             continue
         if l["folha"]:
-            val, cr, rd, ri = vc[i]
+            val, cr, rd, ri, cu = vc[i]
         else:
             fs = filhos.get(i, [])
             val = {a: sum(vc[j][0][a] for j in fs) for a in ANOS}
             cr = {a: sum(vc[j][1][a] for j in fs) for a in ANOS}
             rd = {a: sum(vc[j][2][a] for j in fs) for a in ANOS}
             ri = {a: sum(vc[j][3][a] for j in fs) for a in ANOS}
+            cu = {a: sum(vc[j][4][a] for j in fs) for a in ANOS}
             if i not in casado:                       # total da DRE: parte da margem comercial do topo
                 val = {a: val[a] + mc["val"][a] for a in ANOS}
                 cr = {a: cr[a] + mc["cr"][a] for a in ANOS}
+                cu = {a: cu[a] + mc["cu"][a] for a in ANOS}
+                rd = {a: rd[a] + mc["rd"][a] for a in ANOS}
+                ri = {a: ri[a] + mc["ri"][a] for a in ANOS}
         if max(abs(x) for x in list(val.values()) + list(cr.values())) < 500:
             continue
         cod = l["desp"] or l["rms"]
         if l["desp"] and l["rms"]:
             cod = f"{l['desp']} · {l['rms']}"
-        out.append(dict(cod=cod or "", rot=l["descr"], folha=l["folha"], val=val, cr=cr, rd=rd, ri=ri, idx=i))
+        out.append(dict(cod=cod or "", rot=l["descr"], folha=l["folha"], val=val, cr=cr, rd=rd, ri=ri, cu=cu, idx=i))
     # margens em % da receita líquida (margem comercial, lucro bruto, EBITDA e lucro líquido – primeira ocorrência)
     rl = next((x for x in out if normaliza(x["rot"]).startswith("RECEITA LIQUIDA")), None)
     if rl:
@@ -627,7 +694,7 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
     _cor_hiperlink(d.prs)
     chaves = [k for k in ORDEM if k in set(grupo.values())]
     dre = _linhas_dre(M)
-    POR_PAG = 26
+    POR_PAG = 24
     pags = [dre[i:i + POR_PAG] for i in range(0, len(dre), POR_PAG)]
     pag_de = {r["idx"]: k for k, pg in enumerate(pags) for r in pg if r.get("idx") is not None}     # índice da página da DRE
     relev = lambda v: max(abs(v[c]) for c in ("ecd", "base", "c25", 2027, 2033)) >= 0.5e3
@@ -701,7 +768,7 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
     cab = ["Reduzido", "Rubrica", "2025 vlr. cont.", "Cred 2025 PIS/COFINS"]
     ANOS_PPT = (2025, 2027, 2033)                 # no PowerPoint: ano-base, ano de teste e regime pleno
     for a in ANOS_PPT[1:]:
-        cab += [f"{a} vlr. cont.", f"PIS/COFINS retirado {a}", f"ICMS/ISS retirado {a}", f"Cred {a} CBS/IBS"]
+        cab += [f"PIS/COFINS retirado {a}", f"ICMS/ISS retirado {a}", f"CBS/IBS sem crédito e outros {a}", f"{a} vlr. cont.", f"Cred {a} CBS/IBS"]
     cod_ = lambda c: (c if len(c) <= 13 else c[:12] + "…") or " "      # célula vazia herdaria a fonte padrão (linha alta)
     for k_, pg in enumerate(pags, 1):
         s = d.slide("DRE com créditos", f"DRE com os créditos – 2025 (PIS/COFINS), 2027 e 2033 (CBS/IBS) ({k_}/{len(pags)})",
@@ -710,13 +777,19 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
         pc_ = lambda v: f"{v:.1%}".replace(".", ",")
         def cels(r, a):
             if r.get("pct"):
-                return (pc_(r["val"][a]), " ") if a == ANOS_PPT[0] else (pc_(r["val"][a]), " ", " ", " ")
+                return (pc_(r["val"][a]), " ") if a == ANOS_PPT[0] else (" ", " ", " ", pc_(r["val"][a]), " ")
             if a == ANOS_PPT[0]:
                 return _mi(r["val"][a]), _mi(r["cr"][a])
-            return (_mi(r["val"][a]), _mi((r.get("rd") or {}).get(a, 0.0)), _mi((r.get("ri") or {}).get(a, 0.0)), _mi(r["cr"][a]))
+            cu_ = (r.get("cu") or {}).get(a)
+            return (_mi((r.get("rd") or {}).get(a, 0.0)), _mi((r.get("ri") or {}).get(a, 0.0)),
+                    _mi(cu_) if cu_ is not None else " ", _mi(r["val"][a]), _mi(r["cr"][a]))
         lin = [[cod_(r["cod"]), r["rot"][:40]] + [x for a in ANOS_PPT for x in cels(r, a)] for r in pg]
-        tb_ = d.tabela(s, 0.6, 1.7, 12.1, 0.185 * (len(lin) + 1), cab, lin, [0.9, 2.8] + [0.84] * 10, size=6.5,
+        tb_ = d.tabela(s, 0.6, 1.7, 12.1, 0.185 * (len(lin) + 1), cab, lin, [0.82, 2.4] + [0.74] * 12, size=6,
                        destaque=lambda i, pg=pg: not pg[i]["folha"])
+        for row in tb_.rows:                       # divisão entre os anos (2025 | 2027 | 2033)
+            for k_c in (2, 4, 9):
+                _borda_esq(row.cells[k_c])
+                _borda_esq(row.cells[k_c - 1], lado="lnR")
         for k_r, row in enumerate(tb_.rows):
             row.height = Inches(0.185)
             for k_c, c_ in enumerate(row.cells):
@@ -747,8 +820,15 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
                 ks = {grupo.get(j) for j in M["filhos"].get(i, []) if grupo.get(j) in chaves}
                 if len(ks) == 1:
                     liga_celula(s, row.cells[1], ks.pop())
+        # marcadores dos conjuntos de colunas, logo abaixo da tabela
+        y_m = 1.7 + 0.185 * (len(lin) + 1) + 0.16
+        larg_ = [0.82, 2.4] + [0.74] * 12
+        x_ = [0.6 + sum(larg_[:j]) for j in range(len(larg_) + 1)]
+        for c0, c1, rot_ in ((2, 4, "Apuração do custo líquido – 2025"), (4, 9, "Projeção para 2027"), (9, 14, "Projeção para 2033")):
+            d.box(s, x_[c0] + 0.03, y_m, x_[c1] - x_[c0] - 0.06, 0.025, GOLD, radius=False)
+            d.tb(s, x_[c0], y_m + 0.03, x_[c1] - x_[c0], 0.2, rot_, size=7, bold=True, color=NAVY, align=PP_ALIGN.CENTER)
         if any("BONIFIC" in normaliza(r["rot"]) for r in pg):             # verbas comerciais: definição pendente do cliente
-            d.tb(s, 0.6, 1.7 + 0.185 * (len(lin) + 1) + 0.03, 12.1, 0.3,
+            d.tb(s, 0.6, y_m + 0.24, 12.1, 0.3,
                  "Bonificações mantidas no valor de 2025 – standby: aguardando a definição interna do Cliente sobre o tratamento das verbas "
                  "comerciais (bonificações, descontos e incentivos concedidos e recebidos – acórdão do STJ; e-mail do cliente de 13/11).",
                  size=7, italic=True)
@@ -894,7 +974,8 @@ def _slide_fluxo(d, M):
                                      "na coluna 'PIS/COFINS retirado'. ICMS e ISS embutidos (custo hoje: o supermercado não credita o ICMS de uso e consumo "
                                      "nem de energia) saem com o cronograma – 100% de custo em 2027–2028, 90% a 60% de 2029 a 2032, extintos em 2033 (ADCT, "
                                      "art. 128) – na coluna 'ICMS/ISS retirado'. O CBS/IBS vem por fora sobre esse valor e volta "
-                                     "como crédito (art. 47) – sem crédito (uso pessoal, bares e restaurantes), vira custo. 'vlr. cont.' = valor do lançamento "
+                                     "como crédito (art. 47) – sem crédito (uso pessoal, bares e restaurantes), vira custo: coluna 'CBS/IBS sem "
+                                     "crédito e outros' (inclui estornos em perdas e doações). Valor do ano = 2025 + retirados + essa coluna (exceto IR/CSLL, recalculado sobre o lucro). 'vlr. cont.' = valor do lançamento "
                                      "na DRE; o crédito de CBS/IBS é informativo (já compensado no valor)."),
         ("5. Leitura dos slides", "Valores em R$ mil (1 = mil reais; 10 = dez mil reais). Na DRE, as rubricas em negrito têm crédito (PIS/COFINS hoje ou CBS/IBS na reforma); clique na "
                                   "rubrica para ir ao slide do grupo, com as contas contábeis e os comentários de cada despesa (base legal e pontos "
@@ -1295,16 +1376,16 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
                    "crédito, vira custo). IR/CSLL dos anos simulados: 34% sobre a variação do lucro antes dos impostos.", F["sub"])
     cab = ["Desp", "Prov", "Ver", "Conta (RMS)", "Descrição", "2025 – modelo do cliente", "Saldo ECD 2025", "Base de crédito EFD 2025",
            "Diferença (base EFD − despesa ECD)", "Cred 2025 (PIS/COFINS – EFD)", "2025 Ex. Cred", "Cred 2027 (CBS + IBS)", "2027 + Cred",
-           "PIS/COFINS retirado 2027", "ICMS/ISS retirado 2027"]
+           "PIS/COFINS retirado 2027", "ICMS/ISS retirado 2027", "CBS/IBS sem crédito e outros 2027"]
     for a in ANOS_PLENOS:
-        cab += [f"Cred CBS {a}", f"Cred IBS {a}", f"{a} + Cred", f"PIS/COFINS retirado {a}", f"ICMS/ISS retirado {a}"]
+        cab += [f"Cred CBS {a}", f"Cred IBS {a}", f"{a} + Cred", f"PIS/COFINS retirado {a}", f"ICMS/ISS retirado {a}", f"CBS/IBS sem crédito e outros {a}"]
     ANOS_R = [2027] + ANOS_PLENOS
     nome_cab = {f"{a} + Cred": f"{a} vlr. cont." for a in ANOS_R}
     nome_cab["Saldo ECD 2025"] = "2025 vlr. cont. (ECD)"
     cab += ["Contas contábeis", "Origem do crédito na EFD", "Comentários (slide do grupo)"]
     CJ = {c: j for j, c in enumerate(cab)}
     H0 = 3
-    p0, p1 = CJ[f"Cred CBS {ANOS_PLENOS[0]}"], CJ[f"ICMS/ISS retirado {ANOS_PLENOS[-1]}"]
+    p0, p1 = CJ[f"Cred CBS {ANOS_PLENOS[0]}"], CJ[f"CBS/IBS sem crédito e outros {ANOS_PLENOS[-1]}"]
     for j, c in enumerate(cab):
         ws.write(H0, j, nome_cab.get(c, c), F["hd2"] if p0 <= j <= p1 else F["hd"])
     ws.set_row(H0, 45)
@@ -1326,6 +1407,7 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
         for a in ANOS_R:
             ws.write_number(x, CJ[f"PIS/COFINS retirado {a}"], 0.0, fn)
             ws.write_number(x, CJ[f"ICMS/ISS retirado {a}"], 0.0, fn)
+            ws.write_blank(x, CJ[f"CBS/IBS sem crédito e outros {a}"], None, fn)
         for a in ANOS_PLENOS:
             ws.write_number(x, CJ[f"Cred CBS {a}"], t["cr"][a] * cbs_frac[a], fn)
             ws.write_number(x, CJ[f"Cred IBS {a}"], t["cr"][a] * (1 - cbs_frac[a]), fn)
@@ -1374,7 +1456,7 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
             ws.write(r, CJ["Comentários (slide do grupo)"], ref + (f" ({arquivo_pptx})" if arquivo_pptx else ""), F["com"])
         else:                                           # subtotal: soma das folhas; total sem subtotal casado (Lucro Bruto, EBITDA, Lucro) + Margem Comercial
             fs = [lx[j] for j in filhos.get(i, [])]
-            for col in num_cols + ["2025 Ex. Cred", "2027 + Cred"] + [f"{a} + Cred" for a in ANOS_PLENOS] +                     [f"{t_} retirado {a}" for a in ANOS_R for t_ in ("PIS/COFINS", "ICMS/ISS")]:
+            for col in num_cols + ["2025 Ex. Cred", "2027 + Cred"] + [f"{a} + Cred" for a in ANOS_PLENOS] +                     [f"{t_} retirado {a}" for a in ANOS_R for t_ in ("PIS/COFINS", "ICMS/ISS")] +                     [f"CBS/IBS sem crédito e outros {a}" for a in ANOS_R]:
                 j = CJ[col]
                 f_ = "=" + "+".join(rc_(rr, j) for rr in fs) if fs else "=0"
                 f_ = f_ if len(f_) < 8000 else f"=SUM({rc_(min(fs), j)}:{rc_(max(fs), j)})"
@@ -1389,6 +1471,7 @@ def gerar_excel(M: dict, destino, slide_de: dict, arquivo_pptx: str = "") -> Non
             for a in ANOS_R:                                # tributos que saem do preço (R$, + = despesa menor)
                 ws.write_number(r, CJ[f"PIS/COFINS retirado {a}"], l["v"].get("red", {}).get(a, 0.0), fn)
                 ws.write_number(r, CJ[f"ICMS/ISS retirado {a}"], l["v"].get("red_ii", {}).get(a, 0.0), fn)
+                ws.write_number(r, CJ[f"CBS/IBS sem crédito e outros {a}"], _outros(l["v"], a), fn)
         if folha and l["v"]["aluguel"]:                 # memória da premissa de locação (não entra nos totais)
             v = l["v"]; rm = r + 1
             ws.write(rm, 4, f"        dos quais {frac:.0%} em imóveis que já integraram o patrimônio do Cliente (premissa – não somado)", F["memot"])
