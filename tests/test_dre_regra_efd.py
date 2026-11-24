@@ -18,7 +18,7 @@ SEM_EFD = pd.DataFrame({"base": [], "cred": []})
 def test_conta_com_credito_sem_iss_mantem_valor_e_credita_sobre_ele():
     calc = pd.DataFrame([_calc("A", -9075.0, 0.0925, 0.0, 0.28)])
     ef = pd.DataFrame({"base": [10000.0], "cred": [925.0]}, index=["A"])
-    r = _regra_efd(calc, ef).loc[("A", 2033)]
+    r = _regra_efd(calc, ef, bruto=False).loc[("A", 2033)]
     assert r["red"] == pytest.approx(0.0) and r["red_ii"] == pytest.approx(0.0)
     assert r["liq"] == pytest.approx(-9075.0)
     assert r["cred"] == pytest.approx(0.28 * 9075.0)
@@ -27,21 +27,21 @@ def test_conta_com_credito_sem_iss_mantem_valor_e_credita_sobre_ele():
 def test_conta_com_credito_perde_iss_sobre_o_preco_pago():
     calc = pd.DataFrame([_calc("A", -9075.0, 0.0925, 0.05, 0.28)])
     ef = pd.DataFrame({"base": [10000.0], "cred": [925.0]}, index=["A"])
-    r = _regra_efd(calc, ef).loc[("A", 2033)]
+    r = _regra_efd(calc, ef, bruto=False).loc[("A", 2033)]
     assert r["red_ii"] == pytest.approx(500.0)              # 5% de 10.000 (preço pago)
     assert r["liq"] == pytest.approx(-8575.0)
 
 
 def test_conta_sem_credito_tira_pis_cofins_e_iss_em_2033():
     calc = pd.DataFrame([_calc("B", -10000.0, 0.0925, 0.05, 0.28)])
-    r = _regra_efd(calc, SEM_EFD).loc[("B", 2033)]
+    r = _regra_efd(calc, SEM_EFD, bruto=False).loc[("B", 2033)]
     assert r["red"] == pytest.approx(925.0) and r["red_ii"] == pytest.approx(500.0)
     assert r["liq"] == pytest.approx(-8575.0)
 
 
 def test_iss_fica_enquanto_existe_e_sai_da_base_do_cbs():
     calc = pd.DataFrame([_calc("B", -10000.0, 0.0925, 0.05, 0.10, f=1.0)])   # 2027–2028: ISS integral
-    r = _regra_efd(calc, SEM_EFD).loc[("B", 2033)]
+    r = _regra_efd(calc, SEM_EFD, bruto=False).loc[("B", 2033)]
     assert r["red_ii"] == pytest.approx(0.0)
     assert r["liq"] == pytest.approx(-9075.0)
     assert r["cred"] == pytest.approx(0.10 * (9075.0 - 500.0))
@@ -49,6 +49,33 @@ def test_iss_fica_enquanto_existe_e_sai_da_base_do_cbs():
 
 def test_sem_credito_de_ibs_cbs_o_tributo_vira_custo():
     calc = pd.DataFrame([_calc("C", -10000.0, 0.0365, 0.0, 0.28, creditavel=0.0)])
-    r = _regra_efd(calc, SEM_EFD).loc[("C", 2033)]
+    r = _regra_efd(calc, SEM_EFD, bruto=False).loc[("C", 2033)]
     assert r["liq"] == pytest.approx(-(9635.0 * 1.28))
     assert r["cred"] == pytest.approx(0.0)
+
+
+# preço bruto mantido (decisão de 24/11/2026): o fornecedor não tira os tributos do preço; o tributo fica dentro do valor contábil
+def test_bruto_conta_com_credito_perde_o_pis_cofins_e_credita_cbs_sobre_o_preco_cheio():
+    calc = pd.DataFrame([_calc("A", -9075.0, 0.0925, 0.0, 0.28)])
+    ef = pd.DataFrame({"base": [10000.0], "cred": [925.0]}, index=["A"])
+    r = _regra_efd(calc, ef).loc[("A", 2033)]
+    assert r["vc25"] == pytest.approx(-10000.0) and r["cpc25"] == pytest.approx(925.0)
+    assert r["vc"] == pytest.approx(-10000.0) and r["base"] == pytest.approx(-10000.0)
+    assert r["cob"] == pytest.approx(-2800.0) and r["cr"] == pytest.approx(2800.0)
+    assert r["liq"] == pytest.approx(-10000.0)                 # custo sobe o crédito de PIS/COFINS que acaba
+    assert r["cred_pc_hoje"] == pytest.approx(-925.0)
+
+
+def test_bruto_iss_fica_no_preco_e_sai_so_da_base():
+    calc = pd.DataFrame([_calc("B", -10000.0, 0.0925, 0.05, 0.10, f=1.0)])
+    r = _regra_efd(calc, SEM_EFD).loc[("B", 2033)]
+    assert r["red"] == pytest.approx(0.0) and r["red_ii"] == pytest.approx(0.0)
+    assert r["base"] == pytest.approx(-9500.0) and r["cr"] == pytest.approx(950.0)
+    assert r["liq"] == pytest.approx(-10000.0)
+
+
+def test_bruto_sem_credito_cbs_sobre_o_preco_cheio_vira_custo():
+    calc = pd.DataFrame([_calc("C", -10000.0, 0.0365, 0.0, 0.28, creditavel=0.0)])
+    r = _regra_efd(calc, SEM_EFD).loc[("C", 2033)]
+    assert r["liq"] == pytest.approx(-12800.0)
+    assert r["vc"] + r["cob"] + r["cr"] + r["est"] == pytest.approx(r["liq"])
