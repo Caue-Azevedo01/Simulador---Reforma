@@ -1085,7 +1085,7 @@ def _slide_locacao(d, M, ls):
     from .apresentacao import LIGHT, NAVY, RED
     frac = M["frac"]; f_ = f"{frac:.0%}"
     s = d.slide("Créditos sobre despesas", "Locação de imóveis por tipo de locador",
-                "Valores em R$ mil (1 = mil reais). Aluguel de 2025 pela ECD por classe de locador (planilha do cliente); CBS/IBS e efeito do módulo 2.")
+                "Valores em R$ mil (1 = mil reais). Aluguel de 2025 pela ECD por classe de locador (planilha do cliente); CBS/IBS e efeito pela regra da DRE (crédito de PIS/COFINS na EFD).")
     cl_, lc = M["calc_loc"], M["classes_loc"]
     nomes = {"loc_pr_integrou": "Partes relacionadas – imóvel já foi do Cliente", "loc_pr": "Partes relacionadas – demais imóveis",
              "loc_terceiro_regular": "Terceiros (lucro presumido)", "loc_imune": "Entidade imune", "loc_isenta": "Entidade isenta (a confirmar)",
@@ -1148,8 +1148,8 @@ def _slide_locacao(d, M, ls):
           f"perde o crédito de 9,25% sem compensação e o aluguel sobe ~6,2%: R$ {_mi(-ef_m2)} mil por ano a partir de 2027 – negociar o "
           "preço líquido nos contratos.", {})],
         [("Na reforma (CBS/IBS): ", {"bold": True, "color": NAVY}),
-         ("crédito ao locatário com redução de 70% (LC 214/2025, art. 261); a LC 214 não repete a vedação. Imune, isenta e Simples: sem crédito "
-          f"(custo sobe ~10,2%). Se vier restrição equivalente, perde-se o CBS/IBS dos imóveis que já foram da empresa: R$ {_mi(r27)} mil em 2027 e "
+         ("crédito ao locatário com redução de 70% (LC 214/2025, art. 261); a LC 214 não repete a vedação. Imune, isenta e Simples: sem CBS/IBS "
+          f"e sem crédito – o valor de hoje se mantém (o crédito de PIS/COFINS de hoje já está fora do saldo). Se vier restrição equivalente, perde-se o CBS/IBS dos imóveis que já foram da empresa: R$ {_mi(r27)} mil em 2027 e "
           f"R$ {_mi(r33)} mil em 2033.", {})]], size=9 if w > 10 else 8)
     return s
 

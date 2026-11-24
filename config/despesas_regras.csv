@@ -67,7 +67,7 @@ ordem;palavras;contexto;exceto;tratamento;grupo_dre;confianca;observacao
 108,5;BRINDES;;;brinde;Outras despesas;0,7;Brinde: débito sobre o valor de mercado na saída (≈ custo sem crédito)
 108,7;REFEICOES|REFEICAO EM VIAGEM;;;refeicao_restaurante;Outras despesas;0,6;Refeição em restaurante: redução de 40% e crédito vedado (arts. 275–276)
 109;REPRODUCOES|REVISTAS E PUBLICACOES|LANCHES;;;material_consumo;Outras despesas;0,6;Bens de consumo (lanches servidos na empresa: creditáveis)
-110,5;HOSPEDAGEM|HOTEL;;;hospedagem;Outras despesas;0,7;Hotelaria: redução de 40% e crédito vedado (a confirmar)
+110,5;HOSPEDAGEM|HOTEL;;;hospedagem;Outras despesas;0,7;Hotelaria: redução de 40% e crédito vedado (LC 214/2025, art. 283)
 110,6;DIARIAS|REEMBOLSO DE KM|REEMBOLSO KM|QUILOMETRAGEM;;;pessoal;Despesas com pessoal;0,7;Diárias e reembolso de quilometragem ao empregado: não são aquisição de bem ou serviço (art. 6º)
 111;PASSAGENS|CONDUCAO|ESTACIONAMENTO|PEDAGIO|OUTRAS DESPESAS DE VIAGENS|DESPESAS COM VIAGENS;;;servico_pj;Outras despesas;0,6;Viagens a serviço
 112;LICENCIAMENTO;;;tributo;Tributos e taxas;0,9;Licenciamento de veículos (taxa)

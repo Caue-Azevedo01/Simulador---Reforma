@@ -30,7 +30,7 @@ tema69_pis_cofins_sem_icms;1;Módulo 2: 1 = PIS/COFINS embutido sem o ICMS na ba
 holding_rateio_sem_credito;1;Módulo 2: 1 = despesas da holding cobradas por nota de débito (rateio) sem IBS/CBS e sem crédito (tratamento rateio_nota_debito) – 0 = usa servico_pj (holding fatura serviço com nota fiscal e há crédito)
 guerrilha_sem_credito;1;Módulo 2: 1 = marketing de guerrilha e influenciadores pessoa física sem crédito (tratamento fornecedor_nao_contribuinte) – 0 = usa servico_pj (crédito integral)
 imunidade_midia;1;Módulo 2 (a confirmar): 1 = TV aberta, rádio, jornais e revistas imunes (art. 9º) – tratamento midia_imune – 0 = usa servico_pj (alíquota padrão com crédito)
-reducao_restaurante_hotelaria;1;Módulo 2: 1 = refeições em restaurante e hospedagem com redução de 40% e crédito vedado (arts. 275–277) – 0 = usa beneficio_sem_credito
+reducao_restaurante_hotelaria;1;Módulo 2: 1 = refeições em restaurante e hospedagem com redução de 40% e crédito vedado (arts. 275, 276 e 283) – 0 = usa beneficio_sem_credito
 reducao_profissional;1;Módulo 2 (a confirmar): 1 = profissões intelectuais com redução de 30% (art. 127) – 0 = usa servico_pj
 tarifa_bancaria_separada;1;Módulo 2: 1 = tarifas bancárias na alíquota padrão (art. 184), separadas do MDR – 0 = usa cartao_financeiro
 frete_venda_credito_hoje;1;Módulo 2: 1 = frete na venda/entrega já gera crédito de PIS/COFINS hoje (Lei 10.833, art. 3º, IX) – 0 = usa frete

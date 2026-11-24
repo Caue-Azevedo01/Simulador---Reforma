@@ -159,7 +159,7 @@ TEXTOS = {
                  "Profissões intelectuais (auditoria, contabilidade, engenharia, consultoria econômica) podem ter redução de 30% (art. 127): "
                  "muda só o valor do crédito, não o resultado."],
         atencao=["Fornecedor do Simples: crédito limitado ao IBS/CBS informado (art. 47, §9º) – mapear os prestadores.",
-                 "Serviços de partes relacionadas: valor de mercado como base (LC 214/2025, art. 12, §4º – conferir) e documentação do serviço prestado."]),
+                 "Serviços de partes relacionadas: valor de mercado como base (LC 214/2025, art. 12, §4º; partes relacionadas no art. 5º, §3º) e documentação do serviço prestado."]),
     "LEGAIS": dict(
         titulo="Despesas legais (impostos, taxas e contribuições)",
         hoje=["Impostos e taxas não são aquisição: sem crédito – mas a EFD de 2025 credita PIS/COFINS sobre impostos e taxas municipais "
@@ -174,7 +174,7 @@ TEXTOS = {
         hoje=["Hospedagem, refeições, passagens, condução, pedágios e diárias: sem crédito de PIS/COFINS (Lei 10.833/2003, art. 3º).",
               "Combustível e aluguel de veículos: sem crédito no comércio (combustível monofásico) (Lei 10.833/2003, art. 3º e Lei 10.865/2004 (monofásico))."],
         reforma=["Bares e restaurantes: redução de 40% e crédito vedado ao adquirente (LC 214/2025, arts. 275 e 276) – o IBS/CBS vira custo. Hotelaria: "
-                 "redução de 40%; a vedação do crédito ao adquirente está sendo tratada igual (premissa conservadora – a confirmar no art. 277 e seguintes).",
+                 "regime específico com redução de 40% e crédito vedado ao adquirente (LC 214/2025, arts. 277 e 283) – o IBS/CBS da hospedagem vira custo.",
                  "Aluguel de veículos: crédito integral (locação de bem móvel); combustível: CBS ad rem com crédito para uso na atividade (LC 214/2025, arts. 47 e 172 a 180).",
                  "Diárias pagas ao empregado: fora do campo (sem fornecimento) (LC 214/2025, art. 4º)."],
         atencao=["Passagens aéreas e transporte de passageiros: regime e crédito por modal ainda a confirmar no regulamento.",
