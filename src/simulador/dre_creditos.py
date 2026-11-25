@@ -78,6 +78,13 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
             alvo = next((l for l in L if l["folha"] and normaliza(l["descr"]) == normaliza(r.rubrica)), None)
             if alvo is not None and r.conta not in alvo["contas"]:
                 alvo["contas"].append(r.conta)
+    # rubricas que o modelo do cliente não tem (config/dre_linhas_extras.csv: rubrica;depois_de;contas) – ex.: Descontos Obtidos (26/11/2026)
+    if (cfg.pasta / "dre_linhas_extras.csv").exists():
+        for r in _csv_x("dre_linhas_extras.csv", cfg.pasta).itertuples():
+            pos = [i for i, l in enumerate(L) if normaliza(l["descr"]) == normaliza(r.depois_de)]
+            if pos:
+                L.insert(pos[-1] + 1, dict(desp="", prov="", ver="", rms="", descr=str(r.rubrica), h=0.0,
+                                           contas=[c.strip() for c in str(r.contas).split(",") if c.strip()], folha=True, pct=False, sint=False))
     # conta repetida em mais de uma rubrica do modelo: fica na rubrica com a mesma descrição da conta (ex.: reduzido 2122 do Consinco em
     # "Outras Receitas Operacionais" e em "Rendimento de Aplicacoes" – 26/11/2026); senão, só na primeira
     desc_c = cl.drop_duplicates("conta").set_index("conta")["descricao"].astype(str).map(normaliza).to_dict()
@@ -211,12 +218,8 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
             if novos:
                 calc = pd.concat([calc] + novos, ignore_index=True)
     ef_o = ef
-    if len(deb_pc):
-        ef = ef.reindex(ef.index.union(deb_pc.index)).fillna(0.0)
-        ef.loc[deb_pc.index, "cred"] = ef.loc[deb_pc.index, "cred"] - deb_pc
-        ecd = ecd.copy()
-        for c, d_ in deb_pc.items():
-            ecd.loc[c] = ecd.get(c, 0.0) - d_
+    # o PIS/COFINS de hoje sobre essas receitas não mexe no contábil (2025 = 2027 = valor bruto): é só o ganho avulso na última coluna
+    # (decisão de 26/11/2026)
 
     def cred_ano(c, a):
         if c in perdas.index:
@@ -303,7 +306,7 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
             base_r, cob_r, icms_r = rec_["base_A"], -rec_["deb_A"], 0.0 * R_
         # PIS/COFINS de hoje (EFD) na própria receita: negativo na coluna do crédito
         sh_ = R_ / R_.groupby([rec_["conta"], rec_["ano"]]).transform("sum").replace(0, np.nan)
-        cpc_r = -(rec_["conta"].map(deb_pc).fillna(0.0) * sh_.fillna(0.0))
+        cpc_r = 0.0 * R_
         det_r = pd.DataFrame({"conta": rec_["conta"], "ano": rec_["ano"], "vc25": R_, "cpc25": cpc_r, "emb_pc25": R_ * rec_["pc_embutido"],
                               "emb_ii25": R_ * rec_["iss_icms_embutido"], "vc": R_, "icms": icms_r, "pcemb": pc_r, "ret": 0.0, "base": base_r,
                               "cob": cob_r, "cr": 0.0, "cf": 0.0, "est": 0.0}).groupby(["conta", "ano"])[DET].sum()
@@ -379,6 +382,7 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
             v["red"] = {a: v["dec"][a]["cred_pc_hoje"] + v["dec"][a]["pc_preco"] for a in [2027] + ANOS_PLENOS}
             v["red_ii"] = {a: v["dec"][a]["iss_icms_preco"] for a in [2027] + ANOS_PLENOS}
         v["aluguel"] = any(trat.get(c) == "aluguel_imovel_pj" for c in cs)
+        v["gx"] = 0.0 if l.get("sint") else float(sum(deb_pc.get(c, 0.0) for c in cs))   # PIS/COFINS de hoje que deixa de ser pago (ganho avulso)
         v["mem"] = {a: memoria(cs, a, l.get("sint"), v["liq"][a]) for a in [2027] + ANOS_PLENOS}
         return v
 
@@ -754,7 +758,7 @@ def _texto_dec(d: dict, minimo: float = 500.0) -> str:
 
 
 MEM_ANOS = (2027, 2033)
-MK = ("c25", "cpc", "vb25", "ret", "icms", "pc", "base", "calc", "cf", "cib", "ca")
+MK = ("c25", "cpc", "vb25", "ret", "icms", "pc", "base", "calc", "cf", "cib", "ca", "gx")
 
 
 def _mem_linha(l: dict, a: int) -> dict:
@@ -767,7 +771,8 @@ def _mem_linha(l: dict, a: int) -> dict:
     c25, ca = v["ecd"], v["liq"][a]
     esp = bool(v.get("dec", {}).get(a, {}).get("ir_csll"))
     if m is None:
-        return dict(c25=c25, cpc=0.0, vb25=c25, ret=0.0, icms=0.0, pc=0.0, base=0.0, calc=0.0, cf=0.0, cib=0.0, ca=ca, esp=True, base_f=True)
+        return dict(c25=c25, cpc=0.0, vb25=c25, ret=0.0, icms=0.0, pc=0.0, base=0.0, calc=0.0, cf=0.0, cib=0.0, ca=ca, gx=float(v.get("gx", 0.0)),
+                    esp=True, base_f=True)
     cpc = m["cpc25"]
     vb25 = c25 - cpc
     calc = 0.0 if esp else m["cob"]
@@ -776,7 +781,7 @@ def _mem_linha(l: dict, a: int) -> dict:
     ret = m.get("ret", 0.0)
     cf = 0.0 if esp else m.get("cf", 0.0)
     cib = 0.0 if esp else ca - vb25 - ret - cf
-    return dict(c25=c25, cpc=cpc, vb25=vb25, ret=ret, icms=icms, pc=pc, base=base, calc=calc, cf=cf, cib=cib, ca=ca, esp=esp,
+    return dict(c25=c25, cpc=cpc, vb25=vb25, ret=ret, icms=icms, pc=pc, base=base, calc=calc, cf=cf, cib=cib, ca=ca, gx=float(v.get("gx", 0.0)), esp=esp,
                 base_f=(not tem) or abs(base - (vb25 + ret - icms - pc)) < 1.0)
 
 
@@ -793,7 +798,7 @@ def _linhas_dre(M: dict) -> list[dict]:
     out = [dict(x) for x in topo]
     for x in out:                                         # topo: variação do módulo 1 em 'outros' (crédito das mercadorias incluído)
         x["mm"] = {a: dict(c25=x["val"][2025], cpc=x["cr"][2025], vb25=x["val"][2025] - x["cr"][2025], ret=0.0, icms=0.0, pc=0.0, base=0.0,
-                           calc=0.0, cf=0.0, cib=0.0, ca=x["val"][a]) for a in MEM_ANOS}
+                           calc=0.0, cf=0.0, cib=0.0, ca=x["val"][a], gx=0.0) for a in MEM_ANOS}
     mc = next(x for x in out if x["rot"] == "Margem Comercial")
 
     def vals(l):
@@ -1101,9 +1106,17 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
                     return [pc_(r["val"][2025])] + [" "] * 10 + [pc_(r["val"][a]), " "]
                 m = r["mm"][a]
                 al = m["calc"] / m["base"] if abs(m["base"]) > 1e-6 else 0.0
-                vv = dict(m, gp=m["ca"] - m["c25"])
+                vv = dict(m, gp=m["ca"] - m["c25"] + m.get("gx", 0.0))
                 return [((pc_(al) if al else "-") if k == "aliq" else _mi(vv[k])) for k, _ in COLS]
-            lin = [[cod_(r["cod"]), r["rot"][:38]] + cels(r) for r in pg]
+            def marca(r):                              # ¹ preço líquido (energia, água, gás); ² ganho avulso do PIS/COFINS que acaba
+                i_ = r.get("idx")
+                if i_ is None or not r["folha"]:
+                    return ""
+                l_ = M["L"][i_]
+                if any(str(M["trat"].get(c)) in PRECO_LIQUIDO for c in l_["contas"]):
+                    return " ¹"
+                return " ²" if abs(l_.get("v", {}).get("gx", 0.0)) > 0.5 else ""
+            lin = [[cod_(r["cod"]), r["rot"][:36] + marca(r)] + cels(r) for r in pg]
             tb_ = d.tabela(s, 0.6, 1.7, 12.1, 0.185 * (len(lin) + 1), cab, lin, larg_, size=6, destaque=lambda i, pg=pg: not pg[i]["folha"])
             for row in tb_.rows:                       # divisão: 2025 | ano | cálculo do crédito
                 for k_c in (2, 4, 11):                 # 2025 | cálculo do CBS/IBS | DRE do ano
@@ -1150,6 +1163,17 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
                                  (11, 14, f"DRE {a} – comprando pelo mesmo valor")):
                 d.box(s, x_[c0] + 0.03, y_m, x_[c1] - x_[c0] - 0.06, 0.025, GOLD, radius=False)
                 d.tb(s, x_[c0], y_m + 0.03, x_[c1] - x_[c0], 0.2, rot_, size=7, bold=True, color=NAVY, align=PP_ALIGN.CENTER)
+            notas_ = []
+            if any(marca(r) == " ¹" for r in pg):
+                notas_.append("¹ PREMISSA DIFERENTE DAS DEMAIS DESPESAS – energia, água e gás (e os ressarcimentos cobrados dos lojistas) não têm contrato de "
+                              "preço fixo: a tarifa acompanha os tributos – o PIS/COFINS sai em 2027, o ICMS sai pelo cronograma e o CBS/IBS é cobrado "
+                              "por fora (coluna própria), com crédito. As demais despesas mantêm o valor bruto de hoje.")
+            if any(marca(r) == " ²" for r in pg):
+                notas_.append("² Receita financeira: o contábil fica igual em 2025 e no ano; o ganho é o PIS/COFINS de 4,65% de hoje (EFD) que deixa de ser "
+                              "pago – destacado só na coluna do ganho.")
+            if notas_:
+                d.tb(s, 0.6, y_m + 0.24, 12.1, 0.3, " ".join(notas_), size=7, italic=True, color=NAVY)
+                y_m += 0.3
             if any("BONIFIC" in normaliza(r["rot"]) for r in pg):             # verbas comerciais: definição pendente do cliente
                 d.tb(s, 0.6, y_m + 0.24, 12.1, 0.3,
                      "Bonificações mantidas no valor de 2025 – standby: aguardando a definição interna do Cliente sobre o tratamento das verbas "
@@ -1759,7 +1783,9 @@ def _aba_dre_ano(wb, F, M: dict, a: int) -> None:
             ws.write_formula(r, n["vb25"], f"={col(r, 'c25')}-{col(r, 'cpc')}", fn)
             ws.write_formula(r, n["aliq"], f"=IFERROR({col(r, 'calc')}/{col(r, 'base')},0)", fp)
             ws.write_formula(r, n["pcr"], f"=IFERROR(-{col(r, 'cib')}/{col(r, 'calc')},0)", fp)
-            ws.write_formula(r, n["gp"], f"={col(r, 'ca')}-{col(r, 'c25')}", g)
+            f_ = "=" + "+".join(rc_(rr, n["gp"]) for rr in sub_fs) if sub_fs else "=0"
+            f_ = f_ if len(f_) < 8000 else f"=SUM({rc_(min(sub_fs), n['gp'])}:{rc_(max(sub_fs), n['gp'])})"
+            ws.write_formula(r, n["gp"], f_, g)
             return
         ws.write_number(r, n["c25"], float(m["c25"]), fn)
         ws.write_number(r, n["cpc"], float(m["cpc"]), fn)
@@ -1789,7 +1815,8 @@ def _aba_dre_ano(wb, F, M: dict, a: int) -> None:
             ws.write_number(r, n["ca"], float(m["ca"]), fn)
         else:
             ws.write_formula(r, n["ca"], f"={col(r, 'vb25')}+{col(r, 'ret')}+{col(r, 'cf')}+{col(r, 'cib')}", fn)
-        ws.write_formula(r, n["gp"], f"={col(r, 'ca')}-{col(r, 'c25')}", g)
+        gx_ = float(m.get("gx", 0.0))
+        ws.write_formula(r, n["gp"], f"={col(r, 'ca')}-{col(r, 'c25')}" + (f"+{gx_:.2f}" if abs(gx_) > 0.005 else ""), g)
 
     x = H0 + 1
     x_mc = None
@@ -1824,7 +1851,14 @@ def _aba_dre_ano(wb, F, M: dict, a: int) -> None:
             m = _mem_linha(l, a)
             linha(r, m, fn, fp, gp)
             ws.write(r, len(cab) - 2, ", ".join(l["contas"]), F["com"])
-            ws.write(r, len(cab) - 1, ("IR/CSLL recalculado: 34% sobre a variação do lucro antes dos impostos. " if m.get("esp") else "")
+            pref_ = ""
+            if any(str(M["trat"].get(c)) in PRECO_LIQUIDO for c in l["contas"]):
+                pref_ = ("PREMISSA DIFERENTE DAS DEMAIS DESPESAS – preço líquido: sem contrato de preço fixo, a tarifa acompanha os tributos (PIS/COFINS "
+                         "sai em 2027, ICMS pelo cronograma, CBS/IBS cobrado por fora com crédito). ")
+            elif abs(m.get("gx", 0.0)) > 0.5:
+                pref_ = (f"Ganho avulso: PIS/COFINS de hoje (EFD 2025) que deixa de ser pago – R$ {m['gx']:,.2f}".replace(",", "X").replace(".", ",")
+                         .replace("X", ".") + "; o contábil fica igual em 2025 e no ano. ")
+            ws.write(r, len(cab) - 1, pref_ + ("IR/CSLL recalculado: 34% sobre a variação do lucro antes dos impostos. " if m.get("esp") else "")
                      + _texto_dec(l["v"]["dec"][a]), F["com"])
         else:
             fs = [lx[j] for j in filhos.get(i, [])]

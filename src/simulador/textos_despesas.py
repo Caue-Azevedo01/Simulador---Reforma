@@ -89,7 +89,10 @@ TEXTOS = {
         reforma=["Energia, água, gás e telecomunicações: crédito integral de IBS/CBS (art. 47) e fim do ICMS embutido (ICMS-energia e comunicação).",
                  "Combustíveis e GLP no monofásico ad rem: CBS em R$ por litro/kg (diesel R$ 0,3515/l – Portaria MF 3.074/2026) e crédito para uso na atividade (art. 180).",
                  "Cativo ou mercado livre: mesmo direito ao crédito integral de CBS/IBS (energia e TUSD); o ganho vem do fim do ICMS sobre a energia (LC 214/2025, art. 47)."],
-        atencao=["Retificar a EFD para incluir a energia do mercado livre (NF-e da comercializadora) – crédito extemporâneo (5 anos).",
+        atencao=["PREMISSA DIFERENTE DAS DEMAIS DESPESAS: energia, água e gás não têm contrato de preço fixo – a tarifa acompanha os tributos. "
+                 "Nelas o PIS/COFINS sai do preço em 2027, o ICMS sai pelo cronograma (2029 a 2033) e o CBS/IBS é cobrado por fora, com crédito "
+                 "(preço líquido). Nas demais despesas o valor bruto de hoje é mantido.",
+                 "Retificar a EFD para incluir a energia do mercado livre (NF-e da comercializadora) – crédito extemporâneo (5 anos).",
                  "Contratos do mercado livre: comercializadora (2027–2030) com preço líquido e CBS/IBS por fora – crédito anula o custo; comercializadora (até 2028) "
                  "com revisão do preço na exata proporção da mudança de tributos.",
                  "Ressarcimentos de energia e água recebidos de terceiros (lojistas) reduzem o custo – avaliar se há débito na refaturação."]),
