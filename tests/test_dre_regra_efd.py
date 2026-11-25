@@ -55,14 +55,14 @@ def test_sem_credito_de_ibs_cbs_o_tributo_vira_custo():
 
 
 # preço bruto mantido (decisões de 24 e 25/11/2026): valor bruto = contábil + crédito de PIS/COFINS de hoje; base = valor bruto − ICMS/ISS −
-# PIS/COFINS embutidos; CBS/IBS por fora (gross-up) e crédito conforme o tratamento; sem estorno
+# PIS/COFINS embutidos; CBS/IBS dentro do valor bruto (sem gross-up) e crédito conforme o tratamento; sem estorno
 def test_bruto_conta_com_credito_perde_o_pis_cofins_e_o_cbs_ibs_volta_como_credito():
     calc = pd.DataFrame([_calc("A", -9075.0, 0.0925, 0.0, 0.28)])
     ef = pd.DataFrame({"base": [10000.0], "cred": [925.0]}, index=["A"])
     r = _regra_efd(calc, ef).loc[("A", 2033)]
     assert r["vc25"] == pytest.approx(-10000.0) and r["cpc25"] == pytest.approx(925.0) and r["pcemb"] == pytest.approx(-925.0)
     assert r["base"] == pytest.approx(-9075.0) and r["cob"] == pytest.approx(-2541.0) and r["cr"] == pytest.approx(2541.0)
-    assert r["liq"] == pytest.approx(-10000.0)                 # perda = crédito de PIS/COFINS de hoje (925)
+    assert r["liq"] == pytest.approx(-7459.0)                  # ganho = crédito de CBS/IBS (2.541) − crédito de PIS/COFINS de hoje (925)
     assert r["cred_pc_hoje"] == pytest.approx(-925.0)
 
 
@@ -71,14 +71,14 @@ def test_bruto_iss_e_pis_cofins_embutidos_saem_so_da_base():
     r = _regra_efd(calc, SEM_EFD).loc[("B", 2033)]
     assert r["red"] == pytest.approx(0.0) and r["red_ii"] == pytest.approx(0.0)
     assert r["icms"] == pytest.approx(-500.0) and r["base"] == pytest.approx(-8575.0) and r["cr"] == pytest.approx(857.5)
-    assert r["liq"] == pytest.approx(-10000.0)
+    assert r["liq"] == pytest.approx(-9142.5)
 
 
-def test_bruto_sem_credito_o_cbs_ibs_vira_custo():
+def test_bruto_sem_credito_o_custo_fica_no_valor_bruto():
     calc = pd.DataFrame([_calc("C", -10000.0, 0.0365, 0.0, 0.28, creditavel=0.0)])
     r = _regra_efd(calc, SEM_EFD).loc[("C", 2033)]
-    assert r["liq"] == pytest.approx(-(10000.0 + 0.28 * 9635.0))
-    assert r["vc"] + r["cob"] + r["cr"] + r["est"] == pytest.approx(r["liq"])
+    assert r["liq"] == pytest.approx(-10000.0)                 # sem gross-up: o CBS/IBS está dentro do valor pago
+    assert r["vc"] + r["cr"] + r["est"] == pytest.approx(r["liq"])
 
 
 def test_bruto_sem_estorno():
@@ -94,4 +94,4 @@ def test_bruto_energia_icms_sai_do_preco_pelo_cronograma():
     r = _regra_efd(pd.DataFrame([linha]), SEM_EFD).loc[("E", 2033)]
     assert r["ret"] == pytest.approx(2000.0) and r["icms"] == pytest.approx(0.0)
     assert r["base"] == pytest.approx(-(8000.0 - 925.0))
-    assert r["liq"] == pytest.approx(-8000.0)                  # crédito integral: custo = valor bruto sem o ICMS
+    assert r["liq"] == pytest.approx(-(8000.0 - 0.28 * 7075.0))   # valor bruto sem o ICMS − crédito de CBS/IBS
