@@ -5,7 +5,7 @@ import pytest
 
 from simulador.dre_consolidada import calculo_contas
 from simulador.dre_creditos import DEC, _decompor_calc
-from test_tratamentos_lc214 import _cfg, _m1
+from test_tratamentos_lc214 import ANTIGAS, _cfg, _m1
 
 ANOS = [2025, 2026, 2027, 2029, 2033]
 
@@ -20,7 +20,7 @@ def _cl():
 
 
 def test_componentes_somam_a_variacao(tmp_path):
-    x = calculo_contas(_cl(), _cfg(tmp_path), ANOS, _m1())
+    x = calculo_contas(_cl(), _cfg(tmp_path, ANTIGAS), ANOS, _m1())
     d = _decompor_calc(x)
     var = x.assign(v=x["valor_A"] - x["valor"]).groupby(["conta", "ano"])["v"].sum()
     assert d[list(DEC)].sum(axis=1).reindex(var.index).values == pytest.approx(var.values, abs=1e-6)

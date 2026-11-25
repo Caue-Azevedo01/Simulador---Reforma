@@ -220,6 +220,14 @@ def calculo_contas(cl: pd.DataFrame, cfg: Configuracao, anos: list[int], m1: pd.
     x = x.join(trat[["creditavel", "credito_pc_atual", "pc_embutido", "iss_icms_embutido", "reducao", "base_cred_pc", "estorno_mix",
                      "estorno_icms_hoje"]], on="tratamento")
     x = x.join(pa, on="ano")
+    # rubricas sem crédito de CBS/IBS por premissa do cliente (config/dre_sem_credito.csv – grupo da DRE ou descrição da conta): viagens,
+    # correios (26/11/2026)
+    if (cfg.pasta / "dre_sem_credito.csv").exists():
+        from .config import _csv as _csv_sc
+        from .despesas import normaliza as _nz
+        alvo_sc = {_nz(r_) for r_ in _csv_sc("dre_sem_credito.csv", cfg.pasta)["rubrica"]}
+        sc_ = x["grupo_dre"].astype(str).map(_nz).isin(alvo_sc) | x["descricao"].astype(str).map(_nz).isin(alvo_sc)
+        x.loc[sc_, "creditavel"] = 0.0
     if "cpa_efd" in x.columns:                     # depreciação: crédito de PIS/COFINS de hoje pela EFD (F120) – credito_pc_deprec_pela_efd
         x["credito_pc_atual"] = x["cpa_efd"].where(x["cpa_efd"].notna(), x["credito_pc_atual"])
     esp = {(t_, int(a_)): v_ for t_, a_, v_ in aliquotas_especificas(cfg, anos)[["tratamento", "ano", "aliquota"]].itertuples(index=False)}

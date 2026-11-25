@@ -16,6 +16,11 @@ CHAVES = ["servicos_financeiros_aliquota", "combustivel_ad_rem", "tema69_pis_cof
           "estorno_credito_doacoes", "verbas_por_natureza", "estorno_credito_perdas", "guerrilha_sem_credito", "holding_rateio_sem_credito"]
 
 
+# premissas antigas do módulo 2 (o padrão passou a 0 em 26/11/2026: sem estorno nas perdas e doações, depreciação sem renovação) – os
+# testes da mecânica fixam os valores antigos
+ANTIGAS = {"estorno_credito_perdas": 1, "estorno_credito_doacoes": 1, "renovacao_imobilizado_ano": "0,1"}
+
+
 def _cfg(tmp_path, gerais: dict | None = None, trat: dict | None = None) -> Configuracao:
     """Cópia de config/ com parâmetros gerais e colunas de tratamentos alteradas."""
     d = tmp_path / f"cfg{len(list(tmp_path.iterdir()))}"
@@ -90,16 +95,16 @@ def test_midia_imune_e_vedacao_restaurante():
     assert b["cred_ibs_cbs"] == 0 and b["valor_A"] == pytest.approx(-(b["pago_ano"] + b["ibs_cbs_cobrado"]))
 
 
-def test_doacao_estorno_do_credito():
-    x = _calc(Configuracao(), ["doacao"], _m1())
+def test_doacao_estorno_do_credito(tmp_path):
+    x = _calc(_cfg(tmp_path, ANTIGAS), ["doacao"], _m1())
     assert x.loc[("doacao", 2025), "valor_A"] == -100                          # ano-base sem mudança
     assert x.loc[("doacao", 2033), "k"] == 0
     assert x.loc[("doacao", 2033), "valor_A"] == pytest.approx(-100 * (1 + 0.12))
     assert x.loc[("doacao", 2027), "estorno_ibs_cbs"] == pytest.approx(5.0)
 
 
-def test_estorno_nas_perdas_de_estoque():
-    cfg = Configuracao()
+def test_estorno_nas_perdas_de_estoque(tmp_path):
+    cfg = _cfg(tmp_path, ANTIGAS)
     cl = pd.DataFrame({"conta": ["1", "2", "3"], "descricao": ["RECEITA REVENDA DE MERCADORIAS", "CUSTOS DAS MERCADORIAS VENDIDAS",
                                                                 "PERDAS E AVARIAS IDENTIFICADAS"],
                        "superiores": ["RECEITAS", "CUSTOS", "CUSTOS"], "tipo": "operacao", "valor": [5000.0, -3000.0, -200.0]})

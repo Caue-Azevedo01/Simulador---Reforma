@@ -21,7 +21,7 @@ icms_embutido_teto_custo;0,3;Teto do ICMS-ST embutido estimado, em fração do c
 monofasico_sai_do_custo_na_reforma;1;Itens comprados com PIS/COFINS monofásico (CST 70): 1 = o PIS/COFINS concentrado da indústria (config/monofasico_ncm.csv) sai do custo a partir de 2027 e não entra na base do crédito – 0 = fica no custo
 monofasico_fracao_preco_industria;0,85;Preço da indústria (base do PIS/COFINS monofásico) em fração do custo de compra do varejista
 nao_recorrente_ate;2026;Módulo 2: último ano em que as receitas do tratamento nao_recorrente (recuperação de créditos do sistema atual) ficam no resultado
-renovacao_imobilizado_ano;0,1;Módulo 2: fração do imobilizado renovada por ano a partir de 2027 – o crédito de IBS/CBS na depreciação entra aos poucos (2027: 10%, 2033: 70%)
+renovacao_imobilizado_ano;0;Módulo 2: fração do imobilizado renovada por ano a partir de 2027 – o crédito de IBS/CBS na depreciação entra aos poucos (2027: 10%, 2033: 70%)
 credito_pc_deprec_pela_efd;1;Módulo 2: 1 = crédito de PIS/COFINS de hoje na depreciação e amortização calibrado pela EFD-Contribuições (base do F120 da conta ÷ despesa da conta – limitado a 100%) no lugar da coluna credito_pc_atual do tratamento – 0 = usa o tratamento
 servicos_financeiros_aliquota;1;Módulo 2: 1 = MDR, POS e seguros na alíquota conjunta do regime de serviços financeiros (config/aliquotas_especificas.csv – LC 214, art. 233: 10,85% em 2027–2028 a 12,50% em 2033) no lugar de (CBS + IBS) × (1 − redução), 0 = alíquota padrão. Cada linha de aliquotas_especificas.csv tem a sua chave (coluna liga)
 combustivel_ad_rem;1;Módulo 2: 1 = combustíveis e GLP no monofásico ad rem (config/combustiveis_ad_rem.csv): CBS = R$ por unidade ÷ preço médio + IBS do ano × ibs_combustivel_fator (LC 214, arts. 172–180 – Portaria MF 3.074/2026) – 0 = alíquota padrão
@@ -35,9 +35,9 @@ reducao_profissional;1;Módulo 2 (a confirmar): 1 = profissões intelectuais com
 tarifa_bancaria_separada;1;Módulo 2: 1 = tarifas bancárias na alíquota padrão (art. 184), separadas do MDR – 0 = usa cartao_financeiro
 frete_venda_credito_hoje;1;Módulo 2: 1 = frete na venda/entrega já gera crédito de PIS/COFINS hoje (Lei 10.833, art. 3º, IX) – 0 = usa frete
 brinde_debito;1;Módulo 2: 1 = brinde com débito sobre o valor de mercado na saída (≈ custo sem crédito – art. 5º, II e §9º) – 0 = usa material_consumo
-estorno_credito_doacoes;1;Módulo 2 (a confirmar): 1 = doação de mercadorias com estorno do crédito (valor × alíquota média de crédito das compras – art. 6º, VIII e §2º) – 0 = usa outras_sem_efeito
+estorno_credito_doacoes;0;Módulo 2 (a confirmar): 1 = doação de mercadorias com estorno do crédito (valor × alíquota média de crédito das compras – art. 6º, VIII e §2º) – 0 = usa outras_sem_efeito
 verbas_por_natureza;1;Módulo 2: 1 = verbas de fornecedor por natureza (verba_desconto reduz o crédito das compras – verba_ressarcimento é serviço sem PIS/COFINS hoje) – 0 = usa receita_verbas
-estorno_credito_perdas;1;Módulo 2: 1 = estorno do crédito de IBS/CBS sobre as perdas de estoque do CMV (perdas × alíquota média de crédito das compras do ano – art. 47, §§6º e 7º) – 0 = desliga
+estorno_credito_perdas;0;Módulo 2: 1 = estorno do crédito de IBS/CBS sobre as perdas de estoque do CMV (perdas × alíquota média de crédito das compras do ano – art. 47, §§6º e 7º) – 0 = desliga
 estorno_icms_perdas_hoje;1;Módulo 2: 1 = o estorno do ICMS sobre as perdas já está no valor contábil e cai com o ICMS (× fator do ICMS) – 0 = hoje não há estorno
 convencao_saude;0;Módulo 2 (a confirmar): 1 = plano de saúde previsto em acordo/convenção coletiva (crédito permitido – art. 57, §3º, IV, 'f' e art. 238) – 0 = sem crédito
 parcela_empresa_saude;1;Módulo 2: fração do plano de saúde custeada pela empresa (0 a 1) – o crédito é proporcional a ela (exclui coparticipação e desconto em folha)

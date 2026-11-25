@@ -10,7 +10,7 @@ from test_tratamentos_lc214 import _cfg, _m1
 
 ANOS = [2025, 2026, 2027, 2029, 2033]
 D = 1_000_000.0
-META = {"share_pr_integrou": "0,5"}        # premissa antiga (50%) – o padrão passou a 0 em 25/11/2026
+META = {"share_pr_integrou": "0,5", "renovacao_imobilizado_ano": "0,1"}        # premissa antiga (50%) – o padrão passou a 0 em 25/11/2026
 
 
 def _cl():
@@ -71,7 +71,7 @@ def test_depreciacao_calibrada_pela_efd(tmp_path):
     efd = pd.DataFrame([dict(reg="F120", cod_cta="D1", bc_pis=1500.0), dict(reg="F120", cod_cta="D2", bc_pis=0.0)])
     s = credito_pc_deprec_efd(cl, efd)
     assert list(s) == [1.0, 0.0]                                            # limitado a 100%
-    x = calculo_contas(cl.assign(cpa_efd=s), _cfg(tmp_path), ANOS, _m1())
+    x = calculo_contas(cl.assign(cpa_efd=s), _cfg(tmp_path, META), ANOS, _m1())
     x = x[x["ano"] == 2033].set_index("conta")
     assert x.at["D1", "efeito_A"] == pytest.approx(0.0, abs=1e-6)           # já tinha crédito: só troca o crédito
     assert x.at["D2", "efeito_A"] == pytest.approx(1000 * 0.0925 * 0.7)     # sem crédito hoje: sai o PIS/COFINS embutido (70% renovado)

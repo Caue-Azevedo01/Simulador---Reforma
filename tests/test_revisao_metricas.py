@@ -39,9 +39,10 @@ def test_item_sem_ncm_pela_descricao():
     assert "confirme a NCM" in nota[3]
 
 
-def test_nao_recorrente_e_depreciacao_gradual():
+def test_nao_recorrente_e_depreciacao_gradual(tmp_path):
     from simulador.dre_consolidada import calculo_contas
-    cfg = Configuracao()
+    from test_tratamentos_lc214 import ANTIGAS, _cfg
+    cfg = _cfg(tmp_path, ANTIGAS)
     cl = pd.DataFrame({"conta": ["1", "2"], "descricao": ["RECUPERACAO FISCAL", "DEPRECIACAO MAQUINAS"],
                        "grupo_dre": ["Outras receitas operacionais", "Depreciação e amortização"],
                        "tratamento": ["nao_recorrente", "deprec_bens"], "tipo": ["nao_recorrente", "despesa"], "valor": [100.0, -100.0]})
