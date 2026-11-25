@@ -86,3 +86,12 @@ def test_bruto_sem_estorno():
     linha["estorno"] = 50.0
     r = _regra_efd(pd.DataFrame([linha]), SEM_EFD).loc[("D", 2033)]
     assert r["liq"] == pytest.approx(-1000.0) and r["estorno"] == pytest.approx(0.0)
+
+
+def test_bruto_energia_icms_sai_do_preco_pelo_cronograma():
+    linha = _calc("E", -10000.0, 0.0925, 0.20, 0.28, f=0.0)        # 2033: ICMS extinto
+    linha["tratamento"] = "energia"
+    r = _regra_efd(pd.DataFrame([linha]), SEM_EFD).loc[("E", 2033)]
+    assert r["ret"] == pytest.approx(2000.0) and r["icms"] == pytest.approx(0.0)
+    assert r["base"] == pytest.approx(-(8000.0 - 925.0))
+    assert r["liq"] == pytest.approx(-8000.0)                  # crédito integral: custo = valor bruto sem o ICMS
