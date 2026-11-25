@@ -177,6 +177,39 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
                and str(alvo_.at[c, "tratamento"]) in (RECEITA_PC_HOJE | {"financeiro"}) and abs(deb_pc[c]) > 0.5
                and float(ef["cred"].get(c, 0.0)) <= 0.0]          # conta com crédito na EFD (linha própria de crédito) fica de fora
         deb_pc = deb_pc.reindex(ok_)
+    # embalagens (26/11/2026): sem saldo próprio na ECD (o consumo sai no CMV) – entram pelo 2025 do modelo do cliente, numa conta do modelo
+    # por rubrica (MODELO-<reduzido>), com o tratamento de material de uso e consumo; o mesmo valor sai do CMV no topo
+    emb_tot = 0.0
+    if int(cfg.gerais_num("dre_embalagens_do_modelo", 1)):
+        tpl_ = calc[calc["tratamento"].eq("material_consumo") & calc["tipo"].eq("despesa")]
+        if len(tpl_):
+            c_tpl = tpl_.groupby("conta")["valor"].sum().abs().idxmax()
+            tpl_ = tpl_[tpl_["conta"].eq(c_tpl)]
+            moeda = [c for c in calc.columns if c not in ("conta", "descricao", "grupo_dre", "tratamento", "tipo", "ger_grupo", "cpa_efd", "ano",
+                                                         "proporcao", "creditavel", "credito_pc_atual", "pc_embutido", "iss_icms_embutido",
+                                                         "reducao", "base_cred_pc", "estorno_mix", "estorno_icms_hoje", "cbs_ibs",
+                                                         "pis_cofins_vigente", "fator_icms", "teste", "mix_credito", "aliq_especifica", "k", "g0",
+                                                         "frac") and pd.api.types.is_numeric_dtype(calc[c])]
+            novos, ecd, trat = [], ecd.copy(), trat.copy()
+            for i, l in enumerate(L):
+                if not (l["folha"] and grupo.get(i) == "EMBALAGENS") or not l["h"] or abs(sum(float(ecd.get(c, 0.0)) for c in l["contas"])) > 1:
+                    continue
+                c_ = f"MODELO-{l['desp'] or i}"
+                h_ = float(l["h"])
+                for a_, t_ in tpl_.groupby("ano"):
+                    f_ = h_ / float(t_["valor"].sum())
+                    n_ = t_.copy()
+                    n_[moeda] = n_[moeda] * f_
+                    for e_ in ("estorno", "estorno_ibs_cbs", "estorno_icms_var", "estorno_receita"):
+                        if e_ in n_:
+                            n_[e_] = 0.0
+                    n_["conta"] = c_; n_["descricao"] = l["descr"].upper()
+                    novos.append(n_)
+                l["contas"] = l["contas"] + [c_]
+                ecd.loc[c_] = h_; trat.loc[c_] = "material_consumo"
+                emb_tot += h_
+            if novos:
+                calc = pd.concat([calc] + novos, ignore_index=True)
     ef_o = ef
     if len(deb_pc):
         ef = ef.reindex(ef.index.union(deb_pc.index)).fillna(0.0)
@@ -365,7 +398,7 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
             cod_conta.setdefault(r.conta, str(r.reduzido))
     cod_conta.update({c: r_ for r_, c in red_cons.items()})
     R["embutidos"] = _embutidos_m1(pasta)
-    topo = _topo(R, cl, cod_conta)
+    topo = _topo(R, cl, cod_conta, emb_tot)
     from .despesas import classes_locacao
     calc_loc = calc[calc["tratamento"].astype(str).str.startswith("loc_")].copy()
     calc_loc["efeito_m2"] = calc_loc["efeito_A"]                        # cálculo do módulo 2 (locador presumido tira só 3,65%)
@@ -617,7 +650,7 @@ def _decompor_calc(calc: pd.DataFrame) -> pd.DataFrame:
     return o.groupby(["conta", "ano"])[list(DEC)].sum()
 
 
-def _topo(R: dict, cl: pd.DataFrame, cod_conta: dict) -> list[dict]:
+def _topo(R: dict, cl: pd.DataFrame, cod_conta: dict, emb_tot: float = 0.0) -> list[dict]:
     """Topo da DRE gerencial (de Vendas Brutas à Margem Comercial), conta a conta pelo reduzido: receita e cancelamentos × variação da
     receita do módulo 1, tributos sobre vendas por tributo (módulo 1), CMV × variação do custo e bonificações; crédito das compras de
     mercadorias no CMV (PIS/COFINS em 2025, CBS + IBS a partir de 2027)."""
@@ -689,6 +722,9 @@ def _topo(R: dict, cl: pd.DataFrame, cod_conta: dict) -> list[dict]:
         v0 = -f["val"][ANOS_DRE[0]]
         decompoe(f, pc=lambda a, v0=v0: v0 * emb.get(a, (0.0, 0.0))[0] / c0 if c0 else 0.0,
                  ii=lambda a, v0=v0: v0 * emb.get(a, (0.0, 0.0))[1] / c0 if c0 else 0.0)
+    if abs(emb_tot) > 0.5:                              # embalagens reclassificadas para a linha própria (modelo do cliente)
+        cmv.append(decompoe(dict(cod="", rot="(−) Embalagens reclassificadas para a linha Embalagens", folha=True,
+                                 val={a: -emb_tot for a in ANOS_DRE}, cr=dict(zero))))
     s_cmv = sub("Custo das Mercadorias Vendidas", cmv)
     mpdv = sub("Margem de PDV", [rl, s_cmv])
     bonf = [decompoe(f) for f in folhas(bon, None)]  # bonificações mantidas no valor de 2025

@@ -52,3 +52,4 @@ dre_preco_bruto_mantido;1;DRE com créditos: 1 = o fornecedor não tira os tribu
 recalcular_ir_csll;1;DRE com créditos: 1 = IR/CSLL dos anos simulados = IR/CSLL de 2025 + alíquota marginal × variação do lucro antes dos impostos (sem prejuízo fiscal, incentivos ou JCP adicional) – 0 = IR/CSLL fixo no valor de 2025
 aliquota_ir_csll_marginal;0,34;DRE com créditos: alíquota marginal de IRPJ + adicional (25%) e CSLL (9%) sobre a variação do lucro
 dre_deprec_mantida;1;DRE com créditos: 1 = depreciação e amortização sem efeito – os bens comprados até 2026 seguem a apropriação de crédito de hoje (crédito presumido – LC 214/2025, art. 380), sem tratar como aquisição de 2027 (decisão de 26/11/2026)
+dre_embalagens_do_modelo;1;DRE com créditos: 1 = embalagens pelo 2025 do modelo do cliente (sem saldo próprio na ECD – o consumo sai no CMV), com o tratamento de material de uso e consumo, e o mesmo valor sai do CMV no topo (decisão de 26/11/2026)
