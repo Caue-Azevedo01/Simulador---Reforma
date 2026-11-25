@@ -84,7 +84,8 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
             pos = [i for i, l in enumerate(L) if normaliza(l["descr"]) == normaliza(r.depois_de)]
             if pos:
                 L.insert(pos[-1] + 1, dict(desp="", prov="", ver="", rms="", descr=str(r.rubrica), h=0.0,
-                                           contas=[c.strip() for c in str(r.contas).split(",") if c.strip()], folha=True, pct=False, sint=False))
+                                           contas=[c.strip() for c in str(r.contas).split(",") if c.strip()], folha=True, pct=False, sint=False,
+                                           pc_contabil=_num_br(getattr(r, "pc_sobre_contabil", ""))))
     # conta repetida em mais de uma rubrica do modelo: fica na rubrica com a mesma descrição da conta (ex.: reduzido 2122 do Consinco em
     # "Outras Receitas Operacionais" e em "Rendimento de Aplicacoes" – 26/11/2026); senão, só na primeira
     desc_c = cl.drop_duplicates("conta").set_index("conta")["descricao"].astype(str).map(normaliza).to_dict()
@@ -217,6 +218,12 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
                 emb_tot += h_
             if novos:
                 calc = pd.concat([calc] + novos, ignore_index=True)
+    # rubrica com o PIS/COFINS de hoje pela alíquota sobre o contábil (dre_linhas_extras.csv, pc_sobre_contabil) – ex.: descontos obtidos
+    # (4,65% sobre o saldo da ECD: a base da EFD é bem maior que a conta – 26/11/2026)
+    for l in L:
+        if l.get("pc_contabil"):
+            for c in l["contas"]:
+                deb_pc.loc[c] = float(l["pc_contabil"]) * float(ecd.get(c, 0.0))
     ef_o = ef
     # o PIS/COFINS de hoje sobre essas receitas não mexe no contábil (2025 = 2027 = valor bruto): é só o ganho avulso na última coluna
     # (decisão de 26/11/2026)
@@ -540,6 +547,13 @@ ICMS_SAI_DO_PRECO = PRECO_LIQUIDO
 RECEITA_TRIBUTADA = {"receita_aluguel", "receita_servico", "receita_verbas", "verba_ressarcimento", "receita_venda_imobilizado"}
 # receitas cujo PIS/COFINS de hoje (EFD) entra na própria rubrica: as de serviço têm PIS/COFINS em linhas próprias da DRE
 RECEITA_PC_HOJE = RECEITA_TRIBUTADA - {"receita_servico"}   # aluguel e reembolso de IPTU cobrados dos lojistas/condôminos: débito de CBS/IBS dentro do mesmo valor           # preço bruto mantido, exceto a energia: o ICMS sai da tarifa pelo cronograma (25/11/2026)   # memória da DRE 2025 × ano (sinal da DRE)
+
+
+def _num_br(x) -> float:
+    try:
+        return float(str(x).replace(".", "").replace(",", ".")) if str(x).strip() else 0.0
+    except ValueError:
+        return 0.0
 
 
 def _pce_rec(x: pd.DataFrame, deb_pc: pd.Series) -> pd.Series:
