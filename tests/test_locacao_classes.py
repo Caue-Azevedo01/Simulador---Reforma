@@ -10,6 +10,7 @@ from test_tratamentos_lc214 import _cfg, _m1
 
 ANOS = [2025, 2026, 2027, 2029, 2033]
 D = 1_000_000.0
+META = {"share_pr_integrou": "0,5"}        # premissa antiga (50%) – o padrão passou a 0 em 25/11/2026
 
 
 def _cl():
@@ -35,7 +36,7 @@ def test_soma_das_proporcoes(tmp_path):
                                                 ("loc_imune", 0.0132, -0.1019), ("loc_isenta", 0.0095, -0.1019),
                                                 ("loc_simples", 0.0046, -0.1019)])
 def test_classe(tmp_path, classe, prop, efeito):
-    x = _por_classe(_cfg(tmp_path), 2033)
+    x = _por_classe(_cfg(tmp_path, META), 2033)
     assert -x.at[classe, "valor"] == pytest.approx(D * prop)
     assert x.at[classe, "efeito_A"] / (D * prop) == pytest.approx(efeito, abs=5e-4)
     if classe in ("loc_imune", "loc_isenta", "loc_simples"):
@@ -43,9 +44,9 @@ def test_classe(tmp_path, classe, prop, efeito):
 
 
 def test_integrou_chave_oficial_e_legal(tmp_path):
-    of = _por_classe(_cfg(tmp_path), 2033).loc["loc_pr_integrou"]           # 1 = como a EFD: crédito tomado → perde como as demais
+    of = _por_classe(_cfg(tmp_path, META), 2033).loc["loc_pr_integrou"]           # 1 = como a EFD: crédito tomado → perde como as demais
     assert of["cred_pc_hoje"] > 0 and of["efeito_A"] / (D * 0.5) == pytest.approx(-0.0617, abs=5e-4)
-    lg = _por_classe(_cfg(tmp_path, {"credito_pc_hoje_pr_integrou": "0"}), 2033).loc["loc_pr_integrou"]   # 0 = sem crédito hoje → ganho
+    lg = _por_classe(_cfg(tmp_path, {**META, "credito_pc_hoje_pr_integrou": "0"}), 2033).loc["loc_pr_integrou"]   # 0 = sem crédito hoje → ganho
     assert lg["cred_pc_hoje"] == 0 and lg["efeito_A"] / (D * 0.5) == pytest.approx(0.0365, abs=5e-4)
 
 
