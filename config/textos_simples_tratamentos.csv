@@ -36,7 +36,7 @@ operacao;Quebras e perdas de mercadorias: efeito calculado junto com as vendas e
 outras_sem_efeito;Doações em dinheiro, diferenças de caixa e contribuições a associações: não há compra de bem ou serviço – sem imposto e sem crédito, a despesa não muda;LC 214/2025, art. 4º
 pessoal;Salários, encargos e benefícios pagos na folha: não são compra de bem ou serviço – ficam fora do CBS/IBS e a despesa não muda;LC 214/2025, art. 6º
 rateio_nota_debito;Despesas da holding (Holding) rateadas por nota de débito: premissa de que não há CBS/IBS nem crédito. Risco: se o Fisco entender que é prestação de serviço, haverá imposto;LC 214/2025, arts. 4º e 47
-receita_aluguel;Receita de aluguel recebido: o valor cobrado é mantido;LC 214/2025, art. 261
+receita_aluguel;Aluguel recebido de lojistas: o valor cobrado não muda, mas passa a ter CBS/IBS com desconto de 70% (locação) – o imposto sai de dentro do valor, por isso a receita líquida cai;LC 214/2025, art. 261
 receita_venda_imobilizado;Venda de bens do imobilizado: o valor é mantido;LC 214/2025, art. 4º
 recuperacao_tributos;Recuperação de tributos: sem efeito;—
 refeicao_restaurante;Refeições em restaurantes (viagens, reuniões): restaurantes têm desconto de 40% na alíquota, mas a lei não deixa a empresa recuperar esse imposto – o custo fica igual ao valor pago;LC 214/2025, arts. 275 e 276

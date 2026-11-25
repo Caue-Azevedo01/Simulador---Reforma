@@ -178,12 +178,16 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
             ndv = nd.assign(cr_pc=np.where(nd["tipo"].eq("sem_efeito"), nd["conta"].map(ef["cred"]).fillna(0.0), 0.0))
             ndv["cr_pc"] = ndv["cr_pc"] * ndv["valor"] / ndv.groupby(["conta", "ano"])["valor"].transform("sum").replace(0, np.nan)
             ndv["cr_pc"] = ndv["cr_pc"].fillna(0.0)
-            ndv["valor_A"] = ndv["valor"] - ndv["cr_pc"]
+            # receita de aluguel e reembolso de IPTU (25/11/2026): mesmo valor cobrado; o débito de CBS/IBS sai de dentro dele
+            trib_ = ndv["tipo"].eq("receita") & ndv["tratamento"].isin(RECEITA_TRIBUTADA)
+            ndv["deb_br"] = np.where(trib_, ndv["k"] * ndv["valor"] * (1 - ndv["iss_icms_embutido"] * ndv["fator_icms"]), 0.0)
+            ndv["valor_A"] = ndv["valor"] - ndv["cr_pc"] - ndv["deb_br"]
             ndv["cred_ibs_cbs"] = 0.0
             dnd = ndv[["conta", "ano"]].copy()
             for k_ in DEC:
                 dnd[k_] = 0.0
             dnd["cred_pc_hoje"] = -ndv["cr_pc"]
+            dnd["deb_rec"] = -ndv["deb_br"]
             dnd = dnd.groupby(["conta", "ano"])[list(DEC)].sum()
             nd = ndv
         else:
@@ -196,10 +200,16 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     rec_ = calc[calc["tipo"].eq("receita")]
     if len(rec_):
         R_ = rec_["valor"]
-        z_ = 0.0 if bruto else 1.0                       # valor bruto: receita mantém o valor (sem memória de débito)
+        if bruto:                                        # valor bruto: só a receita de aluguel/IPTU tem débito (dentro do valor cobrado)
+            tr_ = rec_["tratamento"].isin(RECEITA_TRIBUTADA).astype(float)
+            base_r = R_ * (1 - rec_["iss_icms_embutido"] * rec_["fator_icms"]) * tr_
+            cob_r = rec_["k"] * base_r                      # débito (positivo na receita)
+            icms_r = R_ * rec_["iss_icms_embutido"] * rec_["fator_icms"] * tr_
+        else:
+            base_r, cob_r, icms_r = rec_["base_A"], -rec_["deb_A"], 0.0 * R_
         det_r = pd.DataFrame({"conta": rec_["conta"], "ano": rec_["ano"], "vc25": R_, "cpc25": 0.0, "emb_pc25": R_ * rec_["pc_embutido"],
-                              "emb_ii25": R_ * rec_["iss_icms_embutido"], "vc": R_, "icms": 0.0, "pcemb": 0.0, "ret": 0.0, "base": rec_["base_A"] * z_,
-                              "cob": -rec_["deb_A"] * z_, "cr": 0.0, "est": 0.0}).groupby(["conta", "ano"])[DET].sum()
+                              "emb_ii25": R_ * rec_["iss_icms_embutido"], "vc": R_, "icms": icms_r, "pcemb": 0.0, "ret": 0.0, "base": base_r,
+                              "cob": cob_r, "cr": 0.0, "est": 0.0}).groupby(["conta", "ano"])[DET].sum()
         det = pd.concat([det.astype(float), det_r]) if len(det) else det_r
 
     def memoria(cs, a, sint, liq):
@@ -412,7 +422,8 @@ DEC = {"pc_preco": "PIS/COFINS embutido que sai do preço do fornecedor",
 
 
 DET = ["vc25", "cpc25", "emb_pc25", "emb_ii25", "vc", "icms", "pcemb", "ret", "base", "cob", "cr", "est"]
-ICMS_SAI_DO_PRECO = {"energia"}           # preço bruto mantido, exceto a energia: o ICMS sai da tarifa pelo cronograma (25/11/2026)   # memória da DRE 2025 × ano (sinal da DRE)
+ICMS_SAI_DO_PRECO = {"energia"}
+RECEITA_TRIBUTADA = {"receita_aluguel"}   # aluguel e reembolso de IPTU cobrados dos lojistas/condôminos: débito de CBS/IBS dentro do mesmo valor           # preço bruto mantido, exceto a energia: o ICMS sai da tarifa pelo cronograma (25/11/2026)   # memória da DRE 2025 × ano (sinal da DRE)
 
 
 def _regra_efd(calc: pd.DataFrame, ef: pd.DataFrame, bruto: bool = True) -> pd.DataFrame:
