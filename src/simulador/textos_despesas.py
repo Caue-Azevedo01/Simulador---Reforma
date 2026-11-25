@@ -175,7 +175,7 @@ TEXTOS = {
               "Combustível e aluguel de veículos: sem crédito no comércio (combustível monofásico) (Lei 10.833/2003, art. 3º e Lei 10.865/2004 (monofásico))."],
         reforma=["Bares e restaurantes: redução de 40% e crédito vedado ao adquirente (LC 214/2025, arts. 275 e 276) – o IBS/CBS vira custo. Hotelaria: "
                  "regime específico com redução de 40% e crédito vedado ao adquirente (LC 214/2025, arts. 277 e 283) – o IBS/CBS da hospedagem vira custo.",
-                 "Aluguel de veículos: crédito integral (locação de bem móvel); combustível: CBS ad rem com crédito para uso na atividade (LC 214/2025, arts. 47 e 172 a 180).",
+                 "Premissa do cliente (26/11/2026): nenhuma despesa de viagem gera crédito de CBS/IBS – nem aluguel de veículos nem combustível (uso pessoal dos empregados – LC 214/2025, art. 57; conservador).",
                  "Diárias pagas ao empregado: fora do campo (sem fornecimento) (LC 214/2025, art. 4º)."],
         atencao=["Passagens aéreas e transporte de passageiros: regime e crédito por modal ainda a confirmar no regulamento.",
                  "Pedágio (concessão rodoviária): crédito a confirmar.",
@@ -262,8 +262,9 @@ TEXTOS = {
                  "crédito presumido da CBS (LC 214, art. 380; Decreto 12.955/2026, art. 604).",
                  "Bens comprados a partir de 2027: crédito integral de CBS e IBS na compra (art. 47); a depreciação não gera crédito.",
                  "Amortização de direito de uso (IFRS 16) e valor justo: sem efeito (LC 214/2025, art. 4º)."],
-        atencao=["Ganho no resultado só na parte que hoje não tem crédito de PIS/COFINS (calibrado pela EFD – F120).",
-                 "Base do crédito pela EFD (F120 e F130); renovação do imobilizado de 10% ao ano (vida útil média de 10 anos).",
+        atencao=["Premissa da empresa (26/11/2026): os bens comprados até 2026 não são tratados como compra de 2027 – seguem a apropriação "
+                 "de crédito de hoje (crédito presumido da CBS, LC 214, art. 380). Sem efeito no resultado.",
+                 "Nenhum bem do F120/F130 de 2025 tem alíquota diferenciada de CBS/IBS (câmaras frias, fornos, serras, expositores, benfeitorias).",
                  "ICMS do imobilizado (CIAP) cai com o ICMS até 2032."]),
     "NAO_OPER": dict(
         titulo="Receitas não operacionais",

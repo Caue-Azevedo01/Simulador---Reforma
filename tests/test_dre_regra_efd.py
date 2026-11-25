@@ -88,10 +88,18 @@ def test_bruto_sem_estorno():
     assert r["liq"] == pytest.approx(-1000.0) and r["estorno"] == pytest.approx(0.0)
 
 
-def test_bruto_energia_icms_sai_do_preco_pelo_cronograma():
+def test_bruto_energia_preco_liquido_icms_e_pis_cofins_saem_cbs_ibs_por_fora():
+    """Energia, água e gás (26/11/2026): preço líquido – ICMS (cronograma) e PIS/COFINS saem da tarifa, CBS/IBS por fora com crédito."""
     linha = _calc("E", -10000.0, 0.0925, 0.20, 0.28, f=0.0)        # 2033: ICMS extinto
     linha["tratamento"] = "energia"
     r = _regra_efd(pd.DataFrame([linha]), SEM_EFD).loc[("E", 2033)]
-    assert r["ret"] == pytest.approx(2000.0) and r["icms"] == pytest.approx(0.0)
-    assert r["base"] == pytest.approx(-(8000.0 - 925.0))
-    assert r["liq"] == pytest.approx(-(8000.0 - 0.28 * 7075.0))   # valor bruto sem o ICMS − crédito de CBS/IBS
+    assert r["ret"] == pytest.approx(2925.0) and r["icms"] == pytest.approx(0.0) and r["pcemb"] == pytest.approx(0.0)
+    assert r["base"] == pytest.approx(-7075.0)
+    assert r["cf"] == pytest.approx(-0.28 * 7075.0) and r["cr"] == pytest.approx(0.28 * 7075.0)
+    assert r["liq"] == pytest.approx(-7075.0)                          # preço líquido; CBS/IBS por fora volta como crédito
+
+
+def test_bruto_rubrica_sem_credito_por_premissa():
+    linha = _calc("V", -10000.0, 0.0925, 0.0, 0.28)
+    r = _regra_efd(pd.DataFrame([linha]), SEM_EFD, True, {"V"}).loc[("V", 2033)]
+    assert r["cr"] == pytest.approx(0.0) and r["liq"] == pytest.approx(-10000.0)

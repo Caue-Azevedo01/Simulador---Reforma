@@ -24,11 +24,9 @@ from .despesas import normaliza
 from .textos_despesas import ALIAS, LOCACAO, ORDEM, TEXTOS
 
 ANOS_PLENOS = [2029, 2030, 2031, 2032, 2033]
-SINTETICAS = [("DEPRECIACAO", "Crédito sobre aquisição do imobilizado (F130, F100 e C170 – contas do ativo)", lambda c: c.startswith("1302") or c.startswith("1303")),
-              ("MATERIAL OPERACIONAL - CONSUMO", "Insumos e uso e consumo pelo almoxarifado (C170 – contas de estoque de consumo)",
-               lambda c: c.startswith("11060100") and c != "11060100001"),
-              ("ALUGUEIS E CONDOMINIOS", "Aluguel – crédito lançado em conta de receita de aluguéis", lambda c: "ALUGUE" in c),
-              ("OUTRAS RECEITAS", "Créditos lançados em contas de receita, estoque e CMV (a reclassificar)", lambda c: True)]
+# créditos da EFD em contas que não são rubricas da DRE: só o aluguel lançado em conta de receita de aluguéis vira linha própria. Contas de
+# ativo (imobilizado, almoxarifado), estoque, CMV e receita de vendas ficam fora do trabalho (decisão de 26/11/2026)
+SINTETICAS = [("ALUGUEIS E CONDOMINIOS", "Aluguel – crédito lançado em conta de receita de aluguéis", lambda c: "ALUGUE" in c)]
 
 
 def disponivel(pasta) -> bool:
@@ -65,6 +63,8 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     L = []
     for r in linhas.itertuples():
         reds = [x for x in (r.desp, r.prov, r.ver) if x]
+        if not reds and not r.rms and not str(r.descricao).strip():
+            continue                                        # linha sem nome no modelo do cliente (total auxiliar)
         cs = [red_cons.get(x) for x in reds]               # Consinco: só o plano de contas (sub-reduzido do cliente não puxa a conta inteira)
         if r.rms:
             cs.append(red_sis.get(("RMS", r.rms)))
@@ -78,7 +78,19 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
             alvo = next((l for l in L if l["folha"] and normaliza(l["descr"]) == normaliza(r.rubrica)), None)
             if alvo is not None and r.conta not in alvo["contas"]:
                 alvo["contas"].append(r.conta)
-    # conta repetida em mais de uma rubrica do modelo (ex.: reduzido do RMS usado em duas linhas): fica só na primeira
+    # conta repetida em mais de uma rubrica do modelo: fica na rubrica com a mesma descrição da conta (ex.: reduzido 2122 do Consinco em
+    # "Outras Receitas Operacionais" e em "Rendimento de Aplicacoes" – 26/11/2026); senão, só na primeira
+    desc_c = cl.drop_duplicates("conta").set_index("conta")["descricao"].astype(str).map(normaliza).to_dict()
+    from collections import Counter
+    cont_ = Counter(c for l in L if l["folha"] for c in l["contas"])
+    for c, n_ in cont_.items():
+        if n_ < 2:
+            continue
+        donas = [l for l in L if l["folha"] and c in l["contas"] and normaliza(l["descr"]) == desc_c.get(c)]
+        if donas:
+            for l in L:
+                if l["folha"] and c in l["contas"] and l is not donas[0]:
+                    l["contas"] = [x for x in l["contas"] if x != c]
     vistas = set()
     for l in L:
         l["repetidas"] = [c for c in l["contas"] if c in vistas]
@@ -111,6 +123,9 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
             acum += float(L[j]["h"] or 0); fs.append(j)
             if abs(acum - l["h"]) <= max(1.0, abs(l["h"]) * 1e-6):
                 filhos_de[i] = fs; casado.add(i); break
+        if i not in filhos_de and abs(float(l["h"])) < 1.0:
+            # título zerado no modelo do cliente sem rubricas que somem zero (ex.: bloco "Overhead Margem Total"): fica zerado
+            filhos_de[i] = []; casado.add(i)
         if i not in filhos_de:
             base = next((k for k in range(i) if "|" in l["descr"] and L[k]["descr"].strip().lower() == l["descr"].split("|")[0].strip().lower()), None)
             # "EBITDA | ex-IFRS16" = o EBITDA de cima (as linhas de IFRS 16 já estão fora); senão, as folhas acima
@@ -132,6 +147,43 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
         grupo[j] = k or ALIAS.get(normaliza(l["descr"]), "OUTRAS")
 
     estorno_perdas = int(cfg.gerais_num("dre_estorno_perdas", 0))
+    # rubricas sem crédito de CBS/IBS por premissa (config/dre_sem_credito.csv – rubrica ou subtotal do modelo): o CBS/IBS fica dentro do
+    # valor e não volta como crédito (viagens, correios – decisão de 26/11/2026)
+    sem_cred, motivo_sem_cred = set(), {}
+    if (cfg.pasta / "dre_sem_credito.csv").exists():
+        for r in _csv_x("dre_sem_credito.csv", cfg.pasta).itertuples():
+            for i, l in enumerate(L):
+                if normaliza(l["descr"]) != normaliza(r.rubrica):
+                    continue
+                fs = [l] if l["folha"] else [L[j] for j in filhos_de.get(i, [])]
+                for f_ in fs:
+                    sem_cred.update(f_["contas"])
+                    motivo_sem_cred[normaliza(f_["descr"])] = str(r.motivo)
+    # depreciação e amortização: bens comprados até 2026 seguem a apropriação de crédito de hoje (crédito presumido – LC 214, art. 380) –
+    # sem efeito na DRE (decisão de 26/11/2026; parâmetro dre_deprec_mantida)
+    deprec_mantida = bool(int(cfg.gerais_num("dre_deprec_mantida", 1)))
+    if deprec_mantida:
+        from .dre_consolidada import TRAT_DEPREC as _TD
+        calc = calc.copy()
+        calc.loc[calc["tratamento"].isin(_TD), "frac"] = 0.0
+    # PIS/COFINS de hoje sobre outras receitas e receitas financeiras (EFD, F100 com IND_OPER 1/2 – na ECD fica nas deduções da receita bruta,
+    # fora das rubricas): entra na própria rubrica em 2025 (contábil = receita − PIS/COFINS; coluna do crédito de PIS/COFINS, negativa) e acaba em 2027
+    deb_efd = efd_contribuicoes.ler_debitos(pasta)
+    deb_pc = pd.Series(dtype=float)
+    if len(deb_efd):
+        deb_pc = (deb_efd["vl_pis"] + deb_efd["vl_cofins"]).groupby(deb_efd["cod_cta"]).sum()
+        alvo_ = cl.drop_duplicates("conta").set_index("conta")
+        ok_ = [c for c in deb_pc.index if c in alvo_.index and float(alvo_.at[c, "valor"]) > 0
+               and str(alvo_.at[c, "tratamento"]) in (RECEITA_PC_HOJE | {"financeiro"}) and abs(deb_pc[c]) > 0.5
+               and float(ef["cred"].get(c, 0.0)) <= 0.0]          # conta com crédito na EFD (linha própria de crédito) fica de fora
+        deb_pc = deb_pc.reindex(ok_)
+    ef_o = ef
+    if len(deb_pc):
+        ef = ef.reindex(ef.index.union(deb_pc.index)).fillna(0.0)
+        ef.loc[deb_pc.index, "cred"] = ef.loc[deb_pc.index, "cred"] - deb_pc
+        ecd = ecd.copy()
+        for c, d_ in deb_pc.items():
+            ecd.loc[c] = ecd.get(c, 0.0) - d_
 
     def cred_ano(c, a):
         if c in perdas.index:
@@ -141,7 +193,7 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
             return float(op["A"].at[a, "estorno_perdas_ibs_cbs"]) * float(perdas[c]) / tot
         return float(cred.at[c, a]) if c in cred.index else 0.0
 
-    renov = cfg.gerais_num("renovacao_imobilizado_ano", 0.1)
+    renov = 0.0 if deprec_mantida else cfg.gerais_num("renovacao_imobilizado_ano", 0.1)
     # F130 com base ≈ valor de aquisição = crédito integral no mês (nada continua depois de 2027); só o parcelado (1/48 etc.) continua
     integral = (efd["reg"] == "F130") & (efd["bc_pis"] >= 0.5 * efd["valor"])
     ef_reg = (efd.assign(cr=efd["vl_pis"] + efd["vl_cofins"], reg=efd["reg"].where(~integral, "F130_integral"))
@@ -166,28 +218,35 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     red_tab = red_ii_tab = pd.Series(dtype=float)
     bruto = bool(int(cfg.gerais_num("dre_preco_bruto_mantido", 1)))
     det = pd.DataFrame(columns=DET)
+    tr_rows = pd.DataFrame()
     if int(cfg.gerais_num("dre_regra_credito_efd", 1)):
         # regra da DRE com créditos (decisão de 24/11/2026): conta com crédito de PIS/COFINS na EFD = saldo da ECD já líquido – mantém o
         # valor; parte sem crédito = saldo bruto – sai só o PIS/COFINS embutido (ISS e ICMS ficam como custo); CBS/IBS calculado sobre o valor
-        rg = _regra_efd(calc, ef, bruto)
+        rg = _regra_efd(calc, ef, bruto, sem_cred)
         det = rg[DET]
         nd = calc[~calc["tipo"].eq("despesa")]
         soma_ = lambda s1, s2: pd.concat([s1, s2]).groupby(level=[0, 1]).sum()
         if bruto:
             # valor bruto: receitas e ICMS não recuperável mantêm o valor; conta sem CBS/IBS com crédito de PIS/COFINS hoje perde o crédito
-            ndv = nd.assign(cr_pc=np.where(nd["tipo"].eq("sem_efeito"), nd["conta"].map(ef["cred"]).fillna(0.0), 0.0))
+            ndv = nd.assign(cr_pc=np.where(nd["tipo"].eq("sem_efeito"), nd["conta"].map(ef["cred"]).fillna(0.0).clip(lower=0.0), 0.0))
             ndv["cr_pc"] = ndv["cr_pc"] * ndv["valor"] / ndv.groupby(["conta", "ano"])["valor"].transform("sum").replace(0, np.nan)
             ndv["cr_pc"] = ndv["cr_pc"].fillna(0.0)
             # receita de aluguel e reembolso de IPTU (25/11/2026): mesmo valor cobrado; o débito de CBS/IBS sai de dentro dele
             trib_ = ndv["tipo"].eq("receita") & ndv["tratamento"].isin(RECEITA_TRIBUTADA)
-            ndv["deb_br"] = np.where(trib_, ndv["k"] * ndv["valor"] * (1 - ndv["iss_icms_embutido"] * ndv["fator_icms"]), 0.0)
-            ndv["valor_A"] = ndv["valor"] - ndv["cr_pc"] - ndv["deb_br"]
+            ndv["deb_br"] = np.where(trib_, ndv["k"] * ndv["valor"] * (1 - ndv["iss_icms_embutido"] * ndv["fator_icms"] - _pce_rec(ndv, deb_pc)), 0.0)
+            # PIS/COFINS e ISS sobre receitas de serviço (linhas próprias na DRE): o PIS/COFINS acaba em 2027, o ISS cai pelo cronograma
+            tor_ = ndv["tratamento"].eq("tributo_outras_receitas")
+            iss_ = ndv["descricao"].astype(str).map(normaliza).str.contains("ISS")
+            ndv["sai_trib"] = np.where(tor_, ndv["valor"] * (1 - np.where(iss_, ndv["fator_icms"], 0.0)), 0.0)
+            ndv["valor_A"] = ndv["valor"] - ndv["cr_pc"] - ndv["deb_br"] - ndv["sai_trib"]
             ndv["cred_ibs_cbs"] = 0.0
             dnd = ndv[["conta", "ano"]].copy()
             for k_ in DEC:
                 dnd[k_] = 0.0
             dnd["cred_pc_hoje"] = -ndv["cr_pc"]
             dnd["deb_rec"] = -ndv["deb_br"]
+            dnd["trib_rec"] = -ndv["sai_trib"]
+            tr_rows = ndv[tor_]
             dnd = dnd.groupby(["conta", "ano"])[list(DEC)].sum()
             nd = ndv
         else:
@@ -200,17 +259,29 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     rec_ = calc[calc["tipo"].eq("receita")]
     if len(rec_):
         R_ = rec_["valor"]
-        if bruto:                                        # valor bruto: só a receita de aluguel/IPTU tem débito (dentro do valor cobrado)
+        pc_r = 0.0 * R_
+        if bruto:                                        # valor bruto: receitas tributadas com débito dentro do valor cobrado
             tr_ = rec_["tratamento"].isin(RECEITA_TRIBUTADA).astype(float)
-            base_r = R_ * (1 - rec_["iss_icms_embutido"] * rec_["fator_icms"]) * tr_
-            cob_r = rec_["k"] * base_r                      # débito (positivo na receita)
             icms_r = R_ * rec_["iss_icms_embutido"] * rec_["fator_icms"] * tr_
+            pc_r = R_ * _pce_rec(rec_, deb_pc) * tr_
+            base_r = (R_ - icms_r - pc_r) * tr_
+            cob_r = rec_["k"] * base_r                      # débito (positivo na receita)
         else:
             base_r, cob_r, icms_r = rec_["base_A"], -rec_["deb_A"], 0.0 * R_
-        det_r = pd.DataFrame({"conta": rec_["conta"], "ano": rec_["ano"], "vc25": R_, "cpc25": 0.0, "emb_pc25": R_ * rec_["pc_embutido"],
-                              "emb_ii25": R_ * rec_["iss_icms_embutido"], "vc": R_, "icms": icms_r, "pcemb": 0.0, "ret": 0.0, "base": base_r,
-                              "cob": cob_r, "cr": 0.0, "est": 0.0}).groupby(["conta", "ano"])[DET].sum()
+        # PIS/COFINS de hoje (EFD) na própria receita: negativo na coluna do crédito
+        sh_ = R_ / R_.groupby([rec_["conta"], rec_["ano"]]).transform("sum").replace(0, np.nan)
+        cpc_r = -(rec_["conta"].map(deb_pc).fillna(0.0) * sh_.fillna(0.0))
+        det_r = pd.DataFrame({"conta": rec_["conta"], "ano": rec_["ano"], "vc25": R_, "cpc25": cpc_r, "emb_pc25": R_ * rec_["pc_embutido"],
+                              "emb_ii25": R_ * rec_["iss_icms_embutido"], "vc": R_, "icms": icms_r, "pcemb": pc_r, "ret": 0.0, "base": base_r,
+                              "cob": cob_r, "cr": 0.0, "cf": 0.0, "est": 0.0}).groupby(["conta", "ano"])[DET].sum()
         det = pd.concat([det.astype(float), det_r]) if len(det) else det_r
+    if bruto and int(cfg.gerais_num("dre_regra_credito_efd", 1)) and len(tr_rows):
+        # tributos sobre receitas de serviço: o que sai (PIS/COFINS em 2027; ISS pelo cronograma) na coluna dos tributos que saem
+        V_ = tr_rows["valor"]
+        det_t = pd.DataFrame({"conta": tr_rows["conta"], "ano": tr_rows["ano"], "vc25": V_, "cpc25": 0.0, "emb_pc25": 0.0, "emb_ii25": 0.0,
+                              "vc": V_ - tr_rows["sai_trib"], "icms": 0.0, "pcemb": 0.0, "ret": -tr_rows["sai_trib"], "base": 0.0, "cob": 0.0, "cr": 0.0, "cf": 0.0,
+                              "est": 0.0}).groupby(["conta", "ano"])[DET].sum()
+        det = pd.concat([det.astype(float), det_t])
 
     def memoria(cs, a, sint, liq):
         """Memória da DRE 2025 × ano (sinal da DRE): valor contábil com os tributos, crédito de hoje, base e CBS/IBS do ano; o que não é
@@ -224,7 +295,7 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
                 e_, c_ = (0.0 if sint else float(ecd.get(c, 0.0))), float(ef["cred"].get(c, 0.0))
                 m["vc25"] += e_ - c_; m["cpc25"] += c_; m["vc"] += e_ - c_
         m["liq"] = liq
-        m["est"] = liq - m["vc"] - m["cr"]                  # outros efeitos: estornos, receitas, presumido, ICMS não rec., IR/CSLL
+        m["est"] = liq - m["vc"] - m["cr"] - m["cf"]   # outros efeitos: estornos, presumido, ICMS não rec., IR/CSLL
         return m
 
     def valores(l):
@@ -299,7 +370,7 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     calc_loc = calc[calc["tratamento"].astype(str).str.startswith("loc_")].copy()
     calc_loc["efeito_m2"] = calc_loc["efeito_A"]                        # cálculo do módulo 2 (locador presumido tira só 3,65%)
     regra_ = int(cfg.gerais_num("dre_regra_credito_efd", 1))
-    rl_ = _regra_efd_linhas(calc, ef, bruto) if regra_ else None
+    rl_ = _regra_efd_linhas(calc, ef, bruto, sem_cred) if regra_ else None
 
     def pela_regra(sub):
         """Slides de detalhe (locação, combustíveis, depreciação) com os mesmos números da DRE: crédito e efeito pela regra da EFD."""
@@ -328,10 +399,10 @@ def montar(pasta, cfg: Configuracao | None = None) -> dict:
     if (cfg.pasta / "textos_simples_tratamentos.csv").exists():
         ts_ = _csv_("textos_simples_tratamentos.csv", cfg.pasta)
         simples = {str(t): (str(x), str(b)) for t, x, b in zip(ts_["tratamento"], ts_["texto"], ts_["base"])}
-    M = dict(textos_simples=simples, bruto=bruto, L=L, filhos=filhos_de, grupo=grupo, frac=frac, calc_loc=calc_loc, calc_dep=calc_dep, obs=obs, trat_tab=_trat_tab(cfg), ajustes=ajustes,
+    M = dict(sem_cred=sem_cred, motivo_sem_cred=motivo_sem_cred, deb_pc=deb_pc, deprec_mantida=deprec_mantida, textos_simples=simples, bruto=bruto, L=L, filhos=filhos_de, grupo=grupo, frac=frac, calc_loc=calc_loc, calc_dep=calc_dep, obs=obs, trat_tab=_trat_tab(cfg), ajustes=ajustes,
                 revisar=set(cl.loc[cl["revisar"].astype(bool), "conta"]) if "revisar" in cl.columns else set(), calc_comb=calc_comb, comb=comb,
                 ibs_anos={a: float(par.at[a, "ibs"]) for a in par.index}, ibs_comb_fator=cfg.gerais_num("ibs_combustivel_fator", 1.0),
-                aliq33=(float(par.at[2033, "cbs"]), float(par.at[2033, "ibs"])), ef_reg=ef_reg, pres_tot=pres_tot, renov=renov, classes_loc=classes_locacao(cfg), pr_loc=pr_loc, cbs_frac=cbs_frac, efd=efd, ef=ef, origem=origem, ecd=ecd, cl=cl,
+                aliq33=(float(par.at[2033, "cbs"]), float(par.at[2033, "ibs"])), ef_reg=ef_reg, pres_tot=pres_tot, renov=renov, classes_loc=classes_locacao(cfg), pr_loc=pr_loc, cbs_frac=cbs_frac, efd=efd, ef=ef_o, ef_v=ef, origem=origem, ecd=ecd, cl=cl,
                 meses_energia=meses_en, energia_mes=en, trat=trat, casado=casado, topo=topo, cod_conta=cod_conta,
                 nome_efd=nome_efd)
     _ajusta_ir(M, cfg)
@@ -421,18 +492,34 @@ DEC = {"pc_preco": "PIS/COFINS embutido que sai do preço do fornecedor",
        "ir_csll": "IR/CSLL sobre a variação do lucro (34%)"}
 
 
-DET = ["vc25", "cpc25", "emb_pc25", "emb_ii25", "vc", "icms", "pcemb", "ret", "base", "cob", "cr", "est"]
-ICMS_SAI_DO_PRECO = {"energia"}
-RECEITA_TRIBUTADA = {"receita_aluguel"}   # aluguel e reembolso de IPTU cobrados dos lojistas/condôminos: débito de CBS/IBS dentro do mesmo valor           # preço bruto mantido, exceto a energia: o ICMS sai da tarifa pelo cronograma (25/11/2026)   # memória da DRE 2025 × ano (sinal da DRE)
+DET = ["vc25", "cpc25", "emb_pc25", "emb_ii25", "vc", "icms", "pcemb", "ret", "base", "cob", "cr", "cf", "est"]
+# preço líquido (26/11/2026): energia, água e gás não têm contrato de preço fixo – a tarifa acompanha os tributos: o ICMS (cronograma) e o
+# PIS/COFINS saem do preço e o CBS/IBS é cobrado por fora (com crédito)
+PRECO_LIQUIDO = {"energia", "agua", "gas"}
+ICMS_SAI_DO_PRECO = PRECO_LIQUIDO
+# receitas com débito de CBS/IBS dentro do mesmo valor cobrado (aluguel e reembolso de IPTU dos lojistas, serviços, verbas de serviço, venda de
+# imobilizado – 25 e 26/11/2026). A sucata fica fora: é vendida com nota fiscal e já está nas vendas do módulo 1 (PIS/COFINS de hoje e
+# CBS/IBS da reforma nas linhas de tributos sobre vendas) – a linha mantém o valor para não contar duas vezes
+RECEITA_TRIBUTADA = {"receita_aluguel", "receita_servico", "receita_verbas", "verba_ressarcimento", "receita_venda_imobilizado"}
+# receitas cujo PIS/COFINS de hoje (EFD) entra na própria rubrica: as de serviço têm PIS/COFINS em linhas próprias da DRE
+RECEITA_PC_HOJE = RECEITA_TRIBUTADA - {"receita_servico"}   # aluguel e reembolso de IPTU cobrados dos lojistas/condôminos: débito de CBS/IBS dentro do mesmo valor           # preço bruto mantido, exceto a energia: o ICMS sai da tarifa pelo cronograma (25/11/2026)   # memória da DRE 2025 × ano (sinal da DRE)
 
 
-def _regra_efd(calc: pd.DataFrame, ef: pd.DataFrame, bruto: bool = True) -> pd.DataFrame:
+def _pce_rec(x: pd.DataFrame, deb_pc: pd.Series) -> pd.Series:
+    """PIS/COFINS de hoje embutido na receita (fração do valor), tirado da base do CBS/IBS: receita de serviço – alíquota do tratamento
+    (PIS/COFINS em linhas próprias da DRE); demais – PIS/COFINS da EFD (F100) ÷ receita da conta (zero se a EFD não tem débito)."""
+    tot = x.groupby(["conta", "ano"])["valor"].transform("sum").replace(0, np.nan)
+    efd_ = (x["conta"].map(deb_pc).fillna(0.0) / tot).fillna(0.0).clip(0.0, 0.0925)
+    return pd.Series(np.where(x["tratamento"].eq("receita_servico"), x["pc_embutido"], efd_), index=x.index)
+
+
+def _regra_efd(calc: pd.DataFrame, ef: pd.DataFrame, bruto: bool = True, sem_cred=frozenset()) -> pd.DataFrame:
     """Regra por conta e ano (soma das linhas de _regra_efd_linhas)."""
-    o = _regra_efd_linhas(calc, ef, bruto)
+    o = _regra_efd_linhas(calc, ef, bruto, sem_cred)
     return o.groupby(["conta", "ano"])[["liq", "red", "red_ii", "cred"] + list(DEC) + DET].sum()
 
 
-def _regra_efd_linhas(calc: pd.DataFrame, ef: pd.DataFrame, bruto: bool = True) -> pd.DataFrame:
+def _regra_efd_linhas(calc: pd.DataFrame, ef: pd.DataFrame, bruto: bool = True, sem_cred=frozenset()) -> pd.DataFrame:
     """Custo das despesas pela regra da DRE com créditos, índice (conta, ano):
     - parte da conta com crédito de PIS/COFINS na EFD (base − crédito, limitada ao saldo): o saldo da ECD já está líquido – valor mantido;
     - parte sem crédito (saldo bruto): sai o PIS/COFINS embutido pelo fornecedor (pc_embutido: 9,25%, 3,65% ou 4,65%) a partir de 2027;
@@ -458,24 +545,32 @@ def _regra_efd_linhas(calc: pd.DataFrame, ef: pd.DataFrame, bruto: bool = True) 
         cred_c = x["conta"].map(ef["cred"]).fillna(0.0)
         preco = D + np.where(Dc > 0, cred_c * D / Dc.where(Dc > 0, 1.0), 0.0)
         red = D * 0.0
-        sai = x.get("tratamento", pd.Series("", index=x.index)).isin(ICMS_SAI_DO_PRECO)                  # energia: ICMS cobrado por lei na tarifa – sai pelo cronograma
-        red_ii = np.where(sai, ii * (1 - f) * preco, 0.0)
-        val = preco - red_ii
+        sai = x.get("tratamento", pd.Series("", index=x.index)).isin(PRECO_LIQUIDO)   # energia, água e gás: preço líquido (tarifa sem contrato fixo)
+        red_ii = np.where(sai, ii * (1 - f) * preco, 0.0)                # ICMS que sai da tarifa pelo cronograma
+        red = pd.Series(np.where(sai, x["pc_embutido"] * preco, 0.0), index=x.index)   # PIS/COFINS que sai da tarifa em 2027
+        val = preco - red_ii - red
     else:
         preco = D * (1 - s) + D * s / (1 - 0.0925 * bcp)                # preço pago em 2025 (com ISS/ICMS)
         red_ii = ii * (1 - f) * preco                                   # ISS/ICMS que sai do preço com o cronograma
         val = D - red - red_ii
     pce = x["pc_embutido"]
-    base = (val - ii * f * preco - pce * preco) if bruto else (val - ii * f * preco)
+    if bruto:
+        sai_ = x.get("tratamento", pd.Series("", index=x.index)).isin(PRECO_LIQUIDO)
+        base = val - ii * f * preco - np.where(sai_, 0.0, pce * preco)
+    else:
+        sai_ = pd.Series(False, index=x.index)
+        base = val - ii * f * preco
     cob = x["k"] * base
     cobp, credp = x["ibs_cbs_cobrado_pleno"], x["cred_ibs_cbs_pleno"]
     ratio = np.where(cobp.abs() > 1e-9, credp / cobp.where(cobp.abs() > 1e-9, 1.0), x["creditavel"])
+    ratio = np.where(x["conta"].isin(sem_cred), 0.0, ratio)           # rubrica sem crédito por premissa (config/dre_sem_credito.csv)
     cr = ratio * cob
     fr = x["frac"]
+    cf_ = np.where(sai_, cob, 0.0)                                      # preço líquido: CBS/IBS cobrado por fora
     # preço bruto (25/11/2026): compra pelo mesmo valor bruto de hoje, sem gross-up – o CBS/IBS está dentro desse valor e o crédito sai dele;
     # sem estorno (doação em dinheiro, tese de não estorno nas perdas). Regra anterior: CBS/IBS por fora
     est_ = 0.0 * x["estorno"] if bruto else x["estorno"]
-    custo = D + ((val - cr - D) if bruto else (val + cob - cr - D)) * fr + est_
+    custo = D + ((val + cf_ - cr - D) if bruto else (val + cob - cr - D)) * fr + est_
     o = pd.DataFrame({"conta": x["conta"], "ano": x["ano"], "liq": -custo, "red": red * fr, "red_ii": red_ii * fr, "cred": cr * fr})
     for k_ in DEC:
         o[k_] = 0.0
@@ -483,7 +578,7 @@ def _regra_efd_linhas(calc: pd.DataFrame, ef: pd.DataFrame, bruto: bool = True) 
     o["iss_icms_preco"] = red_ii * fr
     if bruto:
         o["cred_pc_hoje"] = -(preco - D) * fr                          # crédito de PIS/COFINS de hoje que acaba (preço mantido)
-    o["ibs_cbs"] = 0.0 if bruto else -cob * fr
+    o["ibs_cbs"] = -cf_ * fr if bruto else -cob * fr
     o["cred_ibs_cbs"] = cr * fr
     o["estorno"] = -est_
     o["efeito"] = o["liq"] - x["valor"]
@@ -491,9 +586,9 @@ def _regra_efd_linhas(calc: pd.DataFrame, ef: pd.DataFrame, bruto: bool = True) 
     o["vc25"] = -preco; o["cpc25"] = preco - D
     o["emb_pc25"] = -preco * x["pc_embutido"]; o["emb_ii25"] = -preco * ii
     o["vc"] = -(D + (val - D) * fr); o["base"] = -base * fr; o["icms"] = -ii * f * preco
-    o["pcemb"] = -(pce * preco) if bruto else 0.0
-    o["ret"] = red_ii * fr                                              # ICMS que sai do preço (energia) – positivo = custo menor
-    o["cob"] = -cob * fr; o["cr"] = cr * fr; o["est"] = -est_
+    o["pcemb"] = -np.where(sai_, 0.0, pce * preco) if bruto else 0.0
+    o["ret"] = (red_ii + red) * fr if bruto else red_ii * fr            # tributos que saem do preço (energia, água, gás) – positivo = custo menor
+    o["cob"] = -cob * fr; o["cr"] = cr * fr; o["cf"] = -cf_ * fr; o["est"] = -est_
     return o
 
 
@@ -623,7 +718,7 @@ def _texto_dec(d: dict, minimo: float = 500.0) -> str:
 
 
 MEM_ANOS = (2027, 2033)
-MK = ("c25", "cpc", "vb25", "ret", "icms", "pc", "base", "calc", "cib", "ca")
+MK = ("c25", "cpc", "vb25", "ret", "icms", "pc", "base", "calc", "cf", "cib", "ca")
 
 
 def _mem_linha(l: dict, a: int) -> dict:
@@ -636,15 +731,16 @@ def _mem_linha(l: dict, a: int) -> dict:
     c25, ca = v["ecd"], v["liq"][a]
     esp = bool(v.get("dec", {}).get(a, {}).get("ir_csll"))
     if m is None:
-        return dict(c25=c25, cpc=0.0, vb25=c25, ret=0.0, icms=0.0, pc=0.0, base=0.0, calc=0.0, cib=0.0, ca=ca, esp=True, base_f=True)
+        return dict(c25=c25, cpc=0.0, vb25=c25, ret=0.0, icms=0.0, pc=0.0, base=0.0, calc=0.0, cf=0.0, cib=0.0, ca=ca, esp=True, base_f=True)
     cpc = m["cpc25"]
     vb25 = c25 - cpc
     calc = 0.0 if esp else m["cob"]
     tem = abs(calc) > 1e-9
     icms, pc, base = (m["icms"], m["pcemb"], m["base"]) if tem else (0.0, 0.0, 0.0)
     ret = m.get("ret", 0.0)
-    cib = 0.0 if esp else ca - vb25 - ret
-    return dict(c25=c25, cpc=cpc, vb25=vb25, ret=ret, icms=icms, pc=pc, base=base, calc=calc, cib=cib, ca=ca, esp=esp,
+    cf = 0.0 if esp else m.get("cf", 0.0)
+    cib = 0.0 if esp else ca - vb25 - ret - cf
+    return dict(c25=c25, cpc=cpc, vb25=vb25, ret=ret, icms=icms, pc=pc, base=base, calc=calc, cf=cf, cib=cib, ca=ca, esp=esp,
                 base_f=(not tem) or abs(base - (vb25 + ret - icms - pc)) < 1.0)
 
 
@@ -661,7 +757,7 @@ def _linhas_dre(M: dict) -> list[dict]:
     out = [dict(x) for x in topo]
     for x in out:                                         # topo: variação do módulo 1 em 'outros' (crédito das mercadorias incluído)
         x["mm"] = {a: dict(c25=x["val"][2025], cpc=x["cr"][2025], vb25=x["val"][2025] - x["cr"][2025], ret=0.0, icms=0.0, pc=0.0, base=0.0,
-                           calc=0.0, cib=0.0, ca=x["val"][a]) for a in MEM_ANOS}
+                           calc=0.0, cf=0.0, cib=0.0, ca=x["val"][a]) for a in MEM_ANOS}
     mc = next(x for x in out if x["rot"] == "Margem Comercial")
 
     def vals(l):
@@ -791,7 +887,7 @@ def _comentarios(M, js):
     grupos, especiais = {}, {}
     for j in js:
         l = L[j]; v = l["v"]; nome = l["descr"]; nn = normaliza(nome)
-        o = next((t for k, t in obs if k and k in nn), None)
+        o = M.get("motivo_sem_cred", {}).get(nn) or next((t for k, t in obs if k and k in nn), None)   # sem crédito por premissa prevalece
         conf = any(c in M["revisar"] for c in l["contas"])
         ef_ = _efeito_rubrica(l)
         if o:
@@ -951,11 +1047,11 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
     # DRE montada, completa
     cod_ = lambda c: (c if len(c) <= 13 else c[:12] + "…") or " "      # célula vazia herdaria a fonte padrão (linha alta)
     pc_ = lambda v: f"{v:.1%}".replace(".", ",")
-    larg_ = [0.82, 2.4] + [0.74] * 12
+    larg_ = [0.8, 2.25] + [0.696] * 13
     COLS = [("c25", "Contábil 2025"), ("cpc", "(+) Crédito PIS/COFINS 2025"),
-            ("vb25", "Valor bruto (contábil + créd. PIS/COFINS)"), ("ret", "(−) ICMS que sai do preço (energia)"), ("icms", "(−) ICMS/ISS embutido"),
+            ("vb25", "Valor bruto (contábil + créd. PIS/COFINS)"), ("ret", "(−) Tributos que saem do preço"), ("icms", "(−) ICMS/ISS embutido"),
             ("pc", "(−) PIS/COFINS embutido"), ("base", "(=) Base CBS/IBS"), ("aliq", "Alíquota CBS/IBS"), ("calc", "(=) CBS/IBS calculado"),
-            ("cib", "(+) Crédito CBS/IBS {a}"), ("ca", "Contábil {a}"), ("gp", "Ganho ou perda na operação")]
+            ("cf", "(+) CBS/IBS por fora (energia, água, gás)"), ("cib", "(+) Crédito CBS/IBS {a}"), ("ca", "Contábil {a}"), ("gp", "Ganho ou perda na operação")]
     for ka, a in enumerate(MEM_ANOS):
         cab = ["Reduzido", "Rubrica"] + [t.format(a=a) for _, t in COLS]
         for k_, pg in enumerate(pags, 1):
@@ -966,7 +1062,7 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
 
             def cels(r):
                 if r.get("pct"):
-                    return [pc_(r["val"][2025])] + [" "] * 9 + [pc_(r["val"][a]), " "]
+                    return [pc_(r["val"][2025])] + [" "] * 10 + [pc_(r["val"][a]), " "]
                 m = r["mm"][a]
                 al = m["calc"] / m["base"] if abs(m["base"]) > 1e-6 else 0.0
                 vv = dict(m, gp=m["ca"] - m["c25"])
@@ -974,7 +1070,7 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
             lin = [[cod_(r["cod"]), r["rot"][:38]] + cels(r) for r in pg]
             tb_ = d.tabela(s, 0.6, 1.7, 12.1, 0.185 * (len(lin) + 1), cab, lin, larg_, size=6, destaque=lambda i, pg=pg: not pg[i]["folha"])
             for row in tb_.rows:                       # divisão: 2025 | ano | cálculo do crédito
-                for k_c in (2, 4, 11):
+                for k_c in (2, 4, 11):                 # 2025 | cálculo do CBS/IBS | DRE do ano
                     _borda_esq(row.cells[k_c])
                     _borda_esq(row.cells[k_c - 1], lado="lnR")
             for k_r, row in enumerate(tb_.rows):
@@ -984,7 +1080,7 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
                     if k_c in (0, 1) and k_r:
                         for p_ in c_.text_frame.paragraphs:
                             p_.alignment = PP_ALIGN.LEFT
-                    if k_c == 13 and k_r and not pg[k_r - 1].get("pct"):         # ganho ou perda em destaque
+                    if k_c == 14 and k_r and not pg[k_r - 1].get("pct"):         # ganho ou perda em destaque
                         for p_ in c_.text_frame.paragraphs:
                             for run_ in p_.runs:
                                 run_.font.bold = True
@@ -1120,7 +1216,7 @@ def gerar_pptx(M: dict, destino, cliente: str = "") -> dict:
             pr = [j for j in sorted(j for j, kk in grupo.items() if kk == k) if j in pag_de]
             botao(s_c, 9.1, 1.75, "◂ Voltar à DRE", ("_PAG", pag_de[pr[0]] if pr else 0))
             botao(s_c, 10.95, 1.8, "Grupo ▸", k)
-        if k == DEPREC:
+        if k == DEPREC and not M.get("deprec_mantida"):        # depreciação sem efeito (26/11/2026): sem os slides de regra e cenários
             s_d = _slide_depreciacao(d, M)
             pr = [j for j in sorted(j for j, kk in grupo.items() if kk == k) if j in pag_de]
             botao(s_d, 9.1, 1.75, "◂ Voltar à DRE", ("_PAG", pag_de[pr[0]] if pr else 0))
@@ -1164,7 +1260,7 @@ def _slide_fluxo(d, M):
                                      "alíquotas do cronograma. Contratos a preço bruto: o fornecedor não tira do preço o PIS/COFINS, o ICMS e o ISS – o valor "
                                      "contábil de 2025 com os tributos dentro (saldo da ECD + crédito de PIS/COFINS da EFD) é mantido em 2027 e 2033. O crédito "
                                      "de PIS/COFINS de hoje acaba em 2027 (coluna 'PIS/COFINS', negativa). base do CBS/IBS = valor bruto − ICMS/ISS embutido (100% em 2027–2028, 90% a 60% de 2029 a 2032, extinto em 2033) − PIS/COFINS embutido; CBS/IBS = base × alíquota, dentro do mesmo valor bruto (sem gross-up); o crédito (art. 47) reduz o custo – sem crédito (uso pessoal, bares e restaurantes), o custo fica no valor bruto; sem estorno de crédito (doação em dinheiro; tese de não estorno nas quebras). Ganho ou perda por rubrica = crédito de CBS/IBS "
-                                     "− crédito de PIS/COFINS de hoje (energia: + ICMS que sai da tarifa). Memória por rubrica nas abas 'DRE 2025 x 2027' e 'DRE 2025 x 2033' do "
+                                     "− crédito de PIS/COFINS de hoje. Premissa diferente em energia, água e gás (sem contrato de preço fixo): preço líquido – ICMS e PIS/COFINS saem da tarifa e o CBS/IBS é cobrado por fora, com crédito. Depreciação sem efeito (bens até 2026 mantêm a apropriação de hoje). Receitas financeiras: o PIS/COFINS de 4,65% de hoje acaba (ganho). Memória por rubrica nas abas 'DRE 2025 x 2027' e 'DRE 2025 x 2033' do "
                                      "Excel (cálculo do crédito em colunas). 'vlr. cont.' = valor do lançamento na DRE; o crédito de CBS/IBS é informativo (já compensado no valor).")
                                      if M.get("bruto") else
                                      "Cada conta recebe um tratamento de CBS/IBS pela LC 214/2025 (com a LC 227/2026 e o Decreto 12.955/2026), com as "
@@ -1591,23 +1687,27 @@ def _aba_dre_ano(wb, F, M: dict, a: int) -> None:
     ws.write(1, 0, "Despesas negativas e créditos positivos. Valor bruto = contábil 2025 + crédito de PIS/COFINS (o fornecedor mantém o preço com "
                    "PIS/COFINS, ICMS e ISS dentro). Base do CBS/IBS = valor bruto − ICMS/ISS embutido − PIS/COFINS embutido; CBS/IBS = base × "
                    "alíquota, dentro do mesmo valor bruto (sem gross-up); crédito = CBS/IBS × % de crédito do tratamento (LC 214/2025, art. 47). "
-                   "Contábil do ano = valor bruto + crédito (energia: menos o ICMS que sai da tarifa); ganho ou perda = contábil do ano − contábil "
+                   "Contábil do ano = valor bruto + crédito; ganho ou perda = contábil do ano − contábil 2025. PREMISSA DIFERENTE – energia, água e gás "
+                   "(sem contrato de preço fixo): preço líquido – o ICMS (cronograma) e o PIS/COFINS saem da tarifa e o CBS/IBS é cobrado por fora "
+                   "(coluna própria), com crédito. Receitas: contábil 2025 líquido do PIS/COFINS apurado na EFD (receitas financeiras e outras); "
+                   "serviços, aluguel e reembolsos cobrados de terceiros com débito de CBS/IBS dentro do mesmo valor; receitas financeiras sem CBS/IBS. "
+                   "Contábil "
                    "2025.", F["sub"])
     ws.write(2, 0, f"ICMS/ISS embutido em {a}: {'100% (como hoje)' if a <= 2028 else 'extinto (ADCT, art. 128)' if a >= 2033 else 'reduzido pelo cronograma'}. "
-                   "Sem estorno de crédito (doação em dinheiro; tese de não estorno nas quebras). Depreciação: CBS/IBS só nos bens renovados (10% ao "
-                   "ano) e crédito presumido nos bens antigos (LC 214, art. 380). Topo (receita, CMV) pelo módulo 1; IR/CSLL: 34% sobre a variação do "
+                   "Sem estorno de crédito (doação em dinheiro; tese de não estorno nas quebras). Depreciação: sem efeito – os bens comprados até 2026 "
+                   "mantêm a apropriação de crédito de hoje (LC 214, art. 380). Viagens e correios sem crédito (premissa do cliente). Topo (receita, CMV) pelo módulo 1; IR/CSLL: 34% sobre a variação do "
                    "lucro.", F["sub"])
     cab = ["Desp", "Prov", "Ver", "Conta (RMS)", "Descrição",
            "Contábil 2025", "(+) Crédito PIS/COFINS 2025",
-           "Valor bruto (contábil 2025 + crédito PIS/COFINS)", f"(−) ICMS que sai do preço {a} (energia)", "(−) ICMS/ISS embutido",
-           "(−) PIS/COFINS embutido", "(=) Base do CBS/IBS", "Alíquota CBS/IBS", "(=) CBS/IBS calculado", "% de crédito",
-           f"(+) Crédito CBS/IBS {a}", f"Contábil {a}", "Ganho ou perda na operação",
+           "Valor bruto (contábil 2025 + crédito PIS/COFINS)", f"(−) Tributos que saem do preço {a} (energia, água e gás; PIS/COFINS e ISS sobre serviços)",
+           "(−) ICMS/ISS embutido", "(−) PIS/COFINS embutido", "(=) Base do CBS/IBS", "Alíquota CBS/IBS", "(=) CBS/IBS calculado", "% de crédito",
+           f"(+) CBS/IBS cobrado por fora {a} (energia, água e gás)", f"(+) Crédito CBS/IBS {a}", f"Contábil {a}", "Ganho ou perda na operação",
            "Contas contábeis", f"O que muda de 2025 para {a} (R$ mil)"]
-    n = dict(c25=5, cpc=6, vb25=7, ret=8, icms=9, pc=10, base=11, aliq=12, calc=13, pcr=14, cib=15, ca=16, gp=17)
+    n = dict(c25=5, cpc=6, vb25=7, ret=8, icms=9, pc=10, base=11, aliq=12, calc=13, pcr=14, cf=15, cib=16, ca=17, gp=18)
     H0 = 5
     ws.merge_range(H0 - 1, 5, H0 - 1, 6, "2025 – hoje", F["hd"])
     ws.merge_range(H0 - 1, 7, H0 - 1, 14, f"Cálculo do CBS/IBS – {a}", hdo)
-    ws.merge_range(H0 - 1, 15, H0 - 1, 17, f"DRE {a}", F["hd"])
+    ws.merge_range(H0 - 1, 15, H0 - 1, 18, f"DRE {a}", F["hd"])
     for j, c in enumerate(cab):
         ws.write(H0, j, c, hdo if 7 <= j <= 14 else F["hd"])
     ws.set_row(H0, 60)
@@ -1616,7 +1716,7 @@ def _aba_dre_ano(wb, F, M: dict, a: int) -> None:
     def linha(r, m, fn, fp, g, sub_fs=None):
         """Folha: números e fórmulas da regra; subtotal (sub_fs = linhas filhas): soma das filhas."""
         if sub_fs is not None:
-            for k_ in ("c25", "cpc", "ret", "icms", "pc", "base", "calc", "cib", "ca"):
+            for k_ in ("c25", "cpc", "ret", "icms", "pc", "base", "calc", "cf", "cib", "ca"):
                 f_ = "=" + "+".join(rc_(rr, n[k_]) for rr in sub_fs) if sub_fs else "=0"
                 f_ = f_ if len(f_) < 8000 else f"=SUM({rc_(min(sub_fs), n[k_])}:{rc_(max(sub_fs), n[k_])})"
                 ws.write_formula(r, n[k_], f_, fn)
@@ -1638,6 +1738,11 @@ def _aba_dre_ano(wb, F, M: dict, a: int) -> None:
             ws.write_number(r, n["base"], float(m["base"]), fn)
         ws.write_number(r, n["aliq"], float(m["calc"] / m["base"]) if tem and m["base"] else 0.0, fp)
         ws.write_formula(r, n["calc"], f"={col(r, 'base')}*{col(r, 'aliq')}", fn)
+        fora_ = abs(m.get("cf", 0.0)) > 1e-9 and tem
+        if fora_:
+            ws.write_formula(r, n["cf"], f"={col(r, 'calc')}", fn)
+        else:
+            ws.write_number(r, n["cf"], float(m.get("cf", 0.0)), fn)
         if tem:
             ws.write_number(r, n["pcr"], float(m["cib"] / -m["calc"]), fp)
             ws.write_formula(r, n["cib"], f"=-{col(r, 'calc')}*{col(r, 'pcr')}", fn)
@@ -1647,7 +1752,7 @@ def _aba_dre_ano(wb, F, M: dict, a: int) -> None:
         if m.get("esp"):
             ws.write_number(r, n["ca"], float(m["ca"]), fn)
         else:
-            ws.write_formula(r, n["ca"], f"={col(r, 'vb25')}+{col(r, 'ret')}+{col(r, 'cib')}", fn)
+            ws.write_formula(r, n["ca"], f"={col(r, 'vb25')}+{col(r, 'ret')}+{col(r, 'cf')}+{col(r, 'cib')}", fn)
         ws.write_formula(r, n["gp"], f"={col(r, 'ca')}-{col(r, 'c25')}", g)
 
     x = H0 + 1
@@ -1657,7 +1762,7 @@ def _aba_dre_ano(wb, F, M: dict, a: int) -> None:
         fn, ft = (F["rs"], None) if folha else (F["rsb"], F["txb"])
         ws.write(x, 0, t["cod"] or "", F["cod"] if folha else F["codb"])
         ws.write(x, 4, ("    " if folha else "") + t["rot"], ft)
-        m = dict(c25=t["val"][2025], cpc=t["cr"][2025], ret=0.0, icms=0.0, pc=0.0, base=0.0, calc=0.0, cib=0.0, ca=t["val"][a], esp=True,
+        m = dict(c25=t["val"][2025], cpc=t["cr"][2025], ret=0.0, icms=0.0, pc=0.0, base=0.0, calc=0.0, cf=0.0, cib=0.0, ca=t["val"][a], esp=True,
                  base_f=True)
         linha(x, m, fn, pct if folha else pctb, gp if folha else gpb)
         ws.write(x, len(cab) - 1, "Topo da DRE gerencial pela simulação do módulo 1 (receita, tributos sobre vendas, CMV e crédito das compras "
@@ -1692,7 +1797,7 @@ def _aba_dre_ano(wb, F, M: dict, a: int) -> None:
             linha(r, None, fn, fp, gpb, sub_fs=fs)
     ws.set_column(0, 3, 7)
     ws.set_column(4, 4, 46)
-    ws.set_column(5, 17, 15)
+    ws.set_column(5, 18, 15)
     ws.set_column(len(cab) - 2, len(cab) - 2, 24)
     ws.set_column(len(cab) - 1, len(cab) - 1, 90)
     ws.freeze_panes(H0 + 1, 5)

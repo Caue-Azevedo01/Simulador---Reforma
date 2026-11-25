@@ -19,6 +19,7 @@ from . import banco
 
 TABELA = "efd_creditos"
 TABELA_AJ = "efd_ajustes"          # ajustes do crédito (M110/M510): estornos (redução) e acréscimos
+TABELA_DEB = "efd_debitos"         # PIS/COFINS devido sobre outras receitas e receitas financeiras (F100 com IND_OPER 1 ou 2)
 CRED = {str(c) for c in range(50, 67)}
 REGS = (b"A100", b"A170", b"C100", b"C170", b"C500", b"C501", b"C505", b"D100", b"D101", b"D105", b"F100", b"F120", b"F130", b"0500",
         b"M110", b"M510")
@@ -63,6 +64,7 @@ def ler_arquivo(f: Path, mes: str) -> tuple[pd.DataFrame, dict]:
     num = lambda s: float(s.replace(",", ".")) if s else 0.0
     det = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0])
     aj = defaultdict(float)
+    deb = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0])
     contas = {}
     a100 = d100 = c100 = None
     with open(_longo(f), "rb") as fh:
@@ -91,6 +93,8 @@ def ler_arquivo(f: Path, mes: str) -> tuple[pd.DataFrame, dict]:
                 v = det[("D100", c[5], c[9])]; v[0] += num(c[3]); v[1] += num(c[6]); v[2] += num(c[8])
             elif reg == "D105" and d100 == "0" and c[4] in CRED:
                 det[("D100", c[5], c[9])][3] += num(c[8])
+            elif reg == "F100" and c[2] in ("1", "2"):                # receita (outras receitas e financeiras): PIS/COFINS devido
+                v = deb[(c[7], c[17])]; v[0] += num(c[6]); v[1] += num(c[8]); v[2] += num(c[10]); v[3] += num(c[14])
             elif reg == "F100" and c[2] == "0" and c[7] in CRED:
                 v = det[("F100", c[15], c[17])]; v[0] += num(c[6]); v[1] += num(c[8]); v[2] += num(c[10]); v[3] += num(c[14])
             elif reg == "F120" and c[8] in CRED:
@@ -101,6 +105,7 @@ def ler_arquivo(f: Path, mes: str) -> tuple[pd.DataFrame, dict]:
             elif reg == "F130" and c[11] in CRED:
                 v = det[("F130", c[2], c[19])]; v[0] += num(c[7]); v[1] += num(c[12]); v[2] += num(c[14]); v[3] += num(c[18])
     d = pd.DataFrame([dict(mes=mes, reg=k[0], nat=k[1], cod_cta=k[2], valor=v[0], bc_pis=v[1], vl_pis=v[2], vl_cofins=v[3]) for k, v in det.items()])
+    d.attrs["debitos"] = [dict(mes=mes, cst=k[0], cod_cta=k[1], valor=v[0], bc_pis=v[1], vl_pis=v[2], vl_cofins=v[3]) for k, v in deb.items()]
     d.attrs["ajustes"] = [dict(mes=mes, reg=k[0], ind_aj=k[1], descricao=k[2], valor=v) for k, v in aj.items()]   # M110/M510 (lista)
     return d, contas
 
@@ -125,10 +130,11 @@ def importar(pasta: Path | str, fontes, ano: int | None = None, progresso=print)
         arqs = {k: v[1] for k, v in sorted(sel.items())}
     else:
         arqs = localizar(pastas, ano)
-    partes, contas, ajs = [], {}, []
+    partes, contas, ajs, debs = [], {}, [], []
     for mes, f in arqs.items():
         d, c = ler_arquivo(f, mes)
         ajs += d.attrs.pop("ajustes", [])
+        debs += d.attrs.pop("debitos", [])
         partes.append(d.assign(arquivo=f.name)); contas.update(c)
         if progresso:
             progresso(f"   EFD {mes[4:]}/{mes[:4]}: {len(d)} linhas de crédito")
@@ -140,6 +146,7 @@ def importar(pasta: Path | str, fontes, ano: int | None = None, progresso=print)
         banco.gravar(con, TABELA, d, substituir=True)
         aj = pd.DataFrame(ajs, columns=["mes", "reg", "ind_aj", "descricao", "valor"])
         banco.gravar(con, TABELA_AJ, aj, substituir=True)
+        banco.gravar(con, TABELA_DEB, pd.DataFrame(debs, columns=["mes", "cst", "cod_cta", "valor", "bc_pis", "vl_pis", "vl_cofins"]), substituir=True)
         con.commit()
     finally:
         con.close()
@@ -166,6 +173,18 @@ def ler_ajustes(pasta: Path | str) -> pd.DataFrame:
     con = conectar(pasta)
     try:
         return banco.ler(con, f"SELECT * FROM {TABELA_AJ}") if banco.existe(con, TABELA_AJ) else pd.DataFrame()
+    finally:
+        con.close()
+
+
+def ler_debitos(pasta: Path | str) -> pd.DataFrame:
+    """PIS/COFINS devido sobre outras receitas e receitas financeiras (F100 com IND_OPER 1 ou 2), por mês, CST e conta contábil."""
+    from .documentos import caminho_dados, conectar
+    if not caminho_dados(pasta).exists():
+        return pd.DataFrame()
+    con = conectar(pasta)
+    try:
+        return banco.ler(con, f"SELECT * FROM {TABELA_DEB}") if banco.existe(con, TABELA_DEB) else pd.DataFrame()
     finally:
         con.close()
 
