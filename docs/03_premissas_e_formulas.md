@@ -217,8 +217,9 @@ CBS/IBS-teste destacado (2026, compensado) = (CBS + IBS) · (1 − red) · teste
 
 Não é recomendação de reajuste.
 ```
-t(a)        = di ÷ (rb − dpc) · fator_icms(a)                 (ICMS "por dentro", proporcional ao preço)
-RB_req(a)   = (CMV(a) + LB_2025) · (1 ÷ (1 − t(a)) + aCBS + aIBS) + dpc · pc(a)
+t(a)        = di ÷ (rb − dpc) · fator_icms(a)                 (ICMS "por dentro", proporcional ao preço CHEIO – com CBS/IBS na base)
+a = (1 − t) ÷ (1 + k)     c = (t·dpc − PCd − IPIs) ÷ (1 + k)     k = aCBS + aIBS     (Vliq = a·P + c)
+RB_req(a)   = (CMV(a) + LB_2025 − c) ÷ a
 Variação    = Σ RB_req ÷ Σ rb − 1                              (por grupo, capítulo, UF, SKU…)
 ```
 
@@ -320,7 +321,8 @@ recente, nem a média de todas as compras): o preço da transferência recebida 
 Margem bruta = lucro bruto ÷ ROB pós-reforma, ROB = receita bruta − CBS − IBS (cobrados por fora do preço; até 2026, ROB = receita
 bruta). A DRE traz a linha "ROB pós-reforma" e a margem sobre ela. A ponte entre dois anos abre a alíquota por motivo – fim do PIS/COFINS,
 CBS, IBS – além de IPI, IS, ICMS e o ajuste da ROB (LB₁ ÷ ROB₁ − LB₁ ÷ ROB₀); a soma dos efeitos é a variação da margem. O preço para
-manter a margem preserva a margem sobre a ROB: P = (CMV·D + c0·(1 + m0·k)) ÷ (1 + m0·k − m0·D), k = aCBS + aIBS.
+manter a margem preserva a margem sobre a ROB: P = (CMV − c·(1 + m0·k)) ÷ (a·(1 + m0·k) − m0), com a e c acima. Premissa (25/11/2026):
+a CBS/IBS fica DENTRO da base do ICMS, tanto no preço mantido quanto no preço novo (questão não pacificada; os estados defendem a inclusão).
 Apresentação: evolução ano a ano (efeitos contra o ano anterior e o que muda no cronograma), ponte por UF e slide de fatores por
 empresa, UF e grupo de cClassTrib; nos rankings por categoria, "Sem classificação na árvore" fica nos totais e fora do ranking.
 

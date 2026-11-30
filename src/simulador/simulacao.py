@@ -287,20 +287,23 @@ def calcular_ano(b: pd.DataFrame, p: pd.Series) -> dict[str, np.ndarray]:
     cbsc, ibsc = (base_cred + isv) * ac, (base_cred + isv) * ai
     rec = (icmsd - icc) + (pcd - pcc) + (cbsd - cbsc) + (ibsd - ibsc) + ipis
     lb = V - cmv
-    # variação teórica de preço para preservar o lucro bruto de 2025 (ICMS "por dentro" proporcional ao preço)
+    # Preço novo com a MESMA premissa do preço mantido (25/11/2026): CBS/IBS DENTRO da base do ICMS (questão não pacificada; os estados
+    # defendem a inclusão) – o ICMS acompanha o preço cheio: ICMS = t·(P − PIS/COFINS₂₀₂₅), t = ICMS₂₀₂₅·fator ÷ (RB − PIS/COFINS₂₀₂₅).
+    # Vliq = (P − ICMS − PCd − IPIs) ÷ (1 + k) = a·P + c,  a = (1 − t) ÷ (1 + k),  c = (t·dpc − PCd − IPIs) ÷ (1 + k),  k = aCBS + aIBS.
     base_t = rb - dpc
-    t = np.divide(di, base_t, out=np.zeros_like(di), where=base_t != 0) * f
+    t = np.clip(np.divide(di, base_t, out=np.zeros_like(di), where=base_t > 0) * f, 0.0, 0.95)
     lb25 = b["rl"].to_numpy(float) - (cliq + pcnc + b["ipi"].to_numpy(float))
-    por_dentro = np.divide(1.0, 1 - t, out=np.zeros_like(t), where=(1 - t) > 0)     # ICMS >= base (dado atípico): sem fórmula
-    rb_req = np.where((1 - t) > 0, (cmv + lb25) * (por_dentro + ac + ai) + dpc * pc, rb)
-    # preço para manter a MARGEM de 2025 sobre a ROB pós-reforma (sem CBS/IBS): com D = 1/(1−t) + k, k = aCBS + aIBS, V = (P − c0)/D e
-    # ROB = P − k·V; V − CMV = m0·ROB  =>  P = (CMV·D + c0·(1 + m0·k)) / (1 + m0·k − m0·D). Denominador ~0 (dado atípico): preço do lucro.
     k = ac + ai
-    D = por_dentro + k
+    a = (1 - t) / (1 + k)
+    c = (t * dpc - pcd - ipis) / (1 + k)
+    # variação teórica de preço para preservar o lucro bruto de 2025: a·P + c − CMV = LB₂₀₂₅
+    rb_req = (cmv + lb25 - c) / a
+    # preço para manter a MARGEM de 2025 sobre a ROB pós-reforma (sem CBS/IBS): V − CMV = m0·(P − k·V)
+    #   =>  P = (CMV − c·(1 + m0·k)) ÷ (a·(1 + m0·k) − m0). Denominador ~0 (dado atípico): preço do lucro.
     m0 = np.divide(lb25, rb, out=np.zeros_like(rb), where=rb > 0)
-    den = 1 + m0 * k - m0 * D
-    ok = ((1 - t) > 0) & (rb > 0) & (den > 0.05)
-    rb_marg = np.where(ok, (cmv * D + dpc * pc * (1 + m0 * k)) / np.where(ok, den, 1.0), rb_req)
+    den = a * (1 + m0 * k) - m0
+    ok = (rb > 0) & (den > 0.05)
+    rb_marg = np.where(ok, (cmv - c * (1 + m0 * k)) / np.where(ok, den, 1.0), rb_req)
     return dict(receita_bruta=rb, icms_debito=icmsd, pis_cofins_debito=pcd, ipi_debito=ipis, cbs_debito=cbsd, ibs_debito=ibsd, receita_liquida=V,
                 custo_compra=custo, ipi_custo=ipic, imposto_seletivo=isv, cmv=cmv, icms_credito=icc, pis_cofins_credito=pcc, cbs_credito=cbsc,
                 ibs_credito=ibsc, tributo_recolher=rec, lucro_bruto=lb, receita_req_preco=rb_req, receita_req_margem=rb_marg,
