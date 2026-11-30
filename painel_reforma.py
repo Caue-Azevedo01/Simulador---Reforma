@@ -38,78 +38,9 @@ ICONE_PNG = os.path.join(PASTA, "icone_painel_reforma.png")
 PROJETOS = os.path.join(PASTA, "Projetos do painel")
 APP_ID = "BMS.PainelReformaTributaria.barras"
 
-TIPOS_DOC = {"entradas": "Entradas", "saidas": "Saídas", "cadastro": "Cadastro"}
-CHECKLIST = [("entradas", "Entradas (notas de compra)", "OBRIGATÓRIO"), ("saidas", "Saídas (vendas)", "OBRIGATÓRIO"),
-             ("cadastro", "Cadastro (cClassTrib informado pelo cliente)", "OPCIONAL")]
-OBRIGATORIOS = ("entradas", "saidas")
-EXTENSOES = (".xlsx", ".xlsm", ".xls", ".csv", ".txt")
-POLITICAS = {"sistema": "Enquadramento do sistema (regras por NCM)", "informado": "cClassTrib informado pelo cliente",
-             "informado_validado": "Informado, retirando benefícios sem lastro"}
-POLITICA_LEGADA = {"regra": "sistema", "cadastro": "informado", "cadastro_validado": "informado_validado"}
-PARAMETROS = [("parametros_anos.csv", "Cronograma por ano", "CBS, IBS, fator do ICMS e vigência de PIS/COFINS, IPI e IS de 2025 a 2033"),
-              ("grupos_cclasstrib.csv", "Grupos de cClassTrib", "Redução de cada cClassTrib, anexo e artigo da LC 214/2025"),
-              ("regras_anexos_ncm.csv", "Regras NCM → cClassTrib", "Enquadramento previsto por NCM nos Anexos (validação dos benefícios)"),
-              ("imposto_seletivo.csv", "Imposto Seletivo", "Categorias, NCMs e alíquotas hipotéticas do IS"),
-              ("cfop_compras.csv", "CFOPs de compra", "CFOPs das entradas que formam o custo médio"),
-              ("cst_pis_cofins.csv", "CST de PIS/COFINS", "CSTs que geram ou não crédito (sem crédito, o valor fica no custo)"),
-              ("parametros_gerais.csv", "Parâmetros gerais", "Alíquotas de referência, política padrão, anualização e formato dos CSV")]
-
-MANUAL_DOCS = [
-    ("Entradas — notas de compra", "OBRIGATÓRIO", ".xlsx, .xls ou .csv (pode ser um arquivo por mês)",
-     "Uma linha por nota x item, com Loja (ou CNPJ da Loja), Data de Entrada (recomendada), Código do Item, CFOP, CST PIS/COFINS, "
-     "Quantidade, Valor Líquido, ICMS, PIS e COFINS.",
-     "Forma o custo médio de compra de cada item (por loja e, se faltar, a média da empresa).",
-     "Sem custo não há margem: as vendas sem compra localizada ficam fora da análise (aba Cobertura de custo)."),
-    ("Saídas — vendas", "OBRIGATÓRIO", ".xlsx, .xls ou .csv",
-     "Vendas do período por loja x item (ex.: itens do SPED consolidados), com Loja (ou CNPJ da Loja), Período (mês), UF, Quantidade, "
-     "Valor do Item, ICMS, PIS e COFINS. Use o mesmo identificador de loja das Entradas.",
-     "É a receita que vai ser projetada ano a ano, com o preço ao consumidor constante.",
-     "Sem vendas não há simulação."),
-    ("Cadastro — cClassTrib informado pelo cliente", "OPCIONAL", ".xlsx, .xls ou .csv",
-     "Um item por linha, com NCM, CST e cClassTrib do IBS/CBS que a empresa pretende praticar.",
-     "Sem ele, o próprio sistema monta o cadastro a partir das Saídas (descrição e NCM) e enquadra cada item pela tabela de regras "
-     "da NCM. Com ele, o cClassTrib informado é comparado com o do sistema (oportunidades, riscos e divergências).",
-     "Item sem regra para a NCM fica na alíquota padrão — revise a tabela de regras na aba Parâmetros."),
-]
-MANUAL_PROJETOS = [
-    "Cada cliente é um projeto (lista à esquerda). Ao abrir, o painel volta no último projeto usado.",
-    "As planilhas importadas são COPIADAS para a pasta 'Projetos do painel', ao lado do painel: o projeto continua completo "
-    "mesmo que o arquivo original seja apagado ou movido.",
-    "Renomear: botão 'Renomear' ou duplo clique no projeto.",
-    "Tirar documentos: selecione e use 'Remover selecionados' (ou a tecla Delete); 'Limpar todos os documentos' esvazia o projeto.",
-    "'Excluir projeto' apaga o projeto, as cópias e o banco. Os arquivos originais e os relatórios já exportados não são apagados.",
-    "Modo escuro: chave no pé da lista de projetos. O relatório em Excel não muda de cor.",
-]
-MANUAL_PASSOS = [
-    "Clique em '＋ Novo projeto' e informe o nome do cliente (ou só adicione os arquivos: sem projeto aberto, um novo é criado).",
-    "Se o cliente ainda não mandou os dados, use 'Planilhas modelo…' para gerar as planilhas vazias com as colunas certas e as instruções.",
-    "Na aba 1 · Documentos, clique em 'Adicionar pasta…' (ou 'Adicionar arquivos…'). O painel reconhece o tipo de cada planilha pelas "
-    "colunas; a planilha modelo com as três abas vale pelos três tipos.",
-    "Confira o checklist: Entradas e Saídas precisam estar com ✔ (o Cadastro é opcional). Duplo clique numa linha troca entre usar e ignorar.",
-    "Colunas com outros nomes (ex.: FISI_ITE, FISI_DCR): o sistema sugere a coluna pelas palavras do nome e pelo conteúdo das 100 "
-    "primeiras linhas. Arquivo 'não reconhecido': duplo clique para indicar o tipo e as colunas que faltam.",
-    "Ao clicar em 'Processar', abre a conferência: o tipo de cada documento e a coluna usada em cada campo, com os primeiros valores. "
-    "Confirme ou troque as colunas; a escolha fica gravada no projeto.",
-    "Escolha a política do cClassTrib e clique em 'Processar'. O painel importa, valida os benefícios e projeta 2025 a 2033.",
-    "Aba 2 · Benefícios: oportunidades (benefício previsto para a NCM e não usado), riscos (benefício sem lastro ou diferente do "
-    "previsto), inconsistências e itens sem cadastro, com o faturamento envolvido.",
-    "Aba 3 · Resultado: margem, carga e lucro bruto ano a ano, visões por grupo, UF e Imposto Seletivo, cobertura de custo e DRE.",
-    "No rodapé do Resultado, escolha a pasta e o nome e clique em 'Exportar Excel'. A apresentação em PowerPoint (padrão BMS) "
-    "sai junto, com o mesmo nome; desmarque a opção se não quiser. Marque 'Também gerar os CSVs' para levar as tabelas completas em CSV.",
-]
-MANUAL_POLITICAS = [
-    "Enquadramento do sistema (padrão): o cClassTrib de cada item sai da tabela de regras pela NCM das vendas; NCM sem regra fica na alíquota padrão.",
-    "cClassTrib informado pelo cliente: simula com o que a empresa informou (Cadastro); item sem informação usa o enquadramento do sistema.",
-    "Informado, retirando benefícios sem lastro: como o anterior, mas benefício sem NCM correspondente na tabela volta para a alíquota padrão.",
-]
-MANUAL_DICAS = [
-    "Os parâmetros (cronograma, alíquotas, regras) ficam na aba Parâmetros. Mudou um parâmetro, processe de novo: o painel avisa "
-    "quando o resultado ficou desatualizado.",
-    "As colunas são reconhecidas pelo nome, ignorando acentos e maiúsculas. Nomes alternativos aceitos estão em config/layouts.json.",
-    "Arquivo 'não reconhecido': falta alguma coluna obrigatória. A observação diz qual.",
-    "Feche o relatório no Excel antes de exportar de novo com o mesmo nome; arquivo aberto não pode ser substituído.",
-    "Arquivos grandes: prefira .xlsx ou .csv; vários arquivos do mesmo tipo são lidos em paralelo.",
-]
+# Constantes, textos do manual, formatação e funções de projeto: painel_comum.py (sem tkinter, usado também pelo painel Qt)
+from painel_comum import *  # noqa: E402,F401,F403
+from painel_comum import _agora, SO_MODULO_2  # noqa: E402,F401
 
 # Paletas iguais às do painel de IRPJ/CSLL (claro: cinzas e azul-marinho; escuro: grafite). As cores são globais do módulo e
 # são trocadas por aplica_paleta() ANTES de montar a janela — trocar o modo redesenha o painel.
@@ -196,142 +127,7 @@ def aplica_tema(raiz):
                  lightcolor=AZUL_GRAF, darkcolor=AZUL_GRAF)
 
 
-def fmt_num(v, casas=2):
-    return f"{v:,.{casas}f}".replace(",", "X").replace(".", ",").replace("X", ".")
-
-
-def fmt_rs(v):
-    if v is None:
-        return "–"
-    return ("−R$ " if v < -0.005 else "R$ ") + fmt_num(abs(v))
-
-
-def fmt_pct(v, sinal=False):
-    if v is None:
-        return "–"
-    return (("+" if v > 0 else "−" if v < 0 else "") if sinal else ("−" if v < 0 else "")) + fmt_num(abs(100 * v), 1) + "%"
-
-
-def fmt_int(v):
-    return fmt_num(v or 0, 0)
-
-
-def data_iso_br(t):
-    """'2026-10-27T11:30:05' -> '27/10/2026 às 11:30'."""
-    d, _, h = (t or "").partition("T")
-    a, m, dd = (d.split("-") + ["", "", ""])[:3]
-    return f"{dd}/{m}/{a} às {h[:5]}" if h else f"{dd}/{m}/{a}"
-
-
-def python_console():
-    """python.exe ao lado do executável atual. Quando o painel roda com pythonw.exe (atalho), as tarefas rodam com python.exe e
-    CREATE_NO_WINDOW: o stdout do subprocesso fica garantido para o log e o ProcessPoolExecutor da leitura não depende do pythonw."""
-    exe = sys.executable
-    if os.path.basename(exe).lower() == "pythonw.exe":
-        alt = os.path.join(os.path.dirname(exe), "python.exe")
-        if os.path.exists(alt):
-            return alt
-    return exe
-
-
-def assinatura_parametros():
-    """Muda quando qualquer arquivo da pasta config/ muda (o resultado processado fica desatualizado). Os despesas_*.csv são do
-    módulo 2 (resultado completo) e não mudam o processamento de vendas e compras: ficam fora."""
-    h = hashlib.sha1()
-    for nome in sorted(os.listdir(PASTA_CONFIG)):
-        if nome.startswith("despesas_"):
-            continue
-        try:
-            with open(os.path.join(PASTA_CONFIG, nome), "rb") as f:
-                h.update(nome.encode() + f.read())
-        except OSError:
-            continue
-    return h.hexdigest()[:16]
-
-
-# ---------------------------------------------------------------------------------------------------------
-# projetos (um por cliente): pasta "Projetos do painel/<id>/" com projeto.json, as cópias das planilhas e o banco
-# ---------------------------------------------------------------------------------------------------------
-def _agora():
-    return datetime.now().isoformat(timespec="seconds")
-
-
-def lista_projetos():
-    out = []
-    if not os.path.isdir(PROJETOS):
-        return out
-    for d in os.listdir(PROJETOS):
-        try:
-            with open(os.path.join(PROJETOS, d, "projeto.json"), encoding="utf-8") as f:
-                out.append(json.load(f))
-        except Exception:
-            continue
-    return sorted(out, key=lambda p: p.get("nome", "").lower())
-
-
-def pasta_projeto(proj):
-    return os.path.join(PROJETOS, proj["id"])
-
-
-def pasta_arquivos(proj):
-    return os.path.join(pasta_projeto(proj), "arquivos")
-
-
-def cria_projeto(nome="Novo projeto"):
-    base = datetime.now().strftime("%Y%m%d-%H%M%S")
-    pid, n = base, 2
-    while os.path.exists(os.path.join(PROJETOS, pid)):
-        pid, n = f"{base}-{n}", n + 1
-    proj = dict(id=pid, nome=nome, criado=_agora(), atualizado=_agora(), itens=[], politica="sistema",
-                pasta_saida="", nome_arquivo="", ultimo_relatorio="")
-    os.makedirs(pasta_projeto(proj), exist_ok=True)   # os arquivos não são copiados: os dados vão para o dados.db do projeto
-    grava_projeto(proj)
-    return proj
-
-
-def grava_projeto(proj):
-    proj["atualizado"] = _agora()
-    os.makedirs(pasta_projeto(proj), exist_ok=True)
-    destino = os.path.join(pasta_projeto(proj), "projeto.json")
-    tmp = destino + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(proj, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, destino)
-
-
-def itens_do_projeto(proj):
-    """Itens com o caminho do arquivo (o original; projetos antigos: a cópia na pasta do projeto).
-
-    Documento já importado continua no projeto mesmo que o arquivo tenha mudado de lugar (os dados estão no dados.db).
-    Devolve (itens, nomes que sumiram)."""
-    itens, sumiram = [], []
-    for it in proj.get("itens", []):
-        copia = os.path.join(pasta_arquivos(proj), it.get("arquivo", "")) if it.get("arquivo") else ""
-        p = copia if copia and os.path.exists(copia) else it.get("origem", "")
-        if p and (os.path.exists(p) or it.get("doc_ids")):
-            itens.append(dict(it, path=p))
-        else:
-            sumiram.append(it.get("arquivo") or p)
-    return itens, sumiram
-
-
-def dentro_do_projeto(proj, caminho):
-    """O arquivo é uma cópia na pasta do projeto (projetos antigos)? Só essas podem ser apagadas ao remover o documento."""
-    try:
-        return os.path.commonpath([os.path.abspath(caminho), os.path.abspath(pasta_arquivos(proj))]) == os.path.abspath(pasta_arquivos(proj))
-    except ValueError:
-        return False
-
-
-def classifica(path):
-    from simulador.reconhecimento import reconhecer
-    r = reconhecer(path)
-    return dict(path=path, tipos=r["tipos"], obs=r["obs"], usar=bool(r["tipos"]), provavel=r.get("provavel", ""))
-
-
-def nome_relatorio(nome):
-    limpo = "".join(c for c in nome if c not in '\\/:*?"<>|').strip() or "Cliente"
-    return f"Simulação Reforma Tributária - {limpo}.xlsx"
+# fmt_*, data_iso_br, python_console, assinatura_parametros e funções de projeto: painel_comum.py
 
 
 def define_identidade_janela(janela):
@@ -1152,6 +948,12 @@ class Painel(tk.Tk):
                                    icon="warning"):
             return
         shutil.rmtree(pasta_projeto(self.proj), ignore_errors=True)
+        if os.path.isdir(pasta_projeto(self.proj)):      # arquivo preso: marca a pasta para o painel Qt apagar na próxima abertura
+            try:
+                open(os.path.join(pasta_projeto(self.proj), MARCA_EXCLUIR), "w").close()
+                os.remove(os.path.join(pasta_projeto(self.proj), "projeto.json"))
+            except OSError:
+                pass
         self.proj, self.itens, self.resumo = None, [], None
         self._recarrega_lista()
         if self.projetos:
@@ -1884,7 +1686,10 @@ class Painel(tk.Tk):
         for r, (arq, nome, desc) in enumerate(PARAMETROS):
             tk.Label(g, text=nome, bg=SUP, fg=TEXTO, font=("Segoe UI", 10, "bold"), anchor="w").grid(row=r, column=0, sticky="w", pady=3)
             tk.Label(g, text=desc, bg=SUP, fg=TEXTO2, font=("Segoe UI", 9), anchor="w").grid(row=r, column=1, sticky="w", padx=12)
-            ttk.Button(g, text="Abrir no Excel", command=lambda a=arq: self._abrir(os.path.join(PASTA_CONFIG, a))).grid(row=r, column=2, sticky="e")
+            if os.path.exists(os.path.join(PASTA_CONFIG, arq)):
+                ttk.Button(g, text="Abrir no Excel", command=lambda a=arq: self._abrir(os.path.join(PASTA_CONFIG, a))).grid(row=r, column=2, sticky="e")
+            else:                   # tabela só do cliente: não existe no global (crie pelo painel novo, aba Parâmetros)
+                ttk.Button(g, text="Não existe no global", state="disabled").grid(row=r, column=2, sticky="e")
         g.columnconfigure(1, weight=1)
         self.par_box = self._secao(pai, "Cronograma da transição (parametros_anos.csv)",
                                    "CBS e IBS em fração da base; fator do ICMS e vigências: 1 = vigente, 0 = extinto. Teste compensável: 1 = "

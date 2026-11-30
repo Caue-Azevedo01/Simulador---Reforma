@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+import warnings
 from datetime import datetime
 from pathlib import Path
 
@@ -41,6 +42,47 @@ def _acha(cols, *ps, fora=()):
     return next((c for c, u in up.items() if all(p in u for p in ps) and not any(f in u for f in fora)), None)
 
 
+def _um_periodo(v) -> str | None:
+    """Um valor de data → AAAA-MM (None se não for data)."""
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return None
+    if isinstance(v, (pd.Timestamp, datetime)):
+        return None if pd.isna(v) else f"{v.year:04d}-{v.month:02d}"
+    t = re.sub(r"\.0$", "", str(v).strip())
+    m = None
+    if re.fullmatch(r"\d{8}", t):
+        # DDMMAAAA (ECD: DT_INI/DT_FIN) ou AAAAMMDD
+        m = (t[4:8], t[2:4]) if t[4:6] in ("19", "20") else ((t[:4], t[4:6]) if t[:2] in ("19", "20") else None)
+    elif re.fullmatch(r"\d{1,2}[/\-.]\d{4}", t):            # MM/AAAA
+        a, b = re.split(r"[/\-.]", t)
+        m = (b, a.zfill(2))
+    elif re.fullmatch(r"\d{4}-\d{1,2}", t):                   # AAAA-MM
+        a, b = t.split("-")
+        m = (a, b.zfill(2))
+    elif re.match(r"^\d{4}-\d{2}-\d{2}", t):                  # AAAA-MM-DD (com hora ou não)
+        m = (t[:4], t[5:7])
+    else:
+        d = pd.to_datetime(t, errors="coerce", dayfirst=True)
+        m = None if pd.isna(d) else (f"{d.year:04d}", f"{d.month:02d}")
+    if not m or not (1 <= int(m[1]) <= 12):
+        return None
+    return f"{m[0]}-{m[1]}"
+
+
+def _periodo(s: pd.Series) -> pd.Series:
+    """Período (AAAA-MM) de datas em vários formatos: data do Excel, DD/MM/AAAA, DDMMAAAA (ECD), AAAAMMDD, MM/AAAA, AAAA-MM."""
+    if pd.api.types.is_datetime64_any_dtype(s):
+        return s.dt.strftime("%Y-%m")
+    vals = s.astype(object)
+    mapa = {}
+    for v in pd.unique(vals):
+        try:
+            mapa[v] = _um_periodo(v)
+        except (TypeError, ValueError):
+            mapa[v] = None
+    return pd.Series([mapa.get(v) for v in vals], index=s.index, dtype=object)
+
+
 def extrair_resultado(df: pd.DataFrame, arquivo: str = "") -> pd.DataFrame:
     """Balancete da ECD (I050/I155 – período, conta, descrição, natureza, tipo, nível, débito, crédito) → contas analíticas de
     resultado por mês, com a cadeia de contas sintéticas acima de cada uma (no mesmo período: o plano pode mudar no ano)."""
@@ -53,13 +95,20 @@ def extrair_resultado(df: pd.DataFrame, arquivo: str = "") -> pd.DataFrame:
         raise ValueError("colunas não encontradas no balancete: " + ", ".join(falta))
     b = pd.DataFrame({k: (df[v] if v is not None else "") for k, v in c.items()})
     b["conta"] = b["conta"].astype(str).str.replace(r"\.0$", "", regex=True).str.replace(r"\D", "", regex=True)
-    b["periodo"] = pd.to_datetime(b["periodo"], errors="coerce", dayfirst=True).dt.strftime("%Y-%m")
+    b["periodo"] = _periodo(b["periodo"])
     b["tipo"] = b["tipo"].astype(str).str.strip().str.upper().str[:1]
     b["nivel"] = pd.to_numeric(b["nivel"], errors="coerce")
     b["descricao"] = b["descricao"].astype(str).str.strip()
     b["natureza"] = b["natureza"].astype(str)
     b = b[b["periodo"].notna() & (b["conta"] != "")]
-    res = b["natureza"].str.strip().str.startswith("04") if c["natureza"] else pd.Series(True, index=b.index)
+    nat = b["natureza"].str.strip().str.replace(r"\.0$", "", regex=True).str.zfill(2)
+    res = nat.str.startswith("04") if c["natureza"] else pd.Series(True, index=b.index)
+    if c["natureza"] and len(b) and not res.any():
+        warnings.warn("balancete da ECD sem contas de resultado (natureza 04 – COD_NAT): nenhuma conta de despesa ou receita importada; "
+                      "confira a coluna de natureza do arquivo", stacklevel=2)
+    if not len(b):
+        warnings.warn("balancete da ECD sem linhas com período e conta válidos (datas aceitas: DD/MM/AAAA, DDMMAAAA, MM/AAAA, AAAA-MM)",
+                      stacklevel=2)
     out = []
     for per, g in b[res].groupby("periodo", sort=True):
         sint = g[g["tipo"] == "S"]
@@ -154,17 +203,16 @@ PR_CLASSES = ("loc_pr_integrou", "loc_pr")   # partes relacionadas: as demais cl
 
 
 def classes_locacao(cfg: Configuracao | None = None) -> pd.DataFrame:
-    """Classes de locador do aluguel de imóvel PJ (config/locacao_classes.csv), índice = classe, com os parâmetros efetivos:
-    • proporção de loc_pr_integrou = share_pr_integrou e de loc_pr = 1 − demais classes − share (nunca negativa; com as proporções da
-      planilha do cliente, 0,9075 − share);
+    """Classes de locador do aluguel de imóvel PJ (locacao_classes.csv da config do projeto), índice = classe, com os parâmetros efetivos:
+    • proporção de loc_pr_integrou = share_pr_integrou e de loc_pr = 1 − demais classes − share (nunca negativa);
     • crédito de PIS/COFINS de hoje de loc_pr_integrou = credito_pc_hoje_pr_integrou (1 = como a EFD mostra, crédito tomado – oficial;
       0 = sem crédito, como manda a Lei 10.865, art. 31, §3º);
     • fração do crédito de loc_art487 = credito_locatario_art487.
     Vazio sem o arquivo."""
     cfg = cfg or Configuracao()
-    if not (cfg.pasta / "locacao_classes.csv").exists():
+    if not cfg.existe("locacao_classes.csv"):
         return pd.DataFrame()
-    lc = _csv("locacao_classes.csv", cfg.pasta)
+    lc = cfg.ler("locacao_classes.csv")
     for c in ("proporcao", "credito_pc_atual", "pc_embutido", "creditavel", "fracao_credito", "reducao"):
         lc[c] = _num(lc[c])
     lc = lc.set_index("classe")
@@ -192,7 +240,7 @@ def tratamentos(cfg: Configuracao | None = None, efetivo: bool = True) -> pd.Dat
     • Tema 69: com icms_na_base_pc = 1, o PIS/COFINS embutido sai da base do ICMS (pc_embutido × (1 − ICMS)) e o crédito de
       PIS/COFINS de hoje também (base_cred_pc = 1 − ICMS, Lei 14.592/2023)."""
     cfg = cfg or Configuracao()
-    t = _csv("despesas_tratamentos.csv", cfg.pasta)
+    t = cfg.ler("despesas_tratamentos.csv")
     lc = classes_locacao(cfg)
     if len(lc):                             # classes de locador do aluguel de imóvel PJ (config/locacao_classes.csv) como tratamentos
         t = pd.concat([t, pd.DataFrame({"tratamento": lc.index, "tipo": "despesa", "grupo_padrao": "Ocupação",
@@ -233,7 +281,7 @@ def tratamentos(cfg: Configuracao | None = None, efetivo: bool = True) -> pd.Dat
 
 def regras(cfg: Configuracao | None = None) -> pd.DataFrame:
     cfg = cfg or Configuracao()
-    r = _csv("despesas_regras.csv", cfg.pasta)
+    r = cfg.ler("despesas_regras.csv")
     r["ordem"] = _num(r["ordem"]); r["confianca"] = _num(r["confianca"])
     return r.sort_values("ordem", kind="stable").reset_index(drop=True)
 

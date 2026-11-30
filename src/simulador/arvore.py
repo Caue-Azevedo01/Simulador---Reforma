@@ -21,9 +21,17 @@ from . import banco
 NIVEIS = ["departamento", "secao", "grupo", "subgrupo", "categoria"]
 SEM_CLASSE = "Sem classificação na árvore"
 VINCULOS = ["código do produto", "descrição", "descrição semelhante + NCM", "NCM (aproximação)", "sem vínculo"]
-_COLS = {"departamento": ("DEPART",), "secao": ("SEÇÃO", "SECAO", "SEÇAO"), "grupo": ("GRUPO",), "subgrupo": ("SUBGRUPO", "SUB GRUPO", "SUB-GRUPO"),
-         "categoria": ("CATEGORIA",), "item": ("COD PRODUTO", "CÓD PRODUTO", "CODPRODUTO", "CODIGO PRODUTO", "CÓDIGO PRODUTO", "COD. PRODUTO"),
-         "descricao": ("DESCRIÇÃO", "DESCRICAO", "DESC PRODUTO", "PRODUTO"), "status": ("STATUS", "SITUAÇÃO", "SITUACAO")}
+# nomes aceitos por nível (sem acento e pontuação; exato primeiro, depois "começa com"). Cada ERP chama os níveis de um jeito:
+# departamento/divisão, seção/setor, grupo/família, subgrupo/subfamília, código do produto/item/SKU.
+_COLS = {"departamento": ("DEPARTAMENTO", "DEPART", "DEPTO", "DIVISAO", "DIRETORIA", "NIVEL 1"),
+         "secao": ("SEÇÃO", "SECAO", "SEÇAO", "SETOR", "NIVEL 2"),
+         "grupo": ("GRUPO", "FAMILIA", "GRUPO MERCADOLOGICO", "NIVEL 3"),
+         "subgrupo": ("SUBGRUPO", "SUB GRUPO", "SUB-GRUPO", "SUBFAMILIA", "SUB FAMILIA", "NIVEL 4"),
+         "categoria": ("CATEGORIA", "NIVEL 5"),
+         "item": ("COD PRODUTO", "CÓD PRODUTO", "CODPRODUTO", "CODIGO PRODUTO", "CÓDIGO PRODUTO", "COD. PRODUTO", "COD ITEM", "CODIGO ITEM",
+                  "CODITEM", "ITEM", "SKU", "CODIGO", "COD", "SEQPRODUTO", "PLU"),
+         "descricao": ("DESCRIÇÃO", "DESCRICAO", "DESC PRODUTO", "DESCRICAO PRODUTO", "NOME PRODUTO", "PRODUTO"),
+         "status": ("STATUS", "SITUAÇÃO", "SITUACAO", "ATIVO")}
 
 
 def _norm(s) -> str:
@@ -35,17 +43,20 @@ def ler_arvore(df: pd.DataFrame) -> pd.DataFrame:
     """Planilha da árvore -> item, departamento, seção, grupo, subgrupo, categoria, descrição, status (uma linha por código)."""
     from .leitura import chave
     up = {c: _norm(c) for c in df.columns}
-    col = {}
+    col, usadas = {}, set()
     for k, nomes in _COLS.items():
         alvos = [_norm(n) for n in nomes]
-        achou = [c for c, u in up.items() if u in alvos] or [c for c, u in up.items() if any(u.startswith(a) for a in alvos)]
-        if k == "grupo":            # GRUPO, não SUBGRUPO
-            achou = [c for c in achou if not up[c].startswith("SUB")]
-        if achou:
-            col[k] = achou[0]
+        livres = [c for c in up if c not in usadas and not (k == "grupo" and up[c].startswith("SUB"))]   # GRUPO, não SUBGRUPO
+        achou = next((c for a in alvos for c in livres if up[c] == a), None)                            # nome exato, na ordem dos nomes
+        if achou is None:
+            achou = next((c for a in alvos for c in livres if up[c].startswith(a + " ") or (len(a) >= 5 and up[c].startswith(a))), None)
+        if achou is not None:
+            col[k] = achou; usadas.add(achou)
     falta = [k for k in ("item", "grupo") if k not in col]
     if falta:
-        raise ValueError("colunas não encontradas na árvore: " + ", ".join(falta) + " (esperado: COD PRODUTO e GRUPO)")
+        nomes = {"item": "código do produto (COD PRODUTO, CODIGO, ITEM, SKU…)", "grupo": "grupo (GRUPO, FAMILIA…)"}
+        raise ValueError("colunas não encontradas na árvore: " + "; ".join(nomes[k] for k in falta)
+                         + f". Colunas do arquivo: {', '.join(str(c) for c in list(df.columns)[:20])} – renomeie o cabeçalho para um desses nomes")
     out = pd.DataFrame({"item": df[col["item"]].map(chave)})
     for k in NIVEIS + ["descricao", "status"]:
         out[k] = df[col[k]].astype(str).str.strip().replace({"nan": "", "None": ""}) if k in col else ""

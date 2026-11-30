@@ -32,13 +32,18 @@ NAO_OPER = ("Resultado financeiro",)        # fora da DRE operacional (sem tribu
 
 
 # ------------------------------------------------------------------ operação: contas da ECD em receita / tributos / devoluções / CMV
+def _blocos_cfg(cl, cfg):
+    from .dre_gerencial import blocos, cfg_de
+    return blocos(cfg_de(cl, cfg))
+
+
 def linha_operacao(cl: pd.DataFrame) -> pd.Series:
     """Para as contas de operação: 'receita', 'tributo', 'devolucao' ou 'cmv' (pela cadeia de contas sintéticas e a descrição)."""
     o = cl["tipo"] == "operacao"
     sup = cl["superiores"].map(normaliza)
     des = cl["descricao"].map(normaliza)
-    cmv = sup.str.contains("CUSTO") | des.str.contains(r"^(CUSTO|CMV|PERDAS?|PROVISAO PERDA)", regex=True)
-    trib = des.str.contains(r"\b(ICMS|PIS|COFINS|IPI|ISS|CBS|IBS)\b", regex=True) & ~cmv
+    cmv = sup.str.contains("CUSTO") | des.str.contains(r"^(?:CUSTO|CMV|PERDAS?|PROVISAO PERDA)", regex=True)
+    trib = des.str.contains(r"\b(?:ICMS|PIS|COFINS|IPI|ISS|CBS|IBS)\b", regex=True) & ~cmv
     ded = (sup.str.contains("DEDU") | sup.str.contains("DEVOLU") | des.str.contains(r"DEVOLU|CANCELAD|ABATIMENT", regex=True)) & ~cmv
     out = pd.Series(np.where(cmv, "cmv", np.where(trib, "tributo", np.where(ded, "devolucao", "receita"))), index=cl.index)
     return out.where(o)
@@ -74,14 +79,14 @@ def operacao(cl: pd.DataFrame, m1: pd.DataFrame, cfg: Configuracao | None = None
     trib_sim = m1[["icms_debito", "pis_cofins_debito", "ipi_debito", "cbs_debito", "ibs_debito"]].sum(axis=1)
     r = pd.DataFrame(index=anos)
     r["rb_sim"], r["trib_sim"], r["rl_sim"], r["cmv_sim"] = m1["receita_bruta"], trib_sim, m1["receita_liquida"], m1["cmv"]
-    r["f_rb"] = r["rb_sim"] / r.at[a0, "rb_sim"]
-    r["f_trib"] = r["trib_sim"] / r.at[a0, "trib_sim"]
-    r["f_cmv"] = r["cmv_sim"] / r.at[a0, "cmv_sim"]
+    # variação do ano frente ao ano-base (base simulada zerada: sem variação, fator 1 – nada de divisão por zero)
+    fator = lambda s: (s / s[a0]) if s[a0] else pd.Series(1.0, index=s.index)
+    r["f_rb"], r["f_trib"], r["f_cmv"] = fator(r["rb_sim"]), fator(r["trib_sim"]), fator(r["cmv_sim"])
     A = pd.DataFrame(index=anos)
     A["receita_bruta"] = base["receita"] * r["f_rb"]
     trib = base["tributo"] * r["f_trib"]
     for k, col in (("icms", "icms_debito"), ("pis_cofins", "pis_cofins_debito"), ("ipi", "ipi_debito"), ("cbs", "cbs_debito"), ("ibs", "ibs_debito")):
-        A[k] = trib * (m1[col] / trib_sim).fillna(0.0)
+        A[k] = trib * (m1[col] / trib_sim.replace(0, np.nan)).fillna(0.0)
     A["devolucao"] = base["devolucao"] * r["f_rb"]
     A["receita_liquida"] = A["receita_bruta"] + trib + A["devolucao"]
     A["cmv"] = base["cmv"] * r["f_cmv"]
@@ -90,7 +95,7 @@ def operacao(cl: pd.DataFrame, m1: pd.DataFrame, cfg: Configuracao | None = None
     if "ger_linha" in cl.columns:
         cc = cl[lo == "cmv"]
         for lab, g in cc.groupby("ger_linha", sort=False):
-            cmv_linhas[lab] = dict(grupo=g["ger_grupo"].iloc[0], bloco=g["ger_bloco"].iloc[0] or "Lucro Bruto", base=float(g["valor"].sum()),
+            cmv_linhas[lab] = dict(grupo=g["ger_grupo"].iloc[0], bloco=g["ger_bloco"].iloc[0] or _blocos_cfg(cl, cfg)[0], base=float(g["valor"].sum()),
                                    rotulo=g["ger_pacote"].iloc[0])
             A["c:" + lab] = cmv_linhas[lab]["base"] * r["f_cmv"]
     # estorno do crédito sobre as perdas de estoque (art. 47, §§6º e 7º): perdas × mix de IBS/CBS do ano; o estorno de ICMS de hoje
@@ -139,11 +144,11 @@ def parametros_ano(cfg: Configuracao, anos: list[int], m1: pd.DataFrame | None =
 
 def combustiveis(cfg: Configuracao) -> pd.DataFrame:
     """config/combustiveis_ad_rem.csv: CBS em R$ por unidade e preço médio por unidade de cada tratamento de combustível."""
-    p = cfg.pasta / "combustiveis_ad_rem.csv"
+    p = cfg.arquivo("combustiveis_ad_rem.csv")
     if not p.exists():
         return pd.DataFrame(columns=["tratamento", "combustivel", "unidade", "cbs_rs_unidade", "preco_medio_unidade", "fonte"])
-    from .config import _csv, _num
-    c = _csv("combustiveis_ad_rem.csv", cfg.pasta)
+    from .config import _num
+    c = cfg.ler("combustiveis_ad_rem.csv")
     c["cbs_rs_unidade"], c["preco_medio_unidade"] = _num(c["cbs_rs_unidade"]), _num(c["preco_medio_unidade"])
     return c
 
@@ -152,12 +157,12 @@ def aliquotas_especificas(cfg: Configuracao, anos: list[int]) -> pd.DataFrame:
     """Alíquota efetiva k por tratamento e ano no lugar de (CBS + IBS) × (1 − redução): config/aliquotas_especificas.csv (serviços
     financeiros, imunes, não incidência) e combustíveis ad rem (CBS = R$ por unidade ÷ preço médio + IBS do ano × fator).
     Só nos anos com IBS/CBS (fora do ano de teste). Colunas: tratamento, ano, aliquota, origem."""
-    from .config import _csv, _num
+    from .config import _num
     par = cfg.parametros_anos().set_index("ano").reindex(anos)
     vale = [a for a in anos if (par.at[a, "cbs"] + par.at[a, "ibs"]) > 0 and not par.at[a, "teste_compensavel"]]
     out = []
-    if (cfg.pasta / "aliquotas_especificas.csv").exists():
-        e = _csv("aliquotas_especificas.csv", cfg.pasta)
+    if cfg.existe("aliquotas_especificas.csv"):
+        e = cfg.ler("aliquotas_especificas.csv")
         e["ano"] = _num(e["ano"]).astype(int); e["aliquota"] = _num(e["aliquota"])
         liga = e["liga"] if "liga" in e.columns else pd.Series("", index=e.index)
         e = e[e["ano"].isin(vale) & liga.map(lambda n: chave_ligada(cfg, str(n).strip()))]
@@ -217,15 +222,21 @@ def calculo_contas(cl: pd.DataFrame, cfg: Configuracao, anos: list[int], m1: pd.
                                                    + [c_ for c_ in ("ger_grupo", "cpa_efd") if c_ in cl.columns]]
     c = dividir_aluguel(c, cfg)
     x = c.merge(pd.DataFrame({"ano": anos}), how="cross")
+    sem_trat = sorted(set(x["tratamento"].astype(str)) - set(trat.index))
+    if sem_trat:                                   # tratamento sem linha em despesas_tratamentos.csv: aviso e cálculo sem efeito (zeros)
+        import warnings
+        warnings.warn("tratamento(s) sem linha em despesas_tratamentos.csv (calculados sem efeito): " + ", ".join(sem_trat), stacklevel=2)
     x = x.join(trat[["creditavel", "credito_pc_atual", "pc_embutido", "iss_icms_embutido", "reducao", "base_cred_pc", "estorno_mix",
                      "estorno_icms_hoje"]], on="tratamento")
+    if sem_trat:
+        for c_ in ("creditavel", "credito_pc_atual", "pc_embutido", "iss_icms_embutido", "reducao", "estorno_mix", "estorno_icms_hoje"):
+            x[c_] = x[c_].fillna(0.0)
+        x["base_cred_pc"] = x["base_cred_pc"].fillna(1.0)
     x = x.join(pa, on="ano")
-    # rubricas sem crédito de CBS/IBS por premissa do cliente (config/dre_sem_credito.csv – grupo da DRE ou descrição da conta): viagens,
-    # correios (26/11/2026)
-    if (cfg.pasta / "dre_sem_credito.csv").exists():
-        from .config import _csv as _csv_sc
+    # rubricas sem crédito de CBS/IBS por premissa do projeto (config/dre_sem_credito.csv do projeto – grupo da DRE ou descrição da conta)
+    if cfg.existe("dre_sem_credito.csv"):
         from .despesas import normaliza as _nz
-        alvo_sc = {_nz(r_) for r_ in _csv_sc("dre_sem_credito.csv", cfg.pasta)["rubrica"]}
+        alvo_sc = {_nz(r_) for r_ in cfg.ler("dre_sem_credito.csv")["rubrica"]}
         sc_ = x["grupo_dre"].astype(str).map(_nz).isin(alvo_sc) | x["descricao"].astype(str).map(_nz).isin(alvo_sc)
         x.loc[sc_, "creditavel"] = 0.0
     if "cpa_efd" in x.columns:                     # depreciação: crédito de PIS/COFINS de hoje pela EFD (F120) – credito_pc_deprec_pela_efd
@@ -421,31 +432,36 @@ def montar_dre_gerencial(cl: pd.DataFrame, calc: pd.DataFrame, op: dict, cfg: Co
         return pd.Series([float(v) for v in vals], index=anos)
 
     _topo_dre(O, add)
+    cfg = dg.cfg_de(cl, cfg)                                           # layout e grupos da DRE gerencial do projeto
+    b_lb, b_desp, b_ll = dg.blocos(cfg)
+    fora_n = {normaliza(g_) for g_ in dg.fora_da_dre(cfg)}           # grupos fora da DRE operacional (config do projeto)
     info = cl[~cl["tipo"].isin(["operacao", "fora"])].drop_duplicates("ger_linha").set_index("ger_linha")[["ger_grupo", "ger_bloco", "ger_pacote"]]
     piv = calc.pivot_table(index="grupo_dre", columns="ano", values=col, aggfunc="sum").reindex(columns=anos).fillna(0.0)
     base0 = calc[calc["ano"] == a0].groupby("grupo_dre")["valor"].sum()
     linhas = []
     rot_cmv = {k.upper() for k in op.get("cmv_linhas", {})}
     for lab, d in op.get("cmv_linhas", {}).items():
-        linhas.append((d["bloco"] or dg.BLOCO_LB, d["grupo"], "c:" + lab, d.get("rotulo") or lab, O["c:" + lab], d["base"],
+        linhas.append((d["bloco"] or b_lb, d["grupo"], "c:" + lab, d.get("rotulo") or lab, O["c:" + lab], d["base"],
                        "Contas do CMV contábil × variação do custo simulado no módulo 1 (créditos de CBS/IBS no lugar de ICMS e PIS/COFINS)."))
     for lab in piv.index:
         if lab not in info.index:
             continue
         g, b = info.at[lab, "ger_grupo"], info.at[lab, "ger_bloco"]
-        if g in dg.FORA_DA_DRE:
+        if normaliza(g) in fora_n:
             continue
         rot = info.at[lab, "ger_pacote"] or lab
         rot = f"{rot} – demais contas" if lab.upper() in rot_cmv else rot
-        linhas.append((b or dg.BLOCO_DESP, g, "g:" + lab, rot, piv.loc[lab], float(base0.get(lab, 0.0)), _txt_grupo(lab, calc, a1, a0)))
+        linhas.append((b or b_desp, g, "g:" + lab, rot, piv.loc[lab], float(base0.get(lab, 0.0)), _txt_grupo(lab, calc, a1, a0)))
     L = pd.DataFrame(linhas, columns=["bloco", "grupo", "chave", "rot", "serie", "base", "expl"])
     L = L[[float(s_.abs().max()) >= 0.5 for s_ in L["serie"]]]          # linhas zeradas em todos os anos ficam fora
+    dg.avisa_blocos(L["bloco"], cfg)                                   # bloco com outro nome: aviso (as linhas dele ficariam fora)
     val = {}
+    nb_ = L["bloco"].astype(str).map(normaliza)
 
     def bloco(nome):
         chaves = []
-        x = L[L["bloco"] == nome]
-        for g in dg.ordem_grupos(nome, x.sort_values("base", key=abs, ascending=False)["grupo"]):
+        x = L[nb_ == normaliza(nome)]                                  # sem acento nem caixa ("Lucro Líquido" = "Lucro Liquido")
+        for g in dg.ordem_grupos(nome, x.sort_values("base", key=abs, ascending=False)["grupo"], cfg):
             filhos = x[x["grupo"] == g].sort_values("base", key=abs, ascending=False)
             tot = pd.Series(0.0, index=anos)
             for f in filhos.itertuples():
@@ -457,7 +473,7 @@ def montar_dre_gerencial(cl: pd.DataFrame, calc: pd.DataFrame, op: dict, cfg: Co
         return chaves
 
     soma_ = lambda ks: sum((val[k] for k in ks), pd.Series(0.0, index=anos))
-    t_lb = bloco(dg.BLOCO_LB)
+    t_lb = bloco(b_lb)
     partes = ["rl"] + t_lb
     lb = O["receita_liquida"] + soma_(t_lb)
     if op["base"].get("perdas", 0.0):
@@ -467,10 +483,10 @@ def montar_dre_gerencial(cl: pd.DataFrame, calc: pd.DataFrame, op: dict, cfg: Co
         lb = lb + O["estorno_perdas"]
         partes.append("est")
     val["lb"] = add("(=) Lucro bruto", lb, 0, "subtotal", "lb", "Bloco do lucro bruto da DRE gerencial do cliente.", "|".join(partes))
-    t_d = bloco(dg.BLOCO_DESP)
+    t_d = bloco(b_desp)
     val["ebitda"] = add("(=) EBITDA", val["lb"] + soma_(t_d), 0, "subtotal", "ebitda", "Lucro bruto menos as despesas totais da DRE gerencial.",
                         "|".join(["lb"] + t_d))
-    t_l = bloco(dg.BLOCO_LL)
+    t_l = bloco(b_ll)
     add("(=) Resultado operacional (EBIT)", val["ebitda"] + soma_(t_l), 0, "subtotal", "ebit",
         "Depois da depreciação, da holding e dos não operacionais. A DRE para aqui: resultado financeiro e IR/CSLL ficam fora "
         "(foco nos tributos indiretos).", "|".join(["ebitda"] + t_l))

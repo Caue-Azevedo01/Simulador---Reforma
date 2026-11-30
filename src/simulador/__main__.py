@@ -34,11 +34,12 @@ def main() -> None:
     e = sub.add_parser("exportar"); e.add_argument("--linhas", nargs="*", type=int, default=[])
     sub.add_parser("status")
     m = sub.add_parser("modelo"); m.add_argument("--pasta", default="data/modelos")
+    ap.add_argument("--projeto", default="", help="pasta do projeto do cliente (usa a config dele: <projeto>/config)")
     args = ap.parse_args()
-    con = banco.conectar(); cfg = Configuracao()
+    con = banco.conectar(); cfg = Configuracao(projeto=args.projeto or None)
     if args.cmd == "importar":
         arqs = [f for p in args.arquivos for f in (glob.glob(p) or [p])]
-        for r in importar(arqs, args.tipo, con, substituir=not args.acrescentar):
+        for r in importar(arqs, args.tipo, con, substituir=not args.acrescentar, cfg=cfg):
             print(f"{r['situacao']:<8} {r['arquivo']} [{r['aba']}] – {r['linhas']:,} linhas".replace(",", "."))
             for av in r["avisos"]: print("   aviso:", av)
     elif args.cmd == "beneficios":

@@ -2,6 +2,7 @@
 monofásico ad rem, imunidade, vedação de crédito, brinde, doação, estorno nas perdas, crédito condicionado, fração do Simples,
 Tema 69 e regressão com as chaves desligadas."""
 import shutil
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -16,15 +17,33 @@ CHAVES = ["servicos_financeiros_aliquota", "combustivel_ad_rem", "tema69_pis_cof
           "estorno_credito_doacoes", "verbas_por_natureza", "estorno_credito_perdas", "guerrilha_sem_credito", "holding_rateio_sem_credito"]
 
 
-# premissas antigas do módulo 2 (o padrão passou a 0 em 26/11/2026: sem estorno nas perdas e doações, depreciação sem renovação) – os
+# premissas antigas do módulo 2 (o padrão passou a 0: sem estorno nas perdas e doações, depreciação sem renovação) – os
 # testes da mecânica fixam os valores antigos
 ANTIGAS = {"estorno_credito_perdas": 1, "estorno_credito_doacoes": 1, "renovacao_imobilizado_ano": "0,1"}
 
 
-def _cfg(tmp_path, gerais: dict | None = None, trat: dict | None = None) -> Configuracao:
-    """Cópia de config/ com parâmetros gerais e colunas de tratamentos alteradas."""
+FIXTURE_PROJETO = Path(__file__).parent / "fixtures" / "projeto_exemplo"
+
+
+def _cfg(tmp_path, gerais: dict | None = None, trat: dict | None = None, projeto: bool = False) -> Configuracao:
+    """Cópia de config/ com parâmetros gerais e colunas de tratamentos alteradas. projeto=True: com a config do projeto de exemplo
+    (tests/fixtures/projeto_exemplo – classes de locador anonimizadas); os parâmetros gerais vão para o parametros_gerais.csv do projeto,
+    que prevalece sobre o global."""
     d = tmp_path / f"cfg{len(list(tmp_path.iterdir()))}"
     shutil.copytree(PASTA_CONFIG, d)
+    if projeto:
+        pj = tmp_path / f"proj{len(list(tmp_path.iterdir()))}"
+        shutil.copytree(FIXTURE_PROJETO, pj)
+        if gerais:
+            p = pj / "config" / "parametros_gerais.csv"
+            t = pd.read_csv(p, sep=";", dtype=str, keep_default_na=False, encoding="utf-8")
+            for k, v in gerais.items():
+                if (t["parametro"] == k).any():
+                    t.loc[t["parametro"] == k, "valor"] = str(v)
+                else:
+                    t = pd.concat([t, pd.DataFrame([dict(parametro=k, valor=str(v), descricao="teste")])], ignore_index=True)
+            t.to_csv(p, sep=";", index=False, encoding="utf-8")
+        return Configuracao(pasta=d, projeto=pj)
     if gerais:
         p = d / "parametros_gerais.csv"
         L = p.read_text(encoding="utf-8").split("\n")

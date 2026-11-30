@@ -11,7 +11,7 @@ ANOS = [2025, 2026, 2027, 2029, 2033]
 
 
 def _cl():
-    l = [("1", "SERVICO PJ", "servico_pj", "despesa", -1e6), ("2", "ENERGIA", "energia_eletrica", "despesa", -5e5),
+    l = [("1", "SERVICO PJ", "servico_pj", "despesa", -1e6), ("2", "ENERGIA", "energia", "despesa", -5e5),
          ("3", "DOACOES", "doacao", "despesa", -3e5), ("4", "RECEITA DE ALUGUEIS", "receita_aluguel", "receita", 1e5),
          ("5", "VENDA DE IMOBILIZADO", "receita_venda_imobilizado", "receita", 2e5),
          ("6", "ICMS NAO RECUPERAVEL", "icms_nao_recuperavel", "icms_custo", -4e5), ("7", "DEPRECIACAO", "deprec_bens", "despesa", -8e5),

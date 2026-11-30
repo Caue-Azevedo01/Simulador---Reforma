@@ -124,7 +124,7 @@ cupom, então somar o 5929 duplica a receita).
 
 ## 5.1 Custo líquido e crédito de ICMS de cada compra (arquivo bruto do ERP)
 
-Quando as Entradas trazem o **Valor Contábil**, o sistema calcula o custo pelas premissas do estudo Cliente (planilhas
+Quando as Entradas trazem o **Valor Contábil**, o sistema calcula o custo pelas premissas padrão (planilhas
 `Aquisições\<mês>.xlsx`, validadas linha a linha: abr–nov/2025 batem centavo a centavo):
 
 ```
@@ -341,7 +341,7 @@ Só o cenário de **receita bruta estática** (preço ao cliente mantido). Códi
    revisão manual (painel ou aba "Vínculo de contas" do Excel), gravada em `despesas_revisao`. **A revisão manual prevalece sobre a
    regra**: um tratamento novo só chega às contas revisadas se a revisão for refeita.
 3. **Tratamentos** (`config/despesas_tratamentos.csv`): tipo, creditável, crédito de PIS/COFINS hoje, PIS/COFINS e ISS/ICMS
-   embutidos, redução e as colunas da revisão LC 214 (19/11/2026):
+   embutidos, redução e as colunas da revisão LC 214:
    - `icms_na_base_pc` (Tema 69): PIS/COFINS embutido efetivo = PC × (1 − ICMS) e crédito de PIS/COFINS de hoje = 9,25% × (1 − ICMS)
      × pago (Lei 14.592/2023), só onde o embutido é ICMS (energia, telecom, materiais, uniformes, gás, frete, brinde);
    - `fracao_simples`: fração do crédito quando o fornecedor é do Simples (art. 47, §9º, II; padrão 1);
@@ -370,24 +370,34 @@ Só o cenário de **receita bruta estática** (preço ao cliente mantido). Códi
    do ICMS)). Na apuração, a parte de IBS/CBS soma ao CBS + IBS a recolher e a de ICMS reduz o ICMS a recolher.
 9. **Apuração.** CBS + IBS a recolher = débitos (vendas + outras receitas) − créditos (compras + despesas) + estornos; ICMS + PIS/COFINS
    a recolher = débitos − créditos das compras − crédito de PIS/COFINS das despesas − estorno de ICMS que cai com o ICMS.
-10. **Regressão.** Com as chaves desligadas, cada tratamento novo calcula igual ao alternativo e o EBIT do Cliente é igual ao do
-    código anterior em todos os anos (com as revisões manuais antigas). O ano-base nunca muda: a única diferença em 2025 é a
+10. **Regressão.** Com as chaves desligadas, cada tratamento novo calcula igual ao alternativo e o EBIT do projeto de referência é
+    igual ao do código anterior em todos os anos (com as revisões manuais antigas). O ano-base nunca muda: a única diferença em 2025 é a
     apuração estimada (crédito de PIS/COFINS de hoje sem o ICMS na base – Tema 69).
 11. **Limites.** Preço médio dos combustíveis e do GLP é premissa (preencher com o do cliente); IBS ad rem de 2029 em diante ainda não
     definido; crédito dos vales pelo regime de serviços financeiros ainda a regulamentar (redução usada como proxy); imunidade da mídia
     sobre o espaço publicitário, hotelaria, convenção coletiva da saúde e das bolsas, natureza das doações e das verbas de fornecedor a
     confirmar (aba "Premissas a confirmar" do Excel); estrutura de despesas e volume do ano-base constantes.
+12. **Config global × config do projeto.** `config/` tem só a lei e padrões neutros; o que é do cliente fica em
+    `<pasta do projeto>/config/` (fora do Git) – um arquivo com o mesmo nome substitui o global inteiro, e o `parametros_gerais.csv` do
+    projeto só sobrescreve as chaves que trouxer. Regras de vínculo, tratamentos e textos globais são genéricos; regras e premissas
+    decididas com um cliente ficam na cópia do projeto dele.
 
 ### 16.0 DRE gerencial do cliente (estrutura da DRE)
 
-Quando o projeto tem o mapa da DRE gerencial (painel › Complementos › DRE gerencial; planilha do cliente, aba tb_bl_consolidado:
-A = sistema – RMS até março, Consinco depois –, B = conta contábil, I = empresa, N = detalhamento, T = grupo, U = bloco), a DRE
-do módulo 2 deixa de usar os grupos do vínculo da ECD e passa a seguir a estrutura do cliente (`src/simulador/dre_gerencial.py`):
-- linhas = detalhamento (N), agrupadas pelo grupo (T); o mesmo N em dois grupos vira duas linhas;
-- bloco do lucro bruto (U = Lucro Bruto): receita e tributos sobre vendas, o CMV aberto pelas linhas do cliente (conta do CMV ×
-  variação do custo do módulo 1), as demais contas do bloco (bonificações, quebras, deduções) e o estorno de crédito nas perdas;
-- despesas totais (U = Despesas Totais) → EBITDA; depreciação, holding e não operacionais (U = Lucro Líquido) → EBIT;
-- resultado financeiro, IR/CSLL, ajuste a valor presente, antecipação a fornecedores e "NÃO INCLUI" ficam fora (a DRE para no EBIT);
+Quando o projeto tem o mapa da DRE gerencial (painel › Complementos › DRE gerencial; planilha do cliente com, por conta contábil, o
+sistema, o código reduzido, a empresa, o detalhamento, o grupo e o bloco da DRE), a DRE do módulo 2 deixa de usar os grupos do vínculo
+da ECD e passa a seguir a estrutura do cliente (`src/simulador/dre_gerencial.py`):
+- **layout** (`dre_gerencial_layout.csv` da config do projeto – parametro;valor): aba, letras das colunas (padrão: A sistema, B conta,
+  C reduzido, D descrição, I empresa, N detalhamento, T grupo, U bloco), `sistema_anterior` (o sistema que perde no empate quando houve
+  troca de ERP no ano; vazio = sem preferência) e o nome dos três blocos (`bloco_lucro_bruto`, `bloco_despesas`, `bloco_lucro_liquido`
+  – comparados sem acento nem caixa; bloco com outro nome gera aviso e fica fora da DRE);
+- **grupos** (`dre_gerencial_grupos.csv` – bloco;grupo;fora_da_dre): ordem dos grupos em cada bloco e os grupos fora da DRE
+  operacional (`fora_da_dre = 1`). Sem o arquivo: resultado financeiro e IRPJ/CSLL fora, ordem genérica;
+- linhas = detalhamento, agrupadas pelo grupo; o mesmo detalhamento em dois grupos vira duas linhas;
+- bloco do lucro bruto: receita e tributos sobre vendas, o CMV aberto pelas linhas do cliente (conta do CMV × variação do custo do
+  módulo 1), as demais contas do bloco (bonificações, quebras, deduções) e o estorno de crédito nas perdas;
+- bloco das despesas → EBITDA; bloco abaixo do EBITDA (depreciação, holding, não operacionais) → EBIT;
+- os grupos fora da DRE ficam pelo valor contábil (a DRE para no EBIT);
 - conta que o cliente abre em mais de um detalhamento (a ECD só tem o total) fica no mais frequente, com preferência pelo sistema atual;
 - o cálculo do IBS/CBS por conta (tratamento) não muda; só o agrupamento. Sem o mapa, vale a DRE pelos grupos do vínculo da ECD.
 
@@ -421,8 +431,9 @@ e se a despesa gera crédito de PIS/COFINS no sistema atual.
 | `servico_profissional` | despesa | padrão com redução de 30% | integral | 3,65% · 5%; não | reducao_profissional | LC 214/2025, art. 127 – a confirmar requisitos |
 | `servico_ti` | despesa | padrão | integral | 3,65% · 2,9%; não | — | LC 214/2025, art. 47 |
 | `midia_imune` | despesa | 0 (imune/não incidência) | vedado/sem crédito | 3,65% · 0%; não | imunidade_midia | LC 214/2025, art. 9º – alcance da imunidade sobre o espaço publicitário a confirmar |
-| `fornecedor_nao_contribuinte` | despesa | 0 (fornecedor informal ou pessoa física) | sem crédito | 0% · 0%; não | guerrilha_sem_credito | Marketing de guerrilha (carro de som, carreatas, encartes e distribuição) e influenciadores pessoa física – pedido do cliente; LC 214/2025, art. 47 (crédito só do tributo cobrado) |
-| `rateio_nota_debito` | sem efeito | — (nota de débito não é documento fiscal) | sem crédito | —; não | holding_rateio_sem_credito | Despesas da holding (Holding) cobradas por nota de débito conforme contrato de rateio – parecer BMS de compartilhamento de custos; LC 214/2025, arts. 4º, 12, §2º, IV e 47 |
+| `fornecedor_nao_contribuinte` | despesa | 0 (fornecedor informal ou pessoa física) | sem crédito | 0% · 0%; não | guerrilha_sem_credito | Marketing de guerrilha (carro de som, carreatas, encartes e distribuição) e influenciadores pessoa física; LC 214/2025, art. 47 (crédito só do tributo cobrado) |
+| `rateio_nota_debito` | sem efeito | — (nota de débito não é documento fiscal) | sem crédito | —; não | holding_rateio_sem_credito | Despesas da holding cobradas por nota de débito conforme contrato de rateio (compartilhamento de custos); LC 214/2025, arts. 4º, 12, §2º, IV e 47 |
+| `direitos_autorais` | despesa | padrão com redução de 60% | integral | 0% · 0%; não | — | LC 214/2025, art. 139 e Anexo X – enquadramento a confirmar (sem regra de vínculo: só pela revisão manual) |
 | `locacao_bens_moveis` | despesa | padrão | integral | 3,65% · 0%; sim | — | Lei 10.833/2003, art. 3º, IV e LC 214/2025, art. 47 |
 | `material_consumo` | despesa | padrão | integral | 9,25% (sem ICMS na base) · 20,5%; não | — | LC 214/2025, art. 47 (fim da restrição ao uso e consumo) |
 | `frete` | despesa | padrão | integral | 3,65% (sem ICMS na base) · 12%; não | — | LC 214/2025, art. 47 |
@@ -442,44 +453,92 @@ e se a despesa gera crédito de PIS/COFINS no sistema atual.
 | `verba_ressarcimento` | receita | padrão | — (débito por fora) | 0% · 0%; não | verbas_por_natureza | LC 214/2025, art. 4º – natureza a confirmar pelo contrato |
 | `receita_venda_imobilizado` | receita | padrão | — (débito por fora) | 0% · 0%; não | — | LC 214/2025, art. 4º |
 
-### 16.2 Aluguel de imóvel PJ por classe de locador (`config/locacao_classes.csv`)
+### 16.2 Aluguel de imóvel PJ por classe de locador (`locacao_classes.csv` da config do projeto)
 
-Com `usar_classes_locacao = 1` (parametros_gerais), cada conta com o tratamento `aluguel_imovel_pj` vira uma linha por classe de locador no cálculo (`dre_consolidada.dividir_aluguel`): **D_c = D × proporção_c**, tratamento = classe. As fórmulas são as mesmas das demais despesas (g0, pago hoje, crédito de PIS/COFINS hoje, preço líquido, k do ano, IBS/CBS cobrado, crédito, custo no ano e efeito). Com 0, volta o tratamento único; os números ficam idênticos aos anteriores (regressão testada).
+Com `usar_classes_locacao = 1` (padrão global 0; o projeto liga) e o arquivo `locacao_classes.csv` na config do projeto, cada conta
+com o tratamento `aluguel_imovel_pj` vira uma linha por classe de locador no cálculo (`dre_consolidada.dividir_aluguel`):
+**D_c = D × proporção_c**, tratamento = classe. As fórmulas são as mesmas das demais despesas (g0, pago hoje, crédito de PIS/COFINS
+hoje, preço líquido, k do ano, IBS/CBS cobrado, crédito, custo no ano e efeito). Com 0 ou sem o arquivo, vale o tratamento único; os
+números ficam idênticos aos do tratamento único (regressão testada com o projeto de exemplo de `tests/fixtures`).
 
 | Classe | Proporção | Crédito PIS/COFINS hoje | PIS/COFINS embutido | Creditável | Redução | Base legal |
 |---|---|---|---|---|---|---|
-| `loc_pr_integrou` – parte relacionada, imóvel já foi do Cliente | `share_pr_integrou` (0,50) | `credito_pc_hoje_pr_integrou` (**1 = como a EFD – oficial**; 0 = vedado) | 3,65% | 1 | 70% | Lei 10.865/2004, art. 31, §3º e LC 214/2025, arts. 47 e 261 |
-| `loc_pr` – parte relacionada, demais imóveis | 1 − demais classes − share (0,4076) | 1 | 3,65% | 1 | 70% | Lei 10.833/2003, art. 3º, IV e LC 214, art. 261 |
-| `loc_terceiro_regular` – terceiro no presumido | 0,0651 | 1 | 3,65% | 1 | 70% | idem |
-| `loc_imune` – entidade imune | 0,0132 | 1 | 0 | 0 | 100% (sem tributo) | LC 214, art. 9º |
-| `loc_isenta` – "isenta do IRPJ" (a confirmar) | 0,0095 | 1 | 0 | 0 | 100% | padrão conservador = imune |
-| `loc_simples` – Simples Nacional | 0,0046 | 1 | 0 | 0 | 100% | LC 214, art. 47, §9º (padrão 0) |
-| `loc_art487` – locador no art. 487 | 0 | 1 | 3,65% | `credito_locatario_art487` | 70% | LC 214, art. 487 |
+| `loc_pr_integrou` – parte relacionada, imóvel que já foi da locatária | `share_pr_integrou` | `credito_pc_hoje_pr_integrou` (1 = como a EFD; 0 = vedado) | 3,65% | 1 | 70% | Lei 10.865/2004, art. 31, §3º e LC 214/2025, arts. 47 e 261 |
+| `loc_pr` – parte relacionada, demais imóveis | 1 − demais classes − share | 1 | 3,65% | 1 | 70% | Lei 10.833/2003, art. 3º, IV e LC 214, art. 261 |
+| `loc_terceiro_regular` – terceiro no presumido | da planilha | 1 | 3,65% | 1 | 70% | idem |
+| `loc_imune` – entidade imune | da planilha | 1 | 0 | 0 | 100% (sem tributo) | LC 214, art. 9º |
+| `loc_isenta` – "isenta do IRPJ" (a confirmar) | da planilha | 1 | 0 | 0 | 100% | padrão conservador = imune |
+| `loc_simples` – Simples Nacional | da planilha | 1 | 0 | 0 | 100% | LC 214, art. 47, §9º (padrão 0) |
+| `loc_art487` – locador no art. 487 | da planilha | 1 | 3,65% | `credito_locatario_art487` | 70% | LC 214, art. 487 |
 
-Fonte das proporções: planilha de aluguéis do cliente (contratos de out/2026 × 12, R$ 150,9 mi/ano); a fração dos imóveis que já integraram o patrimônio (50%) foi informada pelo cliente.
+Fonte das proporções: planilha de aluguéis do cliente (contratos × 12). A fração dos imóveis que já integraram o patrimônio da
+locatária (`share_pr_integrou`) é premissa do projeto.
 
-**Crédito de hoje nos imóveis que já foram do Cliente:** a EFD-Contribuições de 2025 mostra o crédito tomado sobre a base cheia do aluguel. O cálculo oficial segue a EFD (`credito_pc_hoje_pr_integrou = 1`): nessa parte a reforma é perda de ~6,17% como nos demais aluguéis. Com 0 (cenário legal – a vedação da Lei 10.865, art. 31, §3º), a reforma vira ganho de ~3,65% nessa parte. O crédito já tomado sobre ela é contingência (até 5 anos).
+**Crédito de hoje nos imóveis que já foram da locatária:** se a EFD-Contribuições mostra o crédito tomado sobre a base cheia do aluguel,
+o cálculo oficial segue a EFD (`credito_pc_hoje_pr_integrou = 1`): nessa parte a reforma é perda como nos demais aluguéis. Com 0 (cenário
+legal – a vedação da Lei 10.865, art. 31, §3º), a reforma vira ganho nessa parte. O crédito já tomado sobre ela é contingência (até 5
+anos).
 
-Cliente (aluguel PJ na ECD de 2025 = R$ 112,75 mi), efeito por ano no resultado (2027 a 2033): oficial −7,08; cenário legal −1,54; tratamento único −6,96.
-
-Saídas: aba **"Aluguel por tipo de locador"** no Excel do módulo 2 (proporção editável – alimenta o valor das linhas de aluguel na aba Cálculo – despesas; créditos e efeito por classe; pendências; nota da visão do grupo); texto do grupo Ocupação; slide "Locação de imóveis por tipo de locador" na apresentação da DRE com créditos.
+Saídas: aba **"Aluguel por tipo de locador"** no Excel do módulo 2 (proporção editável – alimenta o valor das linhas de aluguel na aba
+Cálculo – despesas; créditos e efeito por classe; pendências; nota da visão do grupo); texto do grupo Ocupação; slide "Locação de imóveis
+por tipo de locador" na apresentação da DRE com créditos.
 
 ### 16.3 Depreciação e amortização – crédito de hoje pela EFD e crédito presumido da CBS
 
-- **Regra:** bens já no ativo em 2026 continuam com o crédito de PIS/COFINS que vinha sendo apropriado (depreciação, amortização ou quota mensal de 1/48), como **crédito presumido da CBS** (LC 214/2025, art. 380; Decreto 12.955/2026, art. 604). Bens comprados a partir de 2027: crédito integral de CBS e IBS na compra (art. 47); a depreciação não gera crédito.
-- **Calibração (`credito_pc_deprec_pela_efd = 1`):** o crédito de PIS/COFINS de hoje de cada conta de depreciação (deprec_bens, deprec_benfeitorias, deprec_software) = base do F120 da conta na EFD ÷ despesa da conta, limitado a 100% (`dre_consolidada.credito_pc_deprec_efd`), no lugar da coluna credito_pc_atual do tratamento. Na parte com crédito hoje, a reforma só troca o crédito (sem efeito no resultado); na parte sem crédito, o bem novo entra sem o PIS/COFINS embutido (ganho de ~9,25% × fração renovada).
-- **Renovação:** `renovacao_imobilizado_ano` = 10% ao ano (vida útil média de 10 anos): 2027 10%, 2033 70%.
-- **DRE com créditos:** crédito de 2027 em diante = CBS/IBS dos bens novos + crédito presumido da CBS dos bens antigos: F120 × (1 − fração renovada) e F130 parcelado (1/48) até acabarem as quotas (média do ano: 2027 87,5%, 2028 62,5%, 2029 37,5%, 2030 12,5%). F130 com base ≈ valor de aquisição é crédito integral no mês da compra e não continua (Cliente 2025: todo o F130 é integral – R$ 24,09 mi de aquisições, R$ 2,19 mi de crédito). Na divisão CBS × IBS, o presumido é só CBS.
-- **Cliente:** ~74% da depreciação com crédito já tem crédito de PIS/COFINS hoje (F120 de R$ 6,38 mi). Efeito no resultado em 2033: R$ 2,14 mi (antes da calibração, R$ 5,38 mi).
-- **Slide dos dois cenários** (após o da regra): cenário 1 – bens já no ativo, crédito pela depreciação (F120) que continua como crédito presumido da CBS (2027 R$ 5,74 mi … 2033 R$ 1,91 mi); cenário 2 – bens adquiridos em 2025 (F130) pela regra nova: CBS + IBS de 2033 sobre o preço sem o PIS/COFINS (R$ 6,34 mi, contra R$ 2,19 mi de PIS/COFINS hoje).
+- **Regra:** bens já no ativo em 2026 continuam com o crédito de PIS/COFINS que vinha sendo apropriado (depreciação, amortização ou
+  quota mensal de 1/48), como **crédito presumido da CBS** (LC 214/2025, art. 380; Decreto 12.955/2026, art. 604). Bens comprados a
+  partir de 2027: crédito integral de CBS e IBS na compra (art. 47); a depreciação não gera crédito.
+- **Calibração (`credito_pc_deprec_pela_efd = 1`):** o crédito de PIS/COFINS de hoje de cada conta de depreciação (deprec_bens,
+  deprec_benfeitorias, deprec_software) = base do F120 da conta na EFD ÷ despesa da conta, limitado a 100%
+  (`dre_consolidada.credito_pc_deprec_efd`), no lugar da coluna credito_pc_atual do tratamento. Na parte com crédito hoje, a reforma só
+  troca o crédito (sem efeito no resultado); na parte sem crédito, o bem novo entra sem o PIS/COFINS embutido (ganho de ~9,25% × fração
+  renovada).
+- **Renovação:** `renovacao_imobilizado_ano` (fração do imobilizado renovada por ano a partir de 2027; 10% = vida útil média de 10 anos).
+- **DRE com créditos:** com `dre_deprec_mantida = 1`, a depreciação fica sem efeito – os bens comprados até 2026 seguem a apropriação de
+  hoje (frac = 0: valor do ano = contábil, sem CBS/IBS nem crédito, também no custo do módulo 2 quando `dre_regra_credito_efd = 0`) e os
+  slides de regra e de cenários da depreciação não são gerados. Com 0: crédito de 2027 em diante = CBS/IBS dos bens novos + crédito
+  presumido da CBS dos bens antigos: F120 × (1 − fração renovada) e F130 parcelado (1/48) até acabarem as quotas (média do ano: 2027
+  87,5%, 2028 62,5%, 2029 37,5%, 2030 12,5%). F130 com base ≈ valor de aquisição é crédito integral no mês da compra e não continua.
+  Na divisão CBS × IBS, o presumido é só CBS.
+- **Slide dos dois cenários** (após o da regra, só com `dre_deprec_mantida = 0`): cenário 1 – bens já no ativo, crédito pela depreciação
+  (F120) que continua como crédito presumido da CBS; cenário 2 – bens adquiridos no ano-base (F130) pela regra nova: CBS + IBS de 2033
+  sobre o preço sem o PIS/COFINS, frente ao PIS/COFINS de hoje.
 
-### 16.4 Preço líquido do fornecedor e DRE com créditos (23/11/2026)
+### 16.4 PIS/COFINS embutido no preço do fornecedor e custo do módulo 2
 
 - **PIS/COFINS embutido no preço do fornecedor** (coluna `pc_embutido` de `config/despesas_tratamentos.csv`):
   - 9,25% como regra (fornecedor no não cumulativo);
-  - 3,65% nos serviços do regime cumulativo da Lei 10.833/2003, art. 10: telecomunicações, radiodifusão (mídia), software/TI, saúde (planos), educação, construção civil (benfeitorias), hotelaria; e nos aluguéis de imóveis de locadores no lucro presumido (planilha do cliente);
+  - 3,65% nos serviços do regime cumulativo da Lei 10.833/2003, art. 10: telecomunicações, radiodifusão (mídia), software/TI, saúde
+    (planos), educação, construção civil (benfeitorias), hotelaria; e nos aluguéis de imóveis de locadores no lucro presumido;
   - 4,65% nos serviços financeiros (cartão, tarifas, seguros).
-  - Passaram de 3,65% para 9,25%: `servico_pj`, `servico_profissional`, `frete`, `frete_venda`, `locacao_bens_moveis`, `beneficio_alimentacao` (e VA/refeição coletiva), `beneficio_sem_credito`, `refeicao_restaurante`.
-- **DRE com créditos (apresentação e Excel), 2027 em diante:** custo do módulo 2 (`valor_A`). A ECD das contas com crédito de PIS/COFINS hoje já vem líquida do crédito – a contabilidade lança D PIS/COFINS a recuperar (11050100002/003) × C despesa – e o módulo 2 reconstitui o preço pago (÷ (1 − 9,25%)); sai o PIS/COFINS embutido pelo fornecedor e o ISS/ICMS conforme o cronograma; CBS/IBS por fora, com crédito. Ex.: aluguel 101.189 → 107.544 (perde o crédito de 9,25%, só sai 3,65% do locador no presumido).
-- **ISS padrão de 5%** nos serviços (`servico_pj`, `servico_ti`, `deprec_software`, `cartao_financeiro`, `beneficio_saude`); **vale-transporte** com tratamento próprio (`vale_transporte`: 3,65% cumulativo embutido – Lei 10.833, art. 10, XII –, sem IBS/CBS na reforma). Contas fora do cálculo do módulo 2 (perdas do CMV, linhas só de crédito da EFD): despesa − crédito de hoje + crédito do ano.
-- **Bonificações** (recomposição da margem): mantidas no valor de 2025 (decisão do usuário, 23/11/2026).
+- **Custo do módulo 2 (`valor_A`):** a ECD das contas com crédito de PIS/COFINS hoje vem líquida do crédito (a contabilidade lança o
+  crédito em PIS/COFINS a recuperar) e o módulo 2 reconstitui o preço pago (÷ (1 − 9,25%)); sai o PIS/COFINS embutido pelo fornecedor e
+  o ISS/ICMS conforme o cronograma; CBS/IBS por fora, com crédito.
+- **ISS padrão de 5%** nos serviços (`servico_pj`, `servico_ti`, `deprec_software`, `cartao_financeiro`, `beneficio_saude`);
+  **vale-transporte** com tratamento próprio (`vale_transporte`: sem IBS/CBS na reforma). Contas fora do cálculo do módulo 2 (perdas do
+  CMV, linhas só de crédito da EFD): despesa − crédito de hoje + crédito do ano.
+
+### 16.5 DRE com créditos (`dre_creditos.py`) – regra pelos parâmetros e config do projeto
+
+- **Estrutura:** modelo de DRE do cliente (`dre_modelo.py`; layout em `dre_modelo_layout.csv` da config do projeto: abas, linha inicial,
+  colunas dos até três códigos reduzidos do sistema atual, do reduzido do sistema anterior, da descrição e do valor do ano-base, rótulos
+  das colunas no Excel). Valor do ano-base vazio conta como zero; linha de percentual só com "(%)" na descrição. Subtotal = folhas
+  seguintes cuja soma bate com o valor do cliente, mais as folhas zeradas logo depois da última filha (até a próxima não-folha).
+- **Regra da DRE (padrão dos parâmetros):** `dre_regra_credito_efd = 1` e `dre_preco_bruto_mantido = 1` – contratos a preço bruto: o
+  valor contábil do ano-base com os tributos dentro (saldo da ECD + crédito de PIS/COFINS da EFD) é mantido; o crédito de PIS/COFINS de
+  hoje acaba em 2027; base do CBS/IBS = valor bruto − ICMS/ISS embutido (cronograma) − PIS/COFINS embutido; CBS/IBS dentro do valor bruto
+  (sem gross-up); crédito pelo tratamento; sem estorno de crédito nas despesas. Energia, água e gás: mesma regra, com o ICMS de energia e
+  gás saindo da tarifa pelo cronograma; ressarcimentos cobrados de terceiros perdem só o PIS/COFINS embutido. Receitas com PIS/COFINS de
+  hoje (EFD): o contábil fica igual e o PIS/COFINS que acaba é ganho avulso. Perdas de estoque: estorno só com `dre_estorno_perdas = 1`.
+- **IR/CSLL:** com `recalcular_ir_csll = 1`, IR/CSLL de 2025 + `aliquota_ir_csll_marginal` × variação do lucro antes dos impostos, nas
+  rubricas de IRPJ/CSLL do modelo (nomes aceitos sem acento nem caixa: Imposto de Renda, Contribuição Social, IRPJ, CSLL). Sem a linha
+  do lucro antes dos impostos ou sem essas rubricas, o IR/CSLL fica no valor de 2025, com aviso – e os textos não dizem que recalculou.
+- **Créditos da EFD fora das rubricas:** só o de aluguel lançado em conta de receita de aluguéis ganha linha própria; os de contas de
+  ativo, estoque, CMV e receita de vendas ficam fora da DRE com créditos (aba "EFD x ECD por conta"; `credito_efd_fora_dre` no resumo).
+- **Textos:** os da apresentação e do Excel são montados pelos parâmetros efetivos (depreciação, perdas, rubricas sem crédito, IR/CSLL)
+  e pelo nome do cliente informado na geração. Config do projeto usada pela DRE com créditos: `dre_contas_extras.csv` (conta;rubrica),
+  `dre_linhas_extras.csv` (rubrica;depois_de;contas;pc_sobre_contabil), `dre_sem_credito.csv` (rubrica;motivo),
+  `observacoes_rubricas.csv` (chave;observacao – a global só tem observações genéricas de base legal), `textos_despesas_alias.csv`
+  (nome do subtotal do modelo → grupo de texto), `textos_despesas_complemento.csv` (fatos e premissas do cliente nos textos dos grupos),
+  `dre_creditos_rotulos.csv` (rótulos do topo da DRE, grupo das bonificações e a nota das bonificações).
+- **Bonificações** (recomposição da margem): mantidas no valor de 2025.

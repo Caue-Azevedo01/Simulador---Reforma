@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import re
 import sys
 from collections import deque
@@ -30,11 +31,12 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QButtonGroup, QTabBar, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser,
                                QVBoxLayout, QWidget)
 
-import painel_reforma as base  # noqa: E402  – funções de projeto, formatação e textos do manual (sem abrir janela Tk)
-from painel_reforma import (CHECKLIST, EXTENSOES, MANUAL_DICAS, MANUAL_DOCS, MANUAL_POLITICAS, MANUAL_PROJETOS,  # noqa: E402
-                            OBRIGATORIOS, PARAMETROS, POLITICA_LEGADA, POLITICAS, TIPOS_DOC, assinatura_parametros, classifica,
-                            cria_projeto, data_iso_br, dentro_do_projeto, fmt_int, fmt_num, fmt_pct, fmt_rs, grava_projeto,
-                            _agora, itens_do_projeto, lista_projetos, nome_relatorio, pasta_projeto, python_console)
+# funções de projeto, formatação e textos do manual: painel_comum.py (sem tkinter – o painel Qt não depende do Tk)
+from painel_comum import (CABECALHOS_CLIENTE, CHECKLIST, EXTENSOES, MANUAL_DICAS, MANUAL_DOCS, MANUAL_POLITICAS,  # noqa: E402
+                          MANUAL_PROJETOS, MARCA_EXCLUIR, OBRIGATORIOS, PARAMETROS, PASTA_CONFIG, POLITICA_LEGADA, POLITICAS,
+                          PROJETOS, TIPOS_DOC, assinatura_parametros, classifica, cria_projeto, cria_tabela_cliente, data_iso_br,
+                          dentro_do_projeto, fmt_int, fmt_num, fmt_pct, fmt_rs, grava_projeto, _agora, itens_do_projeto,
+                          lista_projetos, nome_relatorio, pasta_projeto, python_console)
 
 # ------------------------------------------------------------------ identidade visual BMS
 NAVY, NAVY_2, GOLD = "#002366", "#0B3A8C", "#E59A19"
@@ -162,12 +164,12 @@ QListWidget {{ background: {CARTAO}; border: 1px solid {BORDA}; border-radius: 8
 QComboBox {{ background: #FAFCFF; border: 1px solid {BORDA}; border-radius: 6px; padding: 4px 8px; min-height: 18px; }}
 QComboBox:hover, QComboBox:focus {{ border-color: {NAVY_2}; }}
 QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right; width: 22px; border: none; background: transparent; }}
-QComboBox::down-arrow {{ image: url({SETA_IMG}); width: 12px; height: 8px; }}
+QComboBox::down-arrow {{ image: url("{SETA_IMG}"); width: 12px; height: 8px; }}
 QComboBox::down-arrow:disabled {{ image: none; }}
 QComboBox QAbstractItemView {{ background: {CARTAO}; selection-background-color: {AZUL_CLARO}; selection-color: {TEXTO}; }}
 QCheckBox {{ background: transparent; }}
 QTableWidget::indicator, QCheckBox::indicator {{ width: 15px; height: 15px; border: 1px solid #8A94A6; border-radius: 4px; background: #FAFCFF; }}
-QTableWidget::indicator:checked, QCheckBox::indicator:checked {{ background: {NAVY}; border-color: {NAVY}; image: url({CHECK_IMG}); }}
+QTableWidget::indicator:checked, QCheckBox::indicator:checked {{ background: {NAVY}; border-color: {NAVY}; image: url("{CHECK_IMG}"); }}
 QTableWidget::indicator:hover, QCheckBox::indicator:hover {{ border-color: {NAVY_2}; }}
 QCheckBox::indicator:disabled {{ background: {AZUL_LINHA}; border-color: {BORDA}; }}
 QCheckBox:disabled {{ color: #A0A7B4; }}
@@ -318,7 +320,7 @@ class GraficoAnos(QWidget):
             p.drawText(int(esq + i * largura), h - base_ + 4, int(largura), 18, Qt.AlignCenter, str(ano))
             p.setPen(QPen(QColor(TEXTO2)))
             p.drawText(int(esq + i * largura), h - base_ + 20, int(largura), 18, Qt.AlignCenter, fmt_pct(mg))
-            pontos.append((x + largura * 0.3, topo + 10 + (h - topo - base_ - 20) * (1 - (mg + mmax) / (2 * mmax))))
+            pontos.append((x + largura * 0.3, topo + 10 + (h - topo - base_ - 20) * (1 - ((mg or 0) + mmax) / (2 * mmax))))
         p.setPen(QPen(QColor(GOLD), 3))
         for a, b in zip(pontos, pontos[1:]):
             p.drawLine(int(a[0]), int(a[1]), int(b[0]), int(b[1]))
@@ -489,6 +491,9 @@ class ConferenciaColunas(QDialog):
         rod.setSpacing(8); rod.addWidget(self.btn_ok); rod.addWidget(segmento([("Cancelar", "", self.reject, "Fechar sem importar", False)]))
         lay.addLayout(rod)
         self.atual = None
+        # modal para o aplicativo inteiro ANTES de mostrar: o processEvents abaixo (e o do reconhecimento) não pode deixar o usuário
+        # trocar de projeto ou abrir outra conferência na janela principal enquanto os arquivos são lidos
+        self.setWindowModality(Qt.ApplicationModal)
         self.show()
         QApplication.processEvents()
         self._carrega_todos()
@@ -917,11 +922,13 @@ def apagar_projeto(pasta: str) -> list[str]:
     if not p.is_dir():
         return []
     try:
-        from simulador.tarefas import encerrar
-        encerrar(p)
+        from simulador.tarefas import TRAVA, encerrar
+        if (p / TRAVA).exists():              # só com trava: a busca por processos (PowerShell) leva segundos
+            encerrar(p)
     except Exception:  # noqa: BLE001
         pass
     try:
+        (p / MARCA_EXCLUIR).touch()               # marca: só pastas com esta marca são apagadas pela limpeza da abertura
         (p / "projeto.json").unlink(missing_ok=True)
     except OSError:
         pass
@@ -934,19 +941,28 @@ def apagar_projeto(pasta: str) -> list[str]:
 
 
 def limpar_projetos_orfaos() -> list[str]:
-    """Pastas em 'Projetos do painel' sem projeto.json (projeto excluído com arquivo preso): apaga, para o disco ter só os projetos do sistema."""
+    """Pastas de projetos excluídos com arquivo preso (marcadas com MARCA_EXCLUIR e sem projeto.json): apaga. Pastas sem a marca
+    (ex.: um projeto com o projeto.json corrompido ou copiado à mão) nunca são apagadas sem o usuário mandar."""
     import shutil
-    from painel_reforma import PROJETOS
     apagadas = []
     if not os.path.isdir(PROJETOS):
         return apagadas
     for d in os.listdir(PROJETOS):
         p = os.path.join(PROJETOS, d)
-        if os.path.isdir(p) and not os.path.exists(os.path.join(p, "projeto.json")):
+        if (os.path.isdir(p) and os.path.exists(os.path.join(p, MARCA_EXCLUIR))
+                and not os.path.exists(os.path.join(p, "projeto.json"))):
             shutil.rmtree(p, ignore_errors=True)
             if not os.path.exists(p):
                 apagadas.append(d)
     return apagadas
+
+
+def pasta_saida_padrao(nome: str) -> str:
+    """Pasta de saída sugerida: Documentos / Simulador Reforma / <nome do projeto> (criada ao exportar)."""
+    from PySide6.QtCore import QStandardPaths
+    docs = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or os.path.join(os.path.expanduser("~"), "Documents")
+    limpo = "".join(c for c in (nome or "") if c not in '\\/:*?"<>|').strip() or "Cliente"
+    return os.path.normpath(os.path.join(docs if os.path.isdir(docs) else os.path.expanduser("~"), "Simulador Reforma", limpo))
 
 
 UFS = ("", "AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA", "PB", "PE", "PI", "PR", "RJ", "RN", "RO",
@@ -985,7 +1001,7 @@ class UFLojas(QDialog):
             self.tab.setItem(i, 4, item_tab(origem, cor=VERMELHO if origem.startswith("⚠") else (NAVY if r.origem == "informada" else TEXTO2)))
         lay.addWidget(self.tab, 1)
         rod = QHBoxLayout()
-        self.cb_todas = QComboBox(); self.cb_todas.addItems(UFS[1:]); self.cb_todas.setCurrentText("BA")
+        self.cb_todas = QComboBox(); self.cb_todas.addItems(UFS); self.cb_todas.setCurrentText(self._uf_sugerida(pasta))
         b_sem = segmento([("Aplicar às lojas sem UF", "", self._preenche_sem, "Usa a UF escolhida ao lado em todas as lojas ainda sem UF", False)])
         sem = int((self.d["uf"] == "").sum())
         self.lbl = QLabel(f"{sem} loja(s) sem UF · {fmt_rs(float(self.d.loc[self.d['uf'] == '', 'receita'].sum() or 0))}" if sem else "Todas as lojas com UF")
@@ -997,7 +1013,30 @@ class UFLojas(QDialog):
         rod.addSpacing(4); rod.addWidget(divisor()); rod.addSpacing(4); rod.addWidget(bs); rod.addWidget(bc)
         lay.addLayout(rod)
 
+    def _uf_sugerida(self, pasta: str) -> str:
+        """UF sugerida para as lojas sem UF: uf_padrao do projeto (parametros_gerais); sem ele, a UF de maior receita entre as lojas
+        com UF; sem nenhuma, vazio (o usuário escolhe)."""
+        try:
+            from pathlib import Path
+            from simulador.config import Configuracao
+            uf = str(Configuracao(projeto=Path(pasta)).gerais().get("uf_padrao", "") or "").strip().upper()
+            if uf and uf in UFS:
+                return uf
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            com = self.d[self.d["uf"] != ""]
+            if len(com):
+                rec = com.assign(_r=com["receita"].astype(float)).groupby("uf")["_r"].sum()
+                return str(rec.idxmax())
+        except Exception:  # noqa: BLE001
+            pass
+        return ""
+
     def _preenche_sem(self):
+        if not self.cb_todas.currentText():
+            QMessageBox.information(self, "UF das lojas", "Escolha a UF ao lado antes de aplicar.")
+            return
         for i, cb in enumerate(self.combos):
             if not cb.currentText():
                 cb.setCurrentText(self.cb_todas.currentText())
@@ -1012,10 +1051,10 @@ class UFLojas(QDialog):
         return alt
 
 
-def grupos_cclasstrib() -> dict[str, dict]:
-    """cClassTrib -> {grupo, descricao, anexo} (config/grupos_cclasstrib.csv)."""
+def grupos_cclasstrib(pasta_proj: str | None = None) -> dict[str, dict]:
+    """cClassTrib -> {grupo, descricao, anexo} (grupos_cclasstrib.csv efetivo: o do projeto, se personalizado; senão o global)."""
     from simulador.config import Configuracao
-    g = Configuracao().grupos().fillna("")
+    g = Configuracao(projeto=pasta_proj).grupos().fillna("")
     return {r["cclasstrib"]: dict(grupo=r["grupo"], descricao=r["descricao"], anexo=r["anexo"]) for _, r in g.iterrows()}
 
 
@@ -1285,7 +1324,7 @@ class Painel(QMainWindow):
     def _barra_exportar(self):
         f = QFrame(); f.setObjectName("cartao"); lay = QGridLayout(f); lay.setContentsMargins(18, 10, 18, 10)
         lay.addWidget(QLabel("<b>Exportar para:</b>"), 0, 0)
-        self.ed_pasta = QLineEdit(self.cfg.get("pasta_saida", PASTA)); lay.addWidget(self.ed_pasta, 0, 1)
+        self.ed_pasta = QLineEdit(pasta_saida_padrao("Cliente")); lay.addWidget(self.ed_pasta, 0, 1)
         lay.addWidget(segmento([("Escolher", "", self.escolhe_pasta, "Escolher a pasta onde os arquivos serão gravados", False),
                                 ("Abrir pasta", "", lambda: self._abrir(self.ed_pasta.text()), "Abrir a pasta de destino no Explorer", False)]),
                       0, 2, Qt.AlignLeft)
@@ -1319,30 +1358,78 @@ class Painel(QMainWindow):
 
     def _aba_parametros(self):
         w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 14, 18, 14); lay.setSpacing(12)
-        f, l = secao("Parâmetros da simulação", "Arquivos da pasta config/ que valem para todos os projetos. Abra no Excel, altere e salve "
-                     "(separador ;).")
-        aviso = QLabel("ⓘ  Depois de alterar um parâmetro, processe de novo: o painel avisa quando o resultado ficou desatualizado.")
+        f, l = secao("Parâmetros da simulação",
+                     "Cada tabela tem uma versão global (pasta config/, vale para todos os clientes) e pode ter uma versão "
+                     "própria do cliente (pasta do projeto, config/), que substitui a global só neste projeto. "
+                     "Abra no Excel, altere e salve (separador ;).")
+        aviso = QLabel("ⓘ  Premissas e dados do cliente (locadores, contas contábeis, rubricas, produção interna, premissas de "
+                       "crédito) ficam na config do projeto – nunca na global, que vai para o GitHub. No parametros_gerais.csv "
+                       "do projeto basta listar as chaves que mudam. Depois de alterar, processe de novo: o painel avisa "
+                       "quando o resultado ficou desatualizado.")
         aviso.setObjectName("info"); aviso.setWordWrap(True); l.addWidget(aviso)
-        tab = QTableWidget(len(PARAMETROS), 4)
-        tab.setHorizontalHeaderLabels(["Parâmetro", "O que define", "Arquivo", ""])
+        self.tab_par = tab = QTableWidget(len(PARAMETROS), 5)
+        tab.setHorizontalHeaderLabels(["Parâmetro", "O que define", "Arquivo", "Em uso", ""])
         tab.verticalHeader().setVisible(False); tab.verticalHeader().setDefaultSectionSize(44)
         tab.setAlternatingRowColors(True); tab.setSelectionMode(QAbstractItemView.NoSelection); tab.setShowGrid(False)
         hd = tab.horizontalHeader(); hd.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        hd.setSectionResizeMode(0, QHeaderView.Interactive); tab.setColumnWidth(0, 240)
+        hd.setSectionResizeMode(0, QHeaderView.Interactive); tab.setColumnWidth(0, 230)
         hd.setSectionResizeMode(1, QHeaderView.Stretch)
         hd.setSectionResizeMode(2, QHeaderView.Interactive); tab.setColumnWidth(2, 220)
-        hd.setSectionResizeMode(3, QHeaderView.Fixed); tab.setColumnWidth(3, 170)
-        for i, (arq, nome, desc) in enumerate(PARAMETROS):
-            tab.setItem(i, 0, item_tab(nome, negrito=True, cor=NAVY)); tab.setItem(i, 1, item_tab(desc))
-            tab.setItem(i, 2, item_tab(arq, cor=TEXTO2))
-            sg = segmento([("Abrir no Excel", "", lambda _=None, a=arq: self._abrir(os.path.join(PASTA, "config", a)),
-                            f"Abrir config/{arq}", False)])
-            cx = QWidget(); cxl = QHBoxLayout(cx); cxl.setContentsMargins(8, 5, 12, 5); cxl.addWidget(sg, 0, Qt.AlignRight)
-            tab.setCellWidget(i, 3, cx)
+        hd.setSectionResizeMode(3, QHeaderView.Interactive); tab.setColumnWidth(3, 130)
+        hd.setSectionResizeMode(4, QHeaderView.Fixed); tab.setColumnWidth(4, 330)
         l.addSpacing(4)
         l.addWidget(tab, 1)
         lay.addWidget(f, 1)
+        self._preenche_parametros()
         return w
+
+    def _cfg_projeto(self):
+        """Pasta config/ do projeto aberto (None sem projeto)."""
+        return os.path.join(pasta_projeto(self.proj), "config") if getattr(self, "proj", None) else None
+
+    def _preenche_parametros(self):
+        tab = getattr(self, "tab_par", None)
+        if tab is None:
+            return
+        cfg_p = self._cfg_projeto()
+        for i, (arq, nome, desc) in enumerate(PARAMETROS):
+            tab.setItem(i, 0, item_tab(nome, negrito=True, cor=NAVY)); tab.setItem(i, 1, item_tab(desc))
+            tab.setItem(i, 2, item_tab(arq, cor=TEXTO2))
+            proprio = bool(cfg_p) and os.path.exists(os.path.join(cfg_p, arq))
+            glob = os.path.join(PASTA_CONFIG, arq)
+            tem_global = os.path.exists(glob)
+            em_uso = "Deste cliente" if proprio else ("Global" if tem_global else "Não existe (opcional)")
+            tab.setItem(i, 3, item_tab(em_uso, negrito=proprio, cor=NAVY if proprio else TEXTO2))
+            efetivo = os.path.join(cfg_p, arq) if proprio else glob
+            if proprio or tem_global:
+                botoes = [("Abrir no Excel", "", lambda _=None, a=efetivo: self._abrir(a), f"Abrir {efetivo}", False)]
+            else:                                 # tabela só do cliente que este projeto não tem: nada para abrir
+                botoes = [("Não existe", "", lambda _=None: None, "Esta tabela não existe na config global (é só do cliente)", False)]
+            if cfg_p and not proprio:
+                if tem_global:
+                    botoes.append(("Personalizar p/ cliente", "", lambda _=None, a=arq: self._personaliza_parametro(a),
+                                   "Copia a tabela global para a config deste projeto e abre a cópia", False))
+                elif arq in CABECALHOS_CLIENTE:
+                    botoes.append(("Criar para este cliente", "", lambda _=None, a=arq: self._personaliza_parametro(a),
+                                   "Cria a tabela na config deste projeto só com o cabeçalho e abre no Excel", False))
+            sg = segmento(botoes)
+            if not (proprio or tem_global):
+                sg.botoes[0].setEnabled(False)
+            cx = QWidget(); cxl = QHBoxLayout(cx); cxl.setContentsMargins(8, 5, 12, 5); cxl.addWidget(sg, 0, Qt.AlignRight)
+            tab.setCellWidget(i, 4, cx)
+
+    def _personaliza_parametro(self, arq):
+        cfg_p = self._cfg_projeto()
+        if not cfg_p:
+            return
+        try:   # cópia da global; parametros_gerais.csv e tabelas só do cliente (sem global): só o cabeçalho
+            destino = cria_tabela_cliente(pasta_projeto(self.proj), arq)
+        except OSError as ex:
+            QMessageBox.warning(self, "Parâmetros", f"Não foi possível criar a tabela do cliente:\n{ex}")
+            return
+        self._log(f"Tabela {arq} personalizada para {self.proj['nome']} ({destino})")
+        self._preenche_parametros(); self._atualiza()
+        self._abrir(destino)
 
     def _aba_manual(self):
         """Manual em cartões (rich text do Qt: tabelas fazem o papel de cartão, passos numerados e etiquetas)."""
@@ -1411,9 +1498,11 @@ class Painel(QMainWindow):
             return {}
 
     def _grava_cfg(self):
+        tmp = CONFIG_QT + ".tmp"                  # grava num temporário e troca: queda no meio não corrompe as preferências
         try:
-            with open(CONFIG_QT, "w", encoding="utf-8") as f:
+            with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(self.cfg, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, CONFIG_QT)
         except OSError:
             pass
 
@@ -1427,7 +1516,14 @@ class Painel(QMainWindow):
             if self.proj and p["id"] == self.proj["id"]:
                 self.lst_proj.setCurrentItem(it)
 
+    def _trava_projetos(self, on: bool):
+        """Durante leituras com processEvents: lista de projetos e ações de projeto ficam travadas."""
+        self._travado = on
+        self.lst_proj.setEnabled(not on)
+
     def _clique_projeto(self, item):
+        if getattr(self, "_travado", False):
+            return
         if self._ocupado() or self.fila_imp:
             if self.proj and item.data(Qt.UserRole) != self.proj["id"]:
                 QMessageBox.information(self, "Projetos", "Aguarde a importação (e a fila) deste projeto terminar para trocar de projeto.")
@@ -1443,14 +1539,21 @@ class Painel(QMainWindow):
         self.itens, sumiram = itens_do_projeto(proj)
         pol = POLITICA_LEGADA.get(proj.get("politica"), proj.get("politica"))
         self.cb_pol.setCurrentText(POLITICAS.get(pol, POLITICAS["sistema"]))
-        self.ed_pasta.setText(proj.get("pasta_saida") or self.cfg.get("pasta_saida", PASTA))
+        self.ed_pasta.setText(proj.get("pasta_saida") or pasta_saida_padrao(proj["nome"]))
         self.ed_nome.setText(proj.get("nome_arquivo") or nome_relatorio(proj["nome"]))
         self._rc_proj = None                       # módulo 2: recarrega o vínculo do novo projeto
+        # estado de tela do projeto anterior não pode vazar para este
+        self._mostrado = None
+        self._rev_marcados = set()
+        self._filtro_rev = ("", "")
+        self._cache_grupos = None                  # grupos de cClassTrib: a config do projeto pode personalizar a tabela
         if self.pilha.currentIndex() == 1:
             QTimer.singleShot(0, self._rc_carrega)
         self._le_resumo()
         self._le_triagem()
         self._le_ufs_informadas()
+        self._preenche_parametros()
+        self._ajusta_ck_creditos()
         try:
             from simulador import documentos
             n = documentos.completar_totais(pasta_projeto(proj))   # documentos importados antes desta versão (uma vez)
@@ -1466,14 +1569,14 @@ class Painel(QMainWindow):
         self._atualiza()
 
     def novo_projeto(self):
-        if self._ocupado() or self.fila_imp:
+        if self._ocupado() or self.fila_imp or getattr(self, "_travado", False):
             return
         nome, ok = QInputDialog.getText(self, "Novo projeto", "Nome do cliente:")
         if ok:
             self.abre_projeto(cria_projeto(nome.strip() or "Novo projeto"))
 
     def renomear_projeto(self):
-        if not self.proj:
+        if not self.proj or getattr(self, "_travado", False):
             return
         nome, ok = QInputDialog.getText(self, "Renomear projeto", "Nome do cliente:", text=self.proj["nome"])
         if ok and nome.strip():
@@ -1483,12 +1586,16 @@ class Painel(QMainWindow):
             self._salva(); self._recarrega_projetos(); self._atualiza()
 
     def excluir_projeto(self):
-        if not self.proj or self._ocupado():
+        if not self.proj or self._ocupado() or getattr(self, "_travado", False):
             return
         if QMessageBox.question(self, "Excluir projeto", f"Excluir o projeto \"{self.proj['nome']}\" e o banco com os dados importados?\n\n"
                                 "Os arquivos originais e os relatórios exportados NÃO são apagados.") != QMessageBox.Yes:
             return
-        restou = apagar_projeto(pasta_projeto(self.proj))
+        QApplication.setOverrideCursor(Qt.WaitCursor)       # encerra antes o processamento que estiver rodando (pode levar segundos)
+        try:
+            restou = apagar_projeto(pasta_projeto(self.proj))
+        finally:
+            QApplication.restoreOverrideCursor()
         if restou:
             self._log(f"Projeto excluído; {len(restou)} arquivo(s) em uso serão apagados na próxima abertura do painel: " + ", ".join(restou[:5]))
         self.proj, self.itens, self.resumo = None, [], None
@@ -1537,10 +1644,13 @@ class Painel(QMainWindow):
             if not ok:
                 return
             self.abre_projeto(cria_projeto(nome.strip() or "Novo projeto"))
+        if getattr(self, "_travado", False):
+            return
         ja = {os.path.normcase(it.get("origem", "")) for it in self.itens}
         novos = [p for p in paths if os.path.normcase(p) not in ja]
         itens = []
         QApplication.setOverrideCursor(Qt.WaitCursor)
+        self._trava_projetos(True)               # o processEvents do laço não pode deixar trocar de projeto no meio do reconhecimento
         try:
             for i, p in enumerate(novos, 1):
                 self.status.setText(f"Reconhecendo {i}/{len(novos)}: {os.path.basename(p)[:50]}")
@@ -1551,6 +1661,7 @@ class Painel(QMainWindow):
                 itens.append(it)
                 self._log(f"  {os.path.basename(p)}: {self._rotulo_tipo(it)}  ·  {it['obs']}")
         finally:
+            self._trava_projetos(False)
             QApplication.restoreOverrideCursor()
             self.status.setText("")
         if len(paths) > len(novos):
@@ -1624,9 +1735,14 @@ class Painel(QMainWindow):
                 continue
             pasta = pasta_projeto(self.proj)
             ja = (it.get("doc_ids") or {}).get(tipo)
-            if ja is not None:
-                documentos.remover(pasta, ja)
-            doc = documentos.registrar(pasta, it["path"], tipo, mapa)
+            try:
+                if ja is not None:
+                    documentos.remover(pasta, ja)
+                doc = documentos.registrar(pasta, it["path"], tipo, mapa)
+            except Exception as ex:  # noqa: BLE001 – banco em uso, disco cheio…: segue com o próximo da fila
+                self._log(f"  ! não foi possível registrar {os.path.basename(it['path'])} no banco do projeto: {ex}")
+                QMessageBox.warning(self, "Importar", f"Não foi possível registrar {os.path.basename(it['path'])} no banco do projeto:\n{ex}")
+                continue
             it.setdefault("doc_ids", {})[tipo] = doc
             it.setdefault("importado_com", {})[tipo] = mapa
             self._salva()
@@ -1648,8 +1764,14 @@ class Painel(QMainWindow):
             return
         from simulador import documentos
         for it in alvo:
-            for d in (it.get("doc_ids") or {}).values():
-                documentos.remover(pasta_projeto(self.proj), d)
+            try:
+                for d in (it.get("doc_ids") or {}).values():
+                    documentos.remover(pasta_projeto(self.proj), d)
+            except Exception as e:  # noqa: BLE001
+                QMessageBox.warning(self, "Remover documentos", f"Não foi possível apagar os dados de {os.path.basename(it['path'])} do banco "
+                                    f"(o banco pode estar em uso):\n{e}\n\nO documento continua no projeto.")
+                alvo = [x for x in alvo if x is not it]
+                continue
             if dentro_do_projeto(self.proj, it["path"]):    # cópia de projetos antigos
                 try:
                     os.remove(it["path"])
@@ -1735,7 +1857,7 @@ class Painel(QMainWindow):
         docs = sorted([os.path.basename(it["path"]), bool(it.get("usar")), list(it.get("tipos") or [])]
                       + [json.dumps(it.get("doc_ids") or {}, sort_keys=True), json.dumps(it.get("mapeamento") or {}, sort_keys=True)]
                       for it in self.itens)
-        a = dict(docs=docs, politica=self._politica(), parametros=assinatura_parametros(), periodos=(self.proj or {}).get("periodos", []))
+        a = dict(docs=docs, politica=self._politica(), parametros=assinatura_parametros(pasta_projeto(self.proj) if self.proj else None), periodos=(self.proj or {}).get("periodos", []))
         a["regra_uf"] = "loja-operacoes-internas"            # UF da loja (não a do cliente/fornecedor): resultados anteriores ficam desatualizados
         if getattr(self, "_ufs_inf", None):                  # UF das lojas informada pelo usuário muda o resultado
             a["lojas_uf"] = sorted(self._ufs_inf.items())
@@ -1798,13 +1920,42 @@ class Painel(QMainWindow):
         if not alt:
             return
         from simulador import documentos
-        documentos.informar_lojas_uf(pasta_projeto(self.proj), alt)
+        try:
+            documentos.informar_lojas_uf(pasta_projeto(self.proj), alt)
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.warning(self, "UF das lojas", f"Não foi possível gravar a UF das lojas (o banco pode estar em uso):\n{e}")
+            return
         self._le_ufs_informadas()
         self._log("UF das lojas: " + ", ".join(f"{l}={u or 'automática'}" for l, u in alt.items()) + " – processe de novo para refletir.")
         self._mostrado = None
         self._atualiza()
 
-    def _complemento(self, titulo: str, filtro: str, funcao, msg_ok):
+    def _ajusta_ck_creditos(self):
+        """'DRE com créditos' marcada por padrão só se o projeto tiver o Modelo de DRE e a EFD-Contribuições importados."""
+        if not hasattr(self, "ck_rc_creditos"):
+            return
+        ok = False
+        if self.proj:
+            try:
+                from simulador import dre_creditos
+                ok = bool(dre_creditos.disponivel(pasta_projeto(self.proj)))
+            except Exception:  # noqa: BLE001
+                ok = False
+        self.ck_rc_creditos.setChecked(ok)
+
+    def _marca_complemento(self, chave: str):
+        """Marca de tempo da importação de um complemento (EFD, modelo de DRE, balancete…): o módulo 2 compara com a exportação."""
+        if not self.proj:
+            return
+        self.proj.setdefault("complementos_em", {})[chave] = _agora()
+        if chave in ("efd", "modelo_dre"):
+            self._ajusta_ck_creditos()
+        try:
+            self._salva()
+        except OSError as e:
+            self._log(f"  ! não foi possível gravar o projeto: {e}")
+
+    def _complemento(self, titulo: str, filtro: str, funcao, msg_ok, chave: str = ""):
         if not self.proj or self._ocupado():
             return
         pasta_ini = os.path.dirname(self.itens[0].get("origem") or "") if self.itens else ""
@@ -1819,18 +1970,22 @@ class Painel(QMainWindow):
             QMessageBox.critical(self, titulo, f"Não foi possível importar:\n{e}")
             return
         QApplication.restoreOverrideCursor()
+        if chave:
+            self._marca_complemento(chave)
         texto = msg_ok(res)
         self._log(f"{titulo.rstrip('…')}: {texto}")
         QMessageBox.information(self, titulo, texto + "\n\nClique em Processar para refletir na análise.")
         self._le_ufs_informadas(); self._mostrado = None; self._atualiza()
 
     def dre_gerencial(self):
-        """DRE gerencial do cliente (tb_balancete.xlsx, aba tb_bl_consolidado): grupo (T) e detalhamento (N) de cada conta contábil."""
+        """DRE gerencial do cliente (planilha com a conta contábil, o grupo e o detalhamento da DRE de cada conta)."""
         from simulador import dre_gerencial
         self._complemento("DRE gerencial do cliente…", "Planilhas (*.xlsx *.xls)", dre_gerencial.importar,
-                          lambda r: f"{fmt_int(r['contas'])} contas de {r['bandeira']}: {r['grupos']} grupos e {r['pacotes']} detalhamentos. "
+                          lambda r: f"{fmt_int(r['contas'])} contas" + (f" ({r['bandeira']})" if r.get('bandeira') else "")
+                                    + f": {r['grupos']} grupos e {r['pacotes']} detalhamentos. "
                                     f"{r['divididas']} conta(s) abertas pelo cliente em mais de um detalhamento ficam no mais frequente. "
-                                    "O resultado completo (módulo 2) passa a montar a DRE por essa estrutura.")
+                                    "O resultado completo (módulo 2) passa a montar a DRE por essa estrutura.",
+                          chave="dre_gerencial")
         self._rc_proj = None
         if self.pilha.currentIndex() == 1:
             self._rc_carrega()
@@ -1840,7 +1995,8 @@ class Painel(QMainWindow):
         from simulador import dre_modelo
         self._complemento("Modelo de DRE do cliente…", "Planilhas (*.xlsx *.xlsm)", dre_modelo.importar,
                           lambda r: f"{fmt_int(r['linhas'])} linhas, {fmt_int(r['rubricas'])} rubricas com reduzido e {fmt_int(r['contas_plano'])} contas "
-                                    "no plano. A exportação do resultado completo passa a gerar a DRE com créditos nessa estrutura.")
+                                    "no plano. A exportação do resultado completo passa a gerar a DRE com créditos nessa estrutura.",
+                          chave="modelo_dre")
 
     def efd_contribuicoes(self):
         """EFD-Contribuições do ano-base (um ou mais .txt; de cada mês vale a última retificadora): créditos sobre despesas por conta."""
@@ -1878,7 +2034,8 @@ class Painel(QMainWindow):
             t_ = r["totais"]
             return (f"{len(r['meses'])} mês(es) ({mes_txt(r['meses'][0])} a {mes_txt(r['meses'][-1])}), {r['contas']} contas: receita de "
                     f"vendas {fmt_rs(t_.get('receita', 0))}, CMV {fmt_rs(t_.get('cmv', 0))}.")
-        self._complemento("Balancete contábil (ECD)…", "Planilhas (*.xlsx *.xls *.csv)", documentos.importar_balancete, msg)
+        self._complemento("Balancete contábil (ECD)…", "Planilhas (*.xlsx *.xls *.csv)", documentos.importar_balancete, msg,
+                          chave="balancete")
         self._rc_proj = None                       # módulo 2: o vínculo das contas parte do balancete
         if self.pilha.currentIndex() == 1:
             self._rc_carrega()
@@ -1888,6 +2045,7 @@ class Painel(QMainWindow):
         return bool(pr and self.resumo and pr.get("assinatura") == self._assinatura())
 
     def _le_resumo(self):
+        self._ver_dados = getattr(self, "_ver_dados", 0) + 1     # resumo relido: Benefícios e Resultado são redesenhados
         self.resumo = None
         if self.proj:
             try:
@@ -1954,7 +2112,8 @@ class Painel(QMainWindow):
         for i, lb in enumerate(self.passos):
             nome = ("Documentos", "Processar", "Resultado", "Exportar")[i]
             pinta_passo(lb, i, nome, "feito" if feitos[i] else ("atual" if i == atual else "futuro"))
-        estado = (id(self.resumo), proc, id(getattr(self, "triagem", None)), self._triagem_atual())
+        # versão (contador) em vez de id(): o CPython reaproveita o id de um objeto liberado e a tela ficava com dados antigos
+        estado = (getattr(self, "_ver_dados", 0), proc, self._triagem_atual())
         if estado != getattr(self, "_mostrado", None):
             self._mostrado = estado
             self._mostra_beneficios()
@@ -1964,7 +2123,9 @@ class Painel(QMainWindow):
     def processar(self):
         if not self.proj or self._ocupado():
             return
-        pend = [os.path.basename(it["path"]) for it in self.itens if it.get("usar") and it.get("tipos") and not it.get("doc_ids")]
+        sit = self._situacao_docs()          # doc em uso que não está "importado" (erro, importando, interrompido) também bloqueia
+        pend = [os.path.basename(it["path"]) for it in self.itens if it.get("usar") and it.get("tipos")
+                and (not it.get("doc_ids") or any(sit.get(d, ("",))[0] != "importado" for d in it["doc_ids"].values()))]
         if self.fila_imp or pend:
             QMessageBox.information(self, "Processar", "Há documentos ainda não importados para o banco do projeto"
                                     + (":\n\n" + "\n".join("• " + n for n in pend[:8]) if pend else " (importação em andamento).")
@@ -2011,6 +2172,7 @@ class Painel(QMainWindow):
         return bool(t and self.triagem and t.get("assinatura") == self._assinatura())
 
     def _le_triagem(self):
+        self._ver_dados = getattr(self, "_ver_dados", 0) + 1
         self.triagem = None
         if self.proj:
             try:
@@ -2022,15 +2184,21 @@ class Painel(QMainWindow):
     def _roda_processamento(self, periodos, etapa="processar"):
         """etapa 'triagem': só benefícios (para revisar); 'processar': o projeto todo."""
         from pathlib import Path
-        from simulador.tarefas import encerrar, processamento_em_andamento
-        outro = processamento_em_andamento(Path(pasta_projeto(self.proj)))
+        from simulador.tarefas import encerrar
+        outro = self._processamento_anterior(Path(pasta_projeto(self.proj)))
         if outro:
             if QMessageBox.question(self, "Processamento anterior ainda rodando",
                                     f"Há um processamento deste projeto ainda rodando (processo {outro['pid']}, iniciado em "
                                     f"{outro.get('inicio', '?')}).\n\nSe ele terminar depois, grava resultados antigos.\n\n"
                                     "Encerrar o processamento anterior e processar de novo?") != QMessageBox.Yes:
                 return
-            encerrar(Path(pasta_projeto(self.proj)))
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                encerrar(Path(pasta_projeto(self.proj)))
+            except Exception as e:  # noqa: BLE001
+                self._log(f"  ! não foi possível encerrar o processamento anterior: {e}")
+            finally:
+                QApplication.restoreOverrideCursor()
             self._log(f"Processamento anterior encerrado (processo {outro['pid']}).")
         self.proj["periodos"] = periodos or []
         self._salva()
@@ -2046,6 +2214,29 @@ class Painel(QMainWindow):
             args += ["--periodos", ",".join(periodos)]
         self._inicia(etapa, args)
 
+    def _processamento_anterior(self, pasta):
+        """Processamento anterior do projeto ainda vivo. Primeiro a trava (processando.json + pid: instantâneo). A busca pela linha de
+        comando (PowerShell, até 20 s) só roda quando há trava velha – sinal de que o processo pode ter deixado filhos – e com cursor
+        de espera; sem trava, o processamento anterior terminou normalmente ou foi encerrado pelo painel."""
+        from simulador import tarefas
+        trava = pasta / tarefas.TRAVA
+        if not trava.exists():
+            return None
+        try:
+            t = json.loads(trava.read_text(encoding="utf-8-sig"))
+            if tarefas.processo_vivo(int(t.get("pid") or 0)):
+                return t
+        except (OSError, ValueError):
+            pass
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        self.status.setText("Verificando se ficou algum processamento anterior rodando…"); QApplication.processEvents()
+        try:
+            return tarefas.processamento_em_andamento(pasta)
+        except Exception:  # noqa: BLE001
+            return None
+        finally:
+            QApplication.restoreOverrideCursor(); self.status.setText("")
+
     def exportar(self):
         if not self.proj or self._ocupado():
             return
@@ -2053,6 +2244,11 @@ class Painel(QMainWindow):
             QMessageBox.information(self, "Exportar", "Processe o projeto antes de exportar (o resultado está desatualizado ou não existe).")
             return
         pasta, nome = self.ed_pasta.text().strip(), self.ed_nome.text().strip()
+        if pasta and not os.path.isdir(pasta):
+            try:                                  # pasta padrão (Documentos\Simulador Reforma\<projeto>) é criada na primeira exportação
+                os.makedirs(pasta, exist_ok=True)
+            except OSError:
+                pass
         if not pasta or not os.path.isdir(pasta):
             QMessageBox.warning(self, "Exportar", "Escolha uma pasta de saída que exista.")
             return
@@ -2095,12 +2291,16 @@ class Painel(QMainWindow):
     def _inicia(self, job, args):
         self.job, self.buffer = job, []
         self.btn_processar.setEnabled(False); self.btn_exportar.setEnabled(False)
+        self._liga_btn_atu(False)
         self.barra.setValue(0)
         (self.status_exp if job in ("exportar", "pendencias") else self.status).setText({"processar": "Processando…", "exportar": "Exportando…",
                                                                          "pendencias": "Extraindo pendências…",
                                                                          "importar": "Importando…", "revisar": "Atualizando as análises…",
                                                                          "triagem": "Avaliando os benefícios…",
-                                                                         "efd": "Lendo a EFD-Contribuições…"}[job])
+                                                                         "efd": "Lendo a EFD-Contribuições…",
+                                                                         "resultado": "Gerando o resultado completo…"}.get(job, "Processando…"))
+        self._saida_pend = b""                   # bytes de uma linha ainda incompleta (o stdout chega em blocos)
+        self._fim_tratado = False
         self.proc = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONIOENCODING", "utf-8")
@@ -2110,11 +2310,37 @@ class Painel(QMainWindow):
         self.proc.setProcessChannelMode(QProcess.MergedChannels)
         self.proc.readyReadStandardOutput.connect(self._le_saida)
         self.proc.finished.connect(self._fim)
+        self.proc.errorOccurred.connect(self._erro_proc)
         self.proc.start(python_console(), args)
         self._atualiza()
 
-    def _le_saida(self):
-        dados = bytes(self.proc.readAllStandardOutput()).decode("utf-8", errors="replace")
+    def _liga_btn_atu(self, on: bool):
+        b = getattr(self, "btn_atu", None)
+        if b is not None:
+            try:
+                b.setEnabled(bool(on))
+            except RuntimeError:                     # a aba Benefícios foi redesenhada e o botão antigo já não existe
+                self.btn_atu = None
+
+    def _erro_proc(self, erro):
+        """O processo não iniciou (python não encontrado, sem permissão…): sem isso o finished nunca chega e os botões ficam travados."""
+        if erro == QProcess.FailedToStart:
+            self._log(f"  ! não foi possível iniciar a tarefa ({python_console()}): {self.proc.errorString() if self.proc else ''}")
+            self._fim(-1)
+
+    def _le_saida(self, final=False):
+        """Lê o stdout em blocos e só trata linhas completas (até o fim de linha); o resto fica para o próximo bloco."""
+        if self.proc is not None:
+            self._saida_pend = getattr(self, "_saida_pend", b"") + bytes(self.proc.readAllStandardOutput())
+        bruto = getattr(self, "_saida_pend", b"")
+        if final:
+            completas, self._saida_pend = bruto, b""
+        else:
+            corte = bruto.rfind(b"\n")
+            if corte < 0:
+                return
+            completas, self._saida_pend = bruto[:corte + 1], bruto[corte + 1:]
+        dados = completas.decode("utf-8", errors="replace")
         for linha in dados.splitlines():
             if linha.startswith("## "):
                 _, pct, texto = (linha.rstrip() + "  ").split(" ", 2)
@@ -2129,11 +2355,30 @@ class Painel(QMainWindow):
                 self._log(linha)
 
     def _fim(self, rc, _status=None):
-        self._le_saida()
+        if getattr(self, "_fim_tratado", False):     # FailedToStart + finished: trata uma vez só
+            return
+        self._fim_tratado = True
+        self._le_saida(final=True)
         job = self.job
+        if self.proc is not None:
+            try:
+                self.proc.readyReadStandardOutput.disconnect(); self.proc.finished.disconnect(); self.proc.errorOccurred.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+            self.proc.deleteLater()                  # o QProcess é filho da janela: sem isso, um objeto a mais por tarefa
         self.proc = None
         self.btn_processar.setEnabled(True); self.btn_exportar.setEnabled(True)
-        if job == "importar":
+        self._liga_btn_atu(getattr(self, "_atu_pend", False) and self._processado_atual())
+        try:
+            self._fim_job(job, rc)
+        finally:
+            if job != "importar" and self.fila_imp and not self._ocupado():
+                self._importa_proximo()              # importações que chegaram durante a tarefa (mesmo se o tratamento acima falhar)
+
+    def _fim_job(self, job, rc):
+        if job == "resultado":
+            self._rc_fim_gerar(rc)
+        elif job == "importar":
             self.doc_importando = None
             self.status.setText("Importado." if rc == 0 else "A importação falhou — veja o log.")
             self.barra.setValue(0 if rc else 100)
@@ -2150,9 +2395,11 @@ class Painel(QMainWindow):
             (QMessageBox.information if rc == 0 else QMessageBox.critical)(self, "EFD-Contribuições", "\n".join(self.buffer[-3:])
                                                                             or ("Importada." if rc == 0 else "A leitura falhou."))
             self._rc_proj = None
+            if rc == 0:
+                self._marca_complemento("efd")
+            self._le_ufs_informadas(); self._atualiza_m2()
         elif job == "processar":
             if rc == 0:
-                from painel_reforma import _agora
                 self.proj["processado"] = dict(em=_agora(), assinatura=self._assin_proc)
                 self.proj.pop("triagem", None); self.triagem = None      # a avaliação prévia foi absorvida pelo resultado
                 self._salva(); self._le_resumo()
@@ -2165,7 +2412,6 @@ class Painel(QMainWindow):
                 QMessageBox.critical(self, "Processar", "O processamento não terminou. Veja o motivo no log.\n\n" + "\n".join(self.buffer[-3:]))
         elif job == "triagem":
             if rc == 0:
-                from painel_reforma import _agora
                 self.proj["triagem"] = dict(em=_agora(), assinatura=self._assin_proc)
                 self._salva(); self._le_triagem()
                 pend = int((self.triagem or {}).get("pendentes", 0))
@@ -2185,7 +2431,6 @@ class Painel(QMainWindow):
                 QMessageBox.critical(self, "Processar", "A avaliação dos benefícios não terminou. Veja o motivo no log.\n\n" + "\n".join(self.buffer[-3:]))
         elif job == "revisar":
             if rc == 0:
-                from painel_reforma import _agora
                 self.proj["processado"]["em"] = _agora()        # resultado mudou: o relatório exportado antes fica desatualizado
                 self._salva(); self._le_resumo()
                 self.status.setText("Análises atualizadas com as revisões.")
@@ -2208,7 +2453,6 @@ class Painel(QMainWindow):
                 QMessageBox.critical(self, "Pendências", "\n".join(self.buffer[-3:]) or "A extração falhou.")
         elif job == "exportar":
             if rc == 0 and os.path.exists(self._destino):
-                from painel_reforma import _agora
                 self.proj["ultimo_relatorio"] = self._destino
                 self.proj["exportado_em"] = _agora()
                 self._salva(); self._atualiza()
@@ -2218,13 +2462,11 @@ class Painel(QMainWindow):
                 self.status_exp.setText(f"Exportado: {os.path.basename(self._destino)}")
                 if QMessageBox.question(self, "Exportar", f"Relatório gravado:\n{self._destino}{extra}\n\nAbrir agora?") == QMessageBox.Yes:
                     self._abrir(self._destino)
-                    if extra:
-                        self._abrir(apr)
+                    for a in aprs:                    # cada apresentação gerada (resumida e/ou completa)
+                        self._abrir(a)
             else:
                 self.status_exp.setText("A exportação falhou — veja o log.")
                 QMessageBox.critical(self, "Exportar", "\n".join(self.buffer[-3:]) or "A exportação falhou.")
-        if job != "importar" and self.fila_imp and not self._ocupado():
-            self._importa_proximo()                  # importações que chegaram durante o processamento
 
     # ---------------- abas de resultado
     def _faixa_estado(self, lay) -> bool:
@@ -2367,6 +2609,7 @@ class Painel(QMainWindow):
         b_atu.setToolTip("Reprocessa as análises com as revisões e exclusões ainda não aplicadas")
         b_atu.clicked.connect(self.atualizar_revisoes)
         b_atu.setEnabled(bool(n_pend) and self._processado_atual() and not self._ocupado())
+        self.btn_atu, self._atu_pend = b_atu, bool(n_pend)     # _inicia/_fim desligam e religam enquanto há tarefa rodando
         if self._fonte_ben == "triagem":            # etapa 1: as revisões entram no Processar (não há resultado a atualizar)
             self.ck_auto.setVisible(False); b_atu.setVisible(False)
             if n_pend:
@@ -2482,17 +2725,24 @@ class Painel(QMainWindow):
     def _restaurar(self, e: dict):
         if int(e.get("ativo") or 0) != 1:
             return
+        if self._ocupado():
+            QMessageBox.information(self, "Restaurar item", "Aguarde a tarefa em andamento terminar.")
+            return
         if QMessageBox.question(self, "Restaurar item", f"Voltar o item {e['item']} – {e.get('descricao') or ''} para a simulação?") != QMessageBox.Yes:
             return
         from simulador import documentos
-        documentos.restaurar_itens(pasta_projeto(self.proj), [e["item"]])
+        try:
+            documentos.restaurar_itens(pasta_projeto(self.proj), [e["item"]])
+        except Exception as ex:  # noqa: BLE001
+            QMessageBox.warning(self, "Restaurar item", f"Não foi possível gravar (o banco pode estar em uso por um processamento):\n{ex}")
+            return
         self._log(f"Item {e['item']} restaurado" + (" (aplicado no próximo Processar)." if e.get("aplicado_em") else "."))
         self._mostra_beneficios()
 
     # ---------------- revisão de itens (aba Benefícios)
     def _grupos(self):
         if getattr(self, "_cache_grupos", None) is None:
-            self._cache_grupos = grupos_cclasstrib()
+            self._cache_grupos = grupos_cclasstrib(pasta_projeto(self.proj) if self.proj else None)
         return self._cache_grupos
 
     def _revisoes(self) -> list[dict]:
@@ -2847,7 +3097,7 @@ class Painel(QMainWindow):
         self.cb_rc_modelo.setToolTip("Resumida: anos-chave (ano-base, 2027 e regime pleno). Completa: acrescenta a DRE e o efeito por grupo em "
                                      "todos os anos, todos os tratamentos e a lista inteira de contas a identificar (arquivo “… (completa).pptx”)")
         self.ck_rc_pptx.toggled.connect(self.cb_rc_modelo.setEnabled); h.addWidget(self.cb_rc_modelo)
-        self.ck_rc_creditos = QCheckBox("DRE com créditos (EFD) e comentários por grupo"); self.ck_rc_creditos.setChecked(True)
+        self.ck_rc_creditos = QCheckBox("DRE com créditos (EFD) e comentários por grupo"); self.ck_rc_creditos.setChecked(False)
         self.ck_rc_creditos.setToolTip("Gera também a DRE no modelo do cliente com o crédito de PIS/COFINS da EFD (× saldo da ECD) e o de CBS/IBS "
                                        "de 2027 a 2033, e a apresentação com um slide por grupo de contas (precisa do Modelo de DRE e da "
                                        "EFD-Contribuições em Complementos)")
@@ -2880,7 +3130,7 @@ class Painel(QMainWindow):
             from simulador.resultado_completo import montar
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
-                self._rc_R, erro = montar(pasta_projeto(self.proj), cl=self._rc_cl), None
+                self._rc_R, erro = montar(pasta_projeto(self.proj), self._cfg_proj(), cl=self._rc_cl), None
             except Exception as e:  # noqa: BLE001
                 self._rc_R, erro = None, str(e)
             QApplication.restoreOverrideCursor()
@@ -2893,9 +3143,20 @@ class Painel(QMainWindow):
         self._rc_desenha_resultado()
 
     def _rc_desenha_resultado(self):
+        """Desenha o resultado; se faltar alguma linha/indicador esperado (motor de outra versão), mostra a mensagem em vez de quebrar."""
+        try:
+            self._rc_desenha_resultado_()
+        except (KeyError, IndexError, ValueError, TypeError) as e:
+            w = QWidget(); lay = QVBoxLayout(w); lay.setContentsMargins(18, 14, 18, 14)
+            f, _l = secao("Resultado consolidado", f"Não foi possível mostrar o resultado (dado esperado ausente: {e}). "
+                                                   "Gere de novo ou exporte o Excel para conferir.")
+            lay.addWidget(f); lay.addStretch(1); self.aba_rc_res.setWidget(w)
+            self._log(f"  ! resultado do módulo 2 não exibido: {type(e).__name__}: {e}")
+
+    def _rc_desenha_resultado_(self):
         from simulador.dre_consolidada import CENARIOS
         R = self._rc_R
-        cen = "A"
+        cen = next((c for c in CENARIOS if c in R), "A")      # único cenário do motor (receita bruta estática)
         anos = R["anos"]; a0, a1 = anos[0], anos[-1]
         a_cmp = [a for a in dict.fromkeys((a0, 2027, a1)) if a in anos]
         dre, ind, ap = R[cen]["dre"], R[cen]["indicadores"].set_index("indicador"), R[cen]["apuracao"]
@@ -2903,8 +3164,8 @@ class Painel(QMainWindow):
         f, l_ = secao("DRE consolidada do cliente com a reforma tributária",
                       f"ECD de {a0} (cenário atual) e evolução ano a ano: operação (módulo 1) + outras despesas e receitas (módulo 2), "
                       "com a receita bruta estática (mesma métrica do módulo 1).")
-        expl = ("O preço ao consumidor é mantido: a receita líquida passa a variar com a troca de ICMS e PIS/COFINS por CBS e IBS. "
-                "Mostra o efeito da reforma se a empresa não repassar nada ao preço.")
+        expl = (f"Cenário: {CENARIOS.get(cen, cen)}. A receita líquida varia com a troca de ICMS e PIS/COFINS por CBS e IBS: "
+                "mostra o efeito da reforma se a empresa não repassar nada ao preço.")
         e = QLabel(expl); e.setObjectName("subtitulo"); e.setWordWrap(True); l_.addWidget(e)
         # cartões: lucro líquido e crédito adicional
         cards = QHBoxLayout()
@@ -2954,10 +3215,6 @@ class Painel(QMainWindow):
         lay.addWidget(f); lay.addStretch(1)
         self.aba_rc_res.setWidget(w)
 
-    def _rc_troca_cenario(self, c):
-        self._rc_cen = c
-        self._rc_desenha_resultado()
-
     def _atualiza_m2(self):
         if not hasattr(self, "passos2"):
             return
@@ -2985,7 +3242,9 @@ class Painel(QMainWindow):
         if vinc:
             from simulador import despesas
             vinc = despesas.resumo_vinculo(rc)["a_revisar"] == 0
-        ger = bool(p and pr and p.get("rc_gerado_em") and p["rc_gerado_em"] >= max(pr["em"], p.get("rc_revisado_em") or ""))
+        # exportado e nada mudou depois: nem o processamento, nem a revisão, nem os complementos (EFD, modelo de DRE, balancete…)
+        compl = max(((p or {}).get("complementos_em") or {}).values(), default="")
+        ger = bool(p and pr and p.get("rc_gerado_em") and p["rc_gerado_em"] >= max(pr["em"], p.get("rc_revisado_em") or "", compl))
         if hasattr(self, "lbl_rc_exp"):
             pend = [] if proc else ["processar a operação no módulo 1"]
             if not meses:
@@ -3014,7 +3273,8 @@ class Painel(QMainWindow):
         explica = ("Cada conta de resultado do balancete (ECD) do ano-base é vinculada a um tratamento de IBS/CBS (gera crédito, gera débito, "
                    "ICMS que acaba ou sem efeito), com o % de confiança do vínculo. As contas abaixo da confiança mínima ficam marcadas para "
                    "revisão: escolha o tratamento na coluna e a revisão é gravada no projeto. O resultado soma a operação (módulo 1) às despesas "
-                   "e outras receitas ajustadas ano a ano, até o lucro líquido. Premissas: fornecedor mantém o preço líquido; preço ao cliente mantido.")
+                   "e outras receitas ajustadas ano a ano, até o lucro líquido. Premissas de preço: preço ao cliente mantido; preço dos fornecedores conforme o parâmetro "
+                   "dre_preco_bruto_mantido (Parâmetros gerais, global ou do cliente).")
         f, l = secao("Vínculo das contas da ECD e resultado completo",
                      "Vincule cada conta de resultado a um tratamento de IBS/CBS, revise as de baixa confiança e gere o resultado até o "
                      "lucro líquido.  ⓘ Passe o mouse aqui para ver como funciona.")
@@ -3080,8 +3340,9 @@ class Painel(QMainWindow):
         from simulador import despesas
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            self._rc_trat = despesas.tratamentos()
-            self._rc_cl = despesas.vinculo(pasta_projeto(self.proj))
+            cfg = self._cfg_proj()
+            self._rc_trat = despesas.tratamentos(cfg)
+            self._rc_cl = despesas.vinculo(pasta_projeto(self.proj), cfg)
         except Exception as e:  # noqa: BLE001
             QApplication.restoreOverrideCursor()
             QMessageBox.critical(self, "Resultado completo", f"Não foi possível vincular as contas:\n{e}")
@@ -3222,30 +3483,57 @@ class Painel(QMainWindow):
         if itens:
             self._rc_revisa(itens)
 
+    def _cfg_proj(self):
+        """Configuracao com a config do projeto aberto (<projeto>/config/ substitui a global)."""
+        from pathlib import Path
+        from simulador.config import Configuracao
+        return Configuracao(projeto=Path(pasta_projeto(self.proj))) if self.proj else Configuracao()
+
     def _rc_revisa(self, itens: dict):
+        if not self.proj:
+            return
+        if self._ocupado():
+            QMessageBox.information(self, "Resultado completo", "Aguarde a tarefa em andamento terminar para gravar a revisão.")
+            self._rc_tabela()
+            return
         from simulador import despesas
-        despesas.salvar_revisao(pasta_projeto(self.proj), {c: (t_, "") for c, t_ in itens.items()})
-        self.proj["rc_revisado_em"] = _agora(); self._salva()
+        try:
+            despesas.salvar_revisao(pasta_projeto(self.proj), {c: (t_, "") for c, t_ in itens.items()})
+            self.proj["rc_revisado_em"] = _agora(); self._salva()
+        except Exception as e:  # noqa: BLE001 – banco preso por outro processo, disco cheio…
+            QMessageBox.critical(self, "Resultado completo", f"Não foi possível gravar a revisão no banco do projeto:\n{e}")
+            return
         if len(itens) == 1:
             c, t_ = next(iter(itens.items()))
             self._log_rc(f"Resultado completo: conta {c} aprovada como “{t_}”.")
         else:
             self._log_rc(f"Resultado completo: {fmt_int(len(itens))} contas aprovadas.")
-        self._rc_cl = despesas.vinculo(pasta_projeto(self.proj))
+        try:
+            self._rc_cl = despesas.vinculo(pasta_projeto(self.proj), self._cfg_proj())
+        except Exception as e:  # noqa: BLE001
+            QMessageBox.critical(self, "Resultado completo", f"Revisão gravada, mas não foi possível recalcular o vínculo:\n{e}")
+            return
         self._rc_resumo(); self._rc_tabela(); self._atualiza_m2()
 
     def rc_importar(self):
         if not self.proj:
             return
+        if self._ocupado():
+            QMessageBox.information(self, "Importar revisão", "Aguarde a tarefa em andamento terminar.")
+            return
         arq, _ = QFileDialog.getOpenFileName(self, "Importar revisão do vínculo", self.ed_pasta.text() or PASTA, "Excel (*.xlsx)")
         if not arq:
             return
         from simulador.resultado_completo import importar_revisao
+        QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             r = importar_revisao(pasta_projeto(self.proj), arq)
         except Exception as e:  # noqa: BLE001
+            QApplication.restoreOverrideCursor()
             QMessageBox.critical(self, "Importar revisão", f"Não foi possível importar:\n{e}")
             return
+        QApplication.restoreOverrideCursor()
+        self.proj["rc_revisado_em"] = _agora(); self._salva()
         txt = f"{fmt_int(r['revisadas'])} contas revisadas."
         if r["invalidos"]:
             txt += "\n\nTratamentos não reconhecidos (ignorados):\n" + "\n".join(r["invalidos"][:15])
@@ -3256,30 +3544,43 @@ class Painel(QMainWindow):
     def rc_gerar(self):
         if not self.proj:
             return
+        if self._ocupado():
+            QMessageBox.information(self, "Resultado completo", "Aguarde a tarefa em andamento (processamento, importação ou exportação) terminar.")
+            return
         pasta = pasta_projeto(self.proj)
         if not os.path.exists(os.path.join(pasta, "simulador.db")):
             QMessageBox.information(self, "Resultado completo", "Processe o projeto no módulo 1 antes: o resultado completo parte das vendas e compras.")
             return
-        dest = self.ed_pasta.text().strip() or PASTA
-        sug = os.path.join(dest if os.path.isdir(dest) else PASTA, f"Resultado completo (ECD) – {self.proj['nome']}.xlsx")
+        if not self._processado_atual():
+            if QMessageBox.question(self, "Resultado completo",
+                                    "O processamento do módulo 1 está desatualizado (documentos, meses, política ou parâmetros mudaram).\n\n"
+                                    "Gerar assim mesmo com o resultado anterior?") != QMessageBox.Yes:
+                return
+        dest = self.ed_pasta.text().strip() or pasta_saida_padrao(self.proj["nome"])
+        try:
+            os.makedirs(dest, exist_ok=True)
+        except OSError:
+            dest = os.path.expanduser("~")
+        sug = os.path.join(dest, f"Resultado completo (ECD) – {self.proj['nome']}.xlsx")
         arq, _ = QFileDialog.getSaveFileName(self, "Gerar resultado completo", sug, "Excel (*.xlsx)")
         if not arq:
             return
-        from simulador.resultado_completo import gerar
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            r = gerar(pasta, arq, cliente=self.proj["nome"])
-        except PermissionError:
-            QApplication.restoreOverrideCursor()
-            QMessageBox.warning(self, "Resultado completo", "O arquivo está aberto no Excel – feche-o e gere de novo.")
+        self._rc_destino = arq
+        self._log_rc(f"Gerando o resultado completo em {arq}…")
+        self._inicia("resultado", ["-m", "simulador.tarefas", "resultado", pasta, arq])
+
+    def _rc_fim_gerar(self, rc):
+        """Fim do subprocesso do resultado completo: gera a apresentação e a DRE com créditos (no painel) e avisa."""
+        arq = getattr(self, "_rc_destino", "")
+        for linha in self.buffer[-4:]:
+            self._log_rc(linha.strip())
+        if rc != 0 or not os.path.exists(arq):
+            self.status.setText("O resultado completo falhou — veja o registro.")
+            QMessageBox.critical(self, "Resultado completo", "\n".join(self.buffer[-3:]) or "Não foi possível gerar o resultado completo.")
             return
-        except Exception as e:  # noqa: BLE001
-            QApplication.restoreOverrideCursor()
-            QMessageBox.critical(self, "Resultado completo", f"Não foi possível gerar:\n{e}")
-            return
-        QApplication.restoreOverrideCursor()
-        ll = r["resultado_operacional"]
-        anos = sorted(ll)
+        pasta = pasta_projeto(self.proj)
+        cfg = self._cfg_proj()
+        self.status.setText("Resultado completo gerado.")
         self._log_rc(f"Resultado completo gerado: {arq}")
         ppt = None
         if self.ck_rc_pptx.isChecked():
@@ -3290,7 +3591,7 @@ class Painel(QMainWindow):
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
                 for mod, arq_p in alvos:
-                    gerar_pptx_completo(pasta, arq_p, cliente=self.proj["nome"], modelo=mod)
+                    gerar_pptx_completo(pasta, arq_p, cfg, cliente=self.proj["nome"], modelo=mod)
                     self._log_rc(f"Apresentação consolidada ({'completa' if mod == 'completo' else 'resumida'}) gerada: {arq_p}")
                 ppt = "\n".join(a_ for _, a_ in alvos)
             except PermissionError:
@@ -3303,7 +3604,11 @@ class Painel(QMainWindow):
                 QApplication.restoreOverrideCursor()
         if self.ck_rc_creditos.isChecked():
             from simulador import dre_creditos
-            if not dre_creditos.disponivel(pasta):
+            try:
+                ok_dc = dre_creditos.disponivel(pasta)
+            except Exception:  # noqa: BLE001
+                ok_dc = False
+            if not ok_dc:
                 QMessageBox.information(self, "DRE com créditos", "Para gerar a DRE com créditos, importe em Complementos o Modelo de DRE do cliente "
                                                                   "e a EFD-Contribuições do ano-base.")
             else:
@@ -3311,10 +3616,12 @@ class Painel(QMainWindow):
                 arq_x, arq_p = raiz + " – DRE com créditos.xlsx", raiz + " – créditos sobre despesas (comentários por grupo).pptx"
                 QApplication.setOverrideCursor(Qt.WaitCursor)
                 try:
-                    rr = dre_creditos.gerar(pasta, arq_x, arq_p, cliente=self.proj["nome"])
+                    rr = dre_creditos.gerar(pasta, arq_x, arq_p, cfg, cliente=self.proj["nome"])
                     ppt = ((ppt + "\n") if ppt else "") + arq_x + "\n" + arq_p
-                    self._log_rc(f"DRE com créditos gerada: {arq_x} (crédito de PIS/COFINS 2025 pela EFD {fmt_rs(rr['credito_2025'])}; "
-                                 f"CBS/IBS 2027 {fmt_rs(rr['credito_2027'])}, 2033 {fmt_rs(rr['credito_2033'])})")
+                    # resumo dos créditos (só o que o motor devolver; os anos-chave dependem da versão do motor)
+                    partes = [f"{k.replace('credito_', 'crédito ')} {fmt_rs(v)}" for k, v in sorted(rr.items())
+                              if str(k).startswith("credito_") and isinstance(v, (int, float))]
+                    self._log_rc(f"DRE com créditos gerada: {arq_x}" + (f" ({'; '.join(partes)})" if partes else ""))
                 except PermissionError:
                     QMessageBox.warning(self, "DRE com créditos", "A DRE com créditos ou a apresentação está aberta – feche e gere de novo.")
                 except Exception as e:  # noqa: BLE001
@@ -3323,10 +3630,9 @@ class Painel(QMainWindow):
                     QApplication.restoreOverrideCursor()
         self.proj["rc_gerado_em"] = _agora(); self._salva()
         self._rc_carrega()
-        if QMessageBox.question(self, "Resultado completo", f"Gerado em:\n{arq}" + (f"\n{ppt}" if ppt else "") + "\n\nResultado operacional – EBIT (receita bruta estática): " + " · ".join(
-                f"{a}: {fmt_rs(ll[a])}" for a in anos if a in (anos[0], 2027, anos[-1])) +
-                (f"\n\n{r['a_identificar']} conta(s) a identificar na aba “Contas a identificar”." if r.get("a_identificar") else "") +
-                "\n\nAbrir agora?") == QMessageBox.Yes:
+        resumo = next((x.strip() for x in self.buffer if "contas de resultado" in x), "")
+        if QMessageBox.question(self, "Resultado completo", f"Gerado em:\n{arq}" + (f"\n{ppt}" if ppt else "")
+                                + (f"\n\n{resumo}" if resumo else "") + "\n\nAbrir agora?") == QMessageBox.Yes:
             self._abrir(arq)
 
     # ---------------- utilidades
@@ -3342,8 +3648,25 @@ class Painel(QMainWindow):
         if self._ocupado():
             if QMessageBox.question(self, "Sair", "Há uma tarefa em andamento. Encerrar mesmo assim?") != QMessageBox.Yes:
                 ev.ignore(); return
-            self.proc.kill()
-        self._salva()
+            proc = self.proc
+            for sinal in (proc.readyReadStandardOutput, proc.finished, proc.errorOccurred):
+                try:
+                    sinal.disconnect()
+                except (RuntimeError, TypeError):
+                    pass
+            pid = proc.processId()
+            if pid and os.name == "nt":          # como tarefas.encerrar: /T leva junto os processos filhos (leitura em paralelo)
+                import subprocess
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            else:
+                proc.kill()
+            proc.waitForFinished(5000)
+            self.proc = None
+        try:
+            self._salva()
+        except OSError:
+            pass
         ev.accept()
 
 

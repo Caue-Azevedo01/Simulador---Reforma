@@ -344,8 +344,9 @@ def test_cnpj_periodo_csv_utf8(tmp_path):
     con.execute("UPDATE entradas SET loja = '99'"); assert any("NENHUMA loja" in a for a in conferir_base(con))
 
 
-def test_processar_apaga_versao_anterior_antes_de_gerar(tmp_path, monkeypatch):
-    """Reprocessar: verifica a versão anterior e o espaço, apaga a anterior e gera a nova. Sem espaço, não apaga nada."""
+def test_processar_mantem_versao_anterior_ate_gerar(tmp_path, monkeypatch):
+    """Reprocessar: verifica a versão anterior e o espaço; com espaço, a anterior só é trocada no fim (falha no meio não a perde).
+    Sem espaço nem para uma versão, não apaga nada."""
     import json
     from gerar_exemplo import gerar as gerar_ex
     from simulador import tarefas
@@ -364,8 +365,9 @@ def test_processar_apaga_versao_anterior_antes_de_gerar(tmp_path, monkeypatch):
     assert (pasta / "resumo.json").read_text(encoding="utf-8") == antes and (pasta / "simulador.db").stat().st_size == tam
     monkeypatch.setattr(tarefas.shutil, "disk_usage", real)
     monkeypatch.setattr(tarefas, "processar_resultado", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("falha simulada")))
-    assert tarefas.processar(pasta) == 4                    # a anterior foi apagada antes de gerar a nova
-    assert not (pasta / "resumo.json").exists() and not (pasta / "simulador.db").exists()
+    assert tarefas.processar(pasta) == 4                    # falhou no meio: a versão anterior continua lá
+    assert (pasta / "resumo.json").read_text(encoding="utf-8") == antes and (pasta / "simulador.db").exists()
+    assert not list(pasta.glob("simulador.novo*.db"))       # o banco novo incompleto foi apagado
 
 
 def test_enquadramento_pelo_sistema_sem_cadastro(tmp_path):
@@ -405,7 +407,7 @@ def test_regras_anexos_lc214():
 
 
 def test_premissas_custo_entradas_estudo():
-    """Casos reais do estudo Cliente (Aquisições abr/2025): ST com ICMS pela alíquota interna, ST retido no custo."""
+    """Casos reais de compras (abr/2025): ST com ICMS pela alíquota interna, ST retido no custo."""
     from simulador.custo import premissas_entradas
     e = pd.DataFrame({"loja": ["1", "1", "1", "30"], "cfop": ["1403", "1403", "1102", "1403"], "uf": ["", "", "", ""],
                       "vl_contabil": [655.2, 1526.42, 4079.52, 1000.0], "cst_icms": ["060", "060", "020", "060"],
@@ -505,10 +507,21 @@ def test_tipo_e_periodo_pelo_nome_do_arquivo(tmp_path):
     assert r2["tipos"] == ["entradas"] and "o nome indica" in r2["obs"]
 
 
+def _cfg_projeto(tmp_path, **params) -> Configuracao:
+    """Configuração de um projeto de teste com os parâmetros dados (parametros_gerais.csv do projeto)."""
+    d = tmp_path / "projeto_cfg" / "config"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "parametros_gerais.csv").write_text("parametro;valor;descricao\n" + "".join(f"{k};{v};teste\n" for k, v in params.items()),
+                                             encoding="utf-8")
+    return Configuracao(projeto=d.parent)
+
+
 def test_relatorio_fiscal_rms_data_e_cfop(tmp_path):
-    """Livro fiscal do RMS: data CAAMMDD, NCM em DET_CLASS_FIS e entradas misturadas – nas Saídas só entram CFOP 5/6/7xxx."""
+    """Livro fiscal do ERP RMS: data CAAMMDD (parâmetro data_7_digitos_rms), NCM em DET_CLASS_FIS e entradas misturadas – nas Saídas
+    só entram CFOP 5/6/7xxx."""
     from simulador.importacao import importar, periodo
-    assert periodo(pd.Series(["1250101", "1241231", "15079011"])).tolist() == ["2025-01", "2024-12", "INVALIDO"]
+    assert periodo(pd.Series(["1250101", "1241231", "15079011"]), data_7_digitos=True).tolist() == ["2025-01", "2024-12", "INVALIDO"]
+    assert periodo(pd.Series(["1250101"])).tolist() == ["INVALIDO"]          # sem o parâmetro, a data de 7 dígitos não vale
     linhas = ['"C.FISC_ORG||RMS.DAC(C.FISC_ORG";"FISC_DTA";"DET_CLASS_FIS";"FISI_ITE";"FISI_CFO";"FISI_DCR";"FISI_QTD_UNI";'
               '"FISI_CTB_VAL";"FISI_ICM_VAL";"FISI_PIS_VAL";"FISI_COF_VAL"']
     for k, cfop in enumerate(["5102", "5405", "1102", "9999", "5102"]):
@@ -516,9 +529,11 @@ def test_relatorio_fiscal_rms_data_e_cfop(tmp_path):
     arq = tmp_path / "Relatorio_02-2025.csv"
     arq.write_text("\n".join(linhas), encoding="latin-1")
     con = banco.conectar(tmp_path / "t.db")
-    res = importar([arq], "saidas", con)
+    cfg = _cfg_projeto(tmp_path, data_7_digitos_rms=1, loja_digito_verificador=1)
+    res = importar([arq], "saidas", con, cfg=cfg)
     assert res[0]["situacao"] == "OK" and res[0]["linhas"] == 3
     assert any("CFOP que não é de saída" in a for a in res[0]["avisos"])
+    assert set(banco.ler(con, "SELECT loja FROM saidas")["loja"]) == {"1"}        # 19 = loja 1 (dígito verificador retirado)
     s = banco.ler(con, "SELECT periodo, ncm FROM saidas")
     assert set(s["periodo"]) == {"2025-02"} and set(s["ncm"]) == {"10063021"}
 
@@ -529,7 +544,7 @@ def test_loja_com_digito_verificador_rms():
     rms = pd.Series(["19", "27", "35", "43", "60", "124", "310", "19"])
     novo, tirou = tira_dac_loja(rms)
     assert tirou and novo.tolist() == ["1", "2", "3", "4", "6", "12", "31", "1"]
-    simples = pd.Series(["16", "13", "3", "44", "211", "25", "7"])      # NFC-e / Consinco: códigos sem DAC ficam como estão
+    simples = pd.Series(["16", "13", "3", "44", "211", "25", "7"])      # NFC-e / outro ERP: códigos sem DAC ficam como estão
     assert tira_dac_loja(simples)[1] is False
 
 

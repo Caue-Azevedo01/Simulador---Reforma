@@ -12,7 +12,7 @@ from . import banco
 from .analises import (BASES_ANO, DISCLAIMER_ELASTICIDADE, EFEITOS, EFEITOS_RS, LINHAS_ANO, ano_comparacao, dims_categoria, ponte_margem,
                        quadro_por_ano, separa_categoria, share_categorias)
 from .config import Configuracao
-from .exportacao import tabela
+from .exportacao import fechar_xlsx, tabela
 
 NAVY, GOLD = "#002366", "#E59A19"   # identidade visual BMS
 DIMENSOES = [("grupo", "Por grupo", "Grupo (cClassTrib)"), ("capitulo", "Por tipo mercadológico", "Tipo mercadológico (cap. NCM)"),
@@ -22,7 +22,7 @@ DIMENSOES = [("grupo", "Por grupo", "Grupo (cClassTrib)"), ("capitulo", "Por tip
              ("item", "Por item", "Código do Item")]
 COLUNAS_ANO = [("receita_bruta", "Receita bruta"), ("receita_liquida", "Receita líquida"), ("cmv", "CMV"), ("lucro_bruto", "Lucro bruto"),
                ("margem_bruta", "Margem bruta"), ("tributo_recolher", "Tributo a recolher"), ("imposto_seletivo", "Imposto Seletivo"),
-               ("is_importado", "IS – adicional dos importados (fator 1,45)"),
+               ("is_importado", "IS – adicional dos importados (fator de ajuste)"),
                ("carga_com_is", "Carga c/ IS (% receita)"), ("variacao_lucro_vs_base", "Variação do lucro vs ano-base"),
                ("variacao_teorica_preco", "Variação de preço p/ manter o lucro"),
                ("variacao_preco_margem", "Variação de preço p/ manter a margem")]
@@ -31,12 +31,54 @@ COLUNAS_BENEFICIOS = {"item": "Código do Item", "descricao": "Descrição", "nc
                       "cclasstrib_regra": "cClassTrib previsto p/ NCM", "cclasstrib_final": "cClassTrib simulado", "grupo": "Grupo",
                       "reducao_final": "Redução", "anexo": "Anexo", "artigo_lc214": "Artigo LC 214", "categoria_is": "Categoria do IS",
                       "aliquota_is": "Alíquota IS", "cst": "CST", "base_legal": "Base legal informada", "revisao": "Revisão do usuário"}
+# colunas de resultado_agregado que não são valor em R$ (não recebem o fator de anualização da DRE)
+NAO_MONETARIAS = ("dimensao", "chave", "ano", "linhas", "descricao", "margem_bruta", "carga_liquida", "carga_com_is", "variacao_teorica_preco",
+                  "variacao_preco_margem")
+
+
+def fator_dre(con) -> float:
+    """Fator de anualização da DRE (base_info.fator_dre): as tabelas do Excel ficam na mesma escala da aba DRE."""
+    if not banco.existe(con, "base_info"):
+        return 1.0
+    v = banco.ler(con, "SELECT fator_dre FROM base_info")["fator_dre"]
+    return float(v.iloc[0] or 1) if len(v) and pd.notna(v.iloc[0]) else 1.0
+
+
+def escala_agg(df: pd.DataFrame, fator: float) -> pd.DataFrame:
+    """Valores em R$ de resultado_agregado × fator da DRE (percentuais e contagens ficam como estão)."""
+    if fator == 1 or df.empty:
+        return df
+    df = df.copy()
+    for c in df.columns:
+        if c not in NAO_MONETARIAS and pd.api.types.is_numeric_dtype(df[c]):
+            df[c] = df[c] * fator
+    return df
+
+
+MESES_ABREV = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+
+
+def inicio_is(cfg: Configuracao) -> tuple[int | None, int]:
+    """(ano, mês) em que o Imposto Seletivo começa, pelo cronograma (parametros_anos.csv: is_vigente e is_mes_inicio)."""
+    pa = cfg.parametros_anos()
+    v = pa[pa["is_vigente"] > 0]
+    if v.empty:
+        return None, 1
+    r = v.iloc[0]
+    return int(r["ano"]), int(r.get("is_mes_inicio", 1) or 1)
+
+
+def inicio_is_txt(cfg: Configuracao) -> str:
+    ano, mes = inicio_is(cfg)
+    return "–" if ano is None else f"{MESES_ABREV[mes - 1]}/{ano}"
+
+
 PERCENTUAIS = ("Margem", "Carga", "Variação de preço", "Redução", "Alíquota", "% ", "CBS", "IBS", "Fator ICMS", "Efeito", "Δ margem",
                "Parcela importada")
 
 
-def _por_dimensao(con, dim: str, rotulo: str) -> pd.DataFrame:
-    d = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao=?", (dim,))
+def _por_dimensao(con, dim: str, rotulo: str, fator: float = 1.0) -> pd.DataFrame:
+    d = escala_agg(banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao=?", (dim,)), fator)
     if d.empty:
         return d
     a0, a1 = int(d["ano"].min()), int(d["ano"].max())
@@ -63,7 +105,7 @@ def _por_dimensao(con, dim: str, rotulo: str) -> pd.DataFrame:
                               "Grupo": ben["grupo"], "Categoria do IS": ben["categoria_is"]}).reindex(out[rotulo].values)
         for k, c in enumerate(ident.columns):
             out.insert(2 + k, c, ident[c].fillna("").values)
-    if dim == "categoria_is":            # IS e adicional dos importados (fator de ajuste 1,45 na parcela importada das compras)
+    if dim == "categoria_is":            # IS e adicional dos importados (fator de ajuste do art. 8º na parcela importada das compras)
         for ano in [a for a in sorted(d["ano"].unique()) if a > a0]:
             s = d[d["ano"] == ano].set_index("chave")
             if float(s["imposto_seletivo"].abs().sum()) > 0:
@@ -445,13 +487,23 @@ def _base_por_ano(wb, con, fmt: dict) -> None:
     ws.freeze_panes(3, 1)
 
 
-# abas fora do Excel (relatório mais enxuto); para voltar uma aba, basta tirá-la daqui
+# abas fora do Excel (relatório mais enxuto) – padrão; o projeto pode trocar pela chave abas_fora_excel de parametros_gerais.csv
+# (nomes separados por "|"; vazio = todas as abas)
 ABAS_FORA = {"Por grupo", "Por UF", "Por mês", "Por departamento", "Por grupo (árvore)", "Margem por categoria", "Base por ano",
              "Conciliação realizado", "Cobertura de custo"}
 
 
+def abas_fora(cfg: Configuracao) -> set[str]:
+    g = cfg.gerais()
+    if "abas_fora_excel" not in g:
+        return set(ABAS_FORA)
+    return {x.strip() for x in str(g["abas_fora_excel"]).split("|") if x.strip()}
+
+
 def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, cliente: str = "", politica: str = "") -> Path:
     cfg = cfg or Configuracao(); destino = Path(destino)
+    ABAS_FORA = abas_fora(cfg)
+    fator = fator_dre(con)                  # todas as abas em R$ na escala da DRE (fator_anualizacao)
     destino.parent.mkdir(parents=True, exist_ok=True)
     wb = xlsxwriter.Workbook(str(destino), {"nan_inf_to_errors": True})
     fmt = dict(tit=wb.add_format({"bold": True, "font_size": 15, "font_color": NAVY}),
@@ -462,11 +514,14 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
                lin=wb.add_format({"bold": True, "bg_color": "#F2F4F7"}))
 
     # ---- Resumo: indicadores por ano + gráficos
-    tot = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao='total' ORDER BY ano")
+    tot = escala_agg(banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao='total' ORDER BY ano"), fator)
     ws = wb.add_worksheet("Resumo")
     ws.write(0, 0, "Simulação da Reforma Tributária do Consumo – IBS/CBS e Imposto Seletivo", fmt["tit"])
     ws.write(1, 0, f"{cliente}   ·   política de cClassTrib: {politica}   ·   BMS Consultoria Tributária".strip(" ·"), fmt["sub"])
     ws.set_column(0, 0, 40)
+    if abs(fator - 1) > 1e-9:
+        ws.write(2, 0, "Valores em R$ na escala da DRE: período importado × fator de anualização "
+                       f"({str(round(fator, 4)).replace('.', ',')} – chave fator_anualizacao).", fmt["sub"])
     ws.write(3, 0, "Indicador", fmt["hd"])
     for j, ano in enumerate(tot["ano"], 1):
         ws.write(3, j, int(ano), fmt["hd"]); ws.set_column(j, j, 16)
@@ -511,7 +566,7 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
     for dim, aba, rot in DIMENSOES:
         if aba in ABAS_FORA:
             continue
-        df = _por_dimensao(con, dim, rot)
+        df = _por_dimensao(con, dim, rot, fator)
         if df.empty:
             continue
         ws = wb.add_worksheet(aba)
@@ -519,8 +574,8 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
         ws.freeze_panes(1, 1)
 
     # ---- ponte da margem por categoria e tratamento (ano-base x ano de comparação)
-    agg = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao IN ('total', 'capitulo', 'categoria_tratamento', 'grupo', "
-                         "'arv_departamento', 'arv_secao', 'arv_grupo', 'arv_subgrupo', 'arv_grupo_tratamento')")
+    agg = escala_agg(banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao IN ('total', 'capitulo', 'categoria_tratamento', 'grupo', "
+                                    "'arv_departamento', 'arv_secao', 'arv_grupo', 'arv_subgrupo', 'arv_grupo_tratamento')"), fator)
     if len(agg) and "Margem por categoria" not in ABAS_FORA:
         a0 = int(agg["ano"].min()); a1 = ano_comparacao(cfg, agg["ano"].unique())
         a_fim = int(agg["ano"].max())
@@ -572,8 +627,8 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
         ws.freeze_panes(4, 1)
 
     # ---- share de vendas por categoria e disclaimer de elasticidade
-    agg_c = banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao IN ('capitulo', 'categoria_tratamento', 'arv_grupo', "
-                           "'arv_grupo_tratamento')")
+    agg_c = escala_agg(banco.ler(con, "SELECT * FROM resultado_agregado WHERE dimensao IN ('capitulo', 'categoria_tratamento', 'arv_grupo', "
+                                      "'arv_grupo_tratamento')"), fator)
     if len(agg_c):
         a0 = int(agg_c["ano"].min()); a1 = ano_comparacao(cfg, agg_c["ano"].unique())
         dc_, _, dt_, nome_c = dims_categoria(agg_c)
@@ -600,7 +655,7 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
     # ---- conciliação com o realizado (ano-base)
     if banco.existe(con, "conciliacao_base") and "Conciliação realizado" not in ABAS_FORA:
         cc = banco.ler(con, "SELECT * FROM conciliacao_base ORDER BY ordem")
-        fat = float(banco.ler(con, "SELECT fator_dre FROM base_info")["fator_dre"].iloc[0]) if banco.existe(con, "base_info") else 1.0
+        fat = fator
         for c in ("receita_bruta", "icms", "pis_cofins", "ipi", "receita_liquida", "cmv", "lucro_bruto"):
             cc[c] = cc[c] * fat
         cc = cc.drop(columns="ordem").rename(columns={"etapa": "Etapa", "detalhe": "Detalhe", "linhas": "Linhas de venda", "receita_bruta": "Receita bruta",
@@ -671,10 +726,10 @@ def gerar_excel(con, destino: str | Path, cfg: Configuracao | None = None, clien
         if c in isel:
             isel[c] = pd.to_numeric(isel[c].astype(str).str.replace(",", "."), errors="coerce")
     lin = _escreve(wb, ws, isel, lin + 1, fmt, "Imposto Seletivo – MP 1.399/2026 (config/imposto_seletivo.csv): alíquota = inicial × fator; "
-                                                  "efeitos a partir de 02/02/2027")
+                                                  f"efeitos a partir de {inicio_is_txt(cfg)}")
     from . import oficial
     if oficial.disponivel():
         ws.write(lin + 1, 0, f"Enquadramento conferido com a tabela oficial da Receita: {oficial.versao()} (config/oficial).", fmt.get("sub"))
-    wb.close()
+    fechar_xlsx(wb, destino)
     return destino
 

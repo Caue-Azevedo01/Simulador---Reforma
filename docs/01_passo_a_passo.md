@@ -3,7 +3,7 @@
 > **Painel local** (`painel_qt.py`, em Qt/PySide6, atalho na Área de Trabalho e `Abrir painel Reforma.bat`; a versão anterior em Tk continua em `painel_reforma.py`): faz os mesmos passos abaixo em uma janela, no
 > modelo do painel de IRPJ e CSLL. O tipo de cada planilha é reconhecido sozinho, os passos 1 a 3 rodam com um clique em
 > **Processar** e o passo 4 gera um relatório em Excel. Cada cliente é um projeto, com banco próprio. Este documento
-> descreve as regras de cada passo, que valem para o painel, para a interface web e para a linha de comando.
+> descreve as regras de cada passo, que valem para o painel e para a linha de comando. Cada projeto pode ter tabelas de parâmetros próprias em `Projetos do painel/<id>/config/`, que substituem as de `config/` (ver `07_github.md`).
 
 ```
  [Passo 1] Importar documentos ──► [Passo 2] Processar benefícios ──► [Passo 3] Processar resultado ──► [Passo 4] Exportar CSV

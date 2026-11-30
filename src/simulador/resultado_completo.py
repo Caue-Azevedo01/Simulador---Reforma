@@ -17,6 +17,7 @@ from xlsxwriter.utility import xl_col_to_name, xl_rowcol_to_cell
 
 from . import banco
 from .config import Configuracao, _csv
+from .exportacao import fechar_xlsx
 from .despesas import (A_IDENTIFICAR, GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, PC_CHEIO, PR_CLASSES, chave_ligada, classes_locacao,
                        resumo_vinculo, usa_classes_locacao,
                        salvar_revisao, tratamentos, vinculo)
@@ -31,18 +32,32 @@ ABA_PAR, ABA_OP, ABA_AP, ABA_IND = "Parâmetros", "Operação (módulo 1)", "Apu
 ABA_CD, ABA_CR, ABA_CO = "Cálculo – despesas", "Cálculo – outras receitas", "Cálculo – demais contas"
 ABA_PREM = "Premissas a confirmar"
 ABA_LOC = "Aluguel por tipo de locador"
-PENDENCIAS_LOCACAO = ["Lista dos imóveis que já integraram o patrimônio do Cliente (confirma os 50% – share_pr_integrou).",
+# pendências da locação que valem para qualquer cliente; as do cliente (locadores, contas, contingências) ficam em
+# <projeto>/config/pendencias_locacao.csv (coluna "pendencia"; sem o arquivo, nenhuma)
+PENDENCIAS_LOCACAO = ["Lista dos imóveis que já integraram o patrimônio {do_cliente} (confirma a fração informada em share_pr_integrou: {share}).",
                       "Opção do locador pelo art. 487 da LC 214 (contratos por prazo determinado até 16/01/2025, registrados até 31/12/2025).",
-                      "Imunidade do Locador e do Locador (art. 9º).",
-                      "Regime do Locador (Simples Nacional ou regime regular).",
+                      "Locadores imunes (art. 9º), isentos ou do Simples Nacional: confirmar o regime de cada um.",
                       "Aluguéis entre partes relacionadas a valor de mercado.",
-                      "Separar o condomínio dentro de “ALUGUÉIS E CONDOMÍNIOS” (condomínio edilício não é contribuinte – sem crédito).",
-                      "Crédito de PIS/COFINS tomado hoje sobre os imóveis que já integraram o patrimônio (EFD 2025): vedado pela Lei 10.865, "
-                      "art. 31, §3º – contingência dos últimos 5 anos (chave credito_pc_hoje_pr_integrou = 0 mostra o cenário legal)."]
+                      "Separar o condomínio dentro da conta de aluguel (condomínio edilício não é contribuinte – sem crédito)."]
+
+
+def pendencias_locacao(cfg: Configuracao, cliente: str = "") -> list[str]:
+    """Pendências genéricas da locação (com o nome do cliente e a fração informada) + as do projeto (pendencias_locacao.csv)."""
+    share = cfg.gerais_num("share_pr_integrou", 0.0)
+    out = [t.format(do_cliente=f"de {cliente}" if cliente else "do cliente", share=f"{share * 100:.1f}%".replace(".", ",")) for t in PENDENCIAS_LOCACAO]
+    if cfg.existe("pendencias_locacao.csv"):
+        df = cfg.ler("pendencias_locacao.csv")
+        if "pendencia" in df:
+            out += [str(x).strip() for x in df["pendencia"] if str(x).strip()]
+    return out
 CHAVES_MODULO2 = ("servicos_financeiros_aliquota", "combustivel_ad_rem", "ibs_combustivel_fator", "tema69_pis_cofins_sem_icms", "imunidade_midia",
                   "reducao_restaurante_hotelaria", "reducao_profissional", "tarifa_bancaria_separada", "frete_venda_credito_hoje", "brinde_debito",
                   "estorno_credito_doacoes", "verbas_por_natureza", "estorno_credito_perdas", "estorno_icms_perdas_hoje", "convencao_saude",
                   "parcela_empresa_saude", "convencao_educacao", "fracao_simples_ativa", "renovacao_imobilizado_ano")
+
+
+def br_pct(x: float) -> str:
+    return f"{x * 100:.2f}".rstrip("0").rstrip(".").replace(".", ",") + "%"
 
 
 def _fmt(wb):
@@ -86,7 +101,7 @@ def _tabela(ws, df: pd.DataFrame, lin: int, fmt: dict, formatos: dict | None = N
 def montar(pasta: Path | str, cfg: Configuracao | None = None, cl: pd.DataFrame | None = None) -> dict:
     """Vínculo + operação (módulo 1) → cálculo por conta e DRE consolidada nos cenários A e B. Usado pelo Excel, pelo painel e
     pela apresentação."""
-    cfg = cfg or Configuracao(); pasta = Path(pasta)
+    pasta = Path(pasta); cfg = cfg or Configuracao(projeto=pasta)
     cl = vinculo(pasta, cfg) if cl is None else cl
     if cl.empty:
         raise ValueError("o projeto não tem o balancete contábil (ECD) importado – use “Balancete contábil (ECD)…” no painel")
@@ -256,7 +271,7 @@ def _aba_premissas(wb, fmt, cfg):
     ws.write(0, 0, "Premissas do tratamento das despesas (LC 214/2025 com a LC 227/2026) – chaves e pontos a confirmar", fmt["tit"])
     ws.write(1, 0, "Cada ajuste tem uma chave em config/parametros_gerais.csv (1 = ligado, 0 = desligado: o tratamento calcula como o alternativo). "
                    "Os marcados “A confirmar” entram com a premissa da planilha docs/tratamentos_despesas_LC214.xlsx.", fmt["sub"])
-    g = _csv("parametros_gerais.csv", cfg.pasta)
+    g = cfg.ler("parametros_gerais.csv")
     g = g[g["parametro"].isin(CHAVES_MODULO2)]
     tab = pd.DataFrame({"Chave": g["parametro"], "Valor": g["valor"].map(lambda v: float(str(v).replace(",", ".") or 0)),
                         "Status": g["descricao"].map(lambda d: "A confirmar" if "a confirmar" in d.lower() else "Premissa da planilha"),
@@ -284,7 +299,7 @@ def _cabecalho_calculo(ws, fmt, cab, larg):
     ws.freeze_panes(4, 2)
 
 
-def _aba_locacao(wb, fmt, cfg, calc, anos, a0) -> None:
+def _aba_locacao(wb, fmt, cfg, calc, anos, a0, cliente: str = "") -> None:
     """Aluguel de imóvel PJ por classe de locador: proporção editável (a de loc_pr_integrou pela fração informada; loc_pr = 0,9075 − ela),
     valor alocado e efeito por ano com fórmulas sobre a aba Cálculo – despesas, base legal, pendências e a nota da visão do grupo."""
     ws = wb.get_worksheet_by_name(ABA_LOC)
@@ -293,13 +308,14 @@ def _aba_locacao(wb, fmt, cfg, calc, anos, a0) -> None:
     ws.write(1, 0, "Células amarelas são entradas. A proporção alimenta a coluna Valor contábil das linhas de aluguel na aba Cálculo – despesas "
                    "(valor da conta × proporção); créditos e efeito vêm de lá (SOMASES por classe).", fmt["sub"])
     ws.set_column(0, 0, 24); ws.set_column(1, 1, 46); ws.set_column(2, 10, 15); ws.set_column(11, 12, 70)
-    ws.write(3, 0, "Imóveis que já integraram o patrimônio (fração do aluguel)"); ws.write_number(3, 2, cfg.gerais_num("share_pr_integrou", 0.5), fmt["inp"])
+    ws.write(3, 0, "Imóveis que já integraram o patrimônio (fração do aluguel)"); ws.write_number(3, 2, cfg.gerais_num("share_pr_integrou", 0.0), fmt["inp"])
     wb.define_name("LOC_SHARE", f"='{ABA_LOC}'!$C$4")
     cpa = cfg.gerais_num("credito_pc_hoje_pr_integrou", 1.0)
     ws.write(4, 0, "Crédito de PIS/COFINS hoje nos imóveis que já integraram o patrimônio")
     ws.write(4, 2, "1 – como a EFD (oficial)" if cpa == 1 else "0 – sem crédito (Lei 10.865, art. 31, §3º)")
     ws.write(4, 3, "chave credito_pc_hoje_pr_integrou (aba Parâmetros, tratamento loc_pr_integrou, coluna Crédito PIS/COFINS hoje)", fmt["sub"])
-    a1 = 2027 if 2027 in anos else anos[min(2, len(anos) - 1)]
+    a1 = int(cfg.gerais_num("ano_comparacao", 2027))
+    a1 = a1 if a1 in anos else anos[min(2, len(anos) - 1)]
     a2 = anos[-1]
     cab = ["Classe", "Locadores", "Proporção", f"Valor alocado {a0}", f"Crédito PIS/COFINS hoje ({a0})", f"Crédito IBS/CBS {a1}",
            f"Crédito IBS/CBS {a2}", f"Efeito no resultado {a1}", f"Efeito no resultado {a2}", f"Efeito ÷ despesa ({a2})", "",
@@ -318,7 +334,7 @@ def _aba_locacao(wb, fmt, cfg, calc, anos, a0) -> None:
             _f(ws, i, 2, "=LOC_SHARE", fmt["pct2"], r["proporcao"])
         elif k == "loc_pr":                         # fecha os 100%: 1 − demais classes − imóveis que já integraram o patrimônio
             outras = [l0 + 2 + j for j, k_ in enumerate(lc.index) if k_ not in PR_CLASSES]
-            _f(ws, i, 2, "=MAX(1-" + "-".join(f"C{x}" for x in outras) + "-LOC_SHARE,0)", fmt["pct2"], r["proporcao"])
+            _f(ws, i, 2, "=MAX(" + "-".join(["1"] + [f"C{x}" for x in outras] + ["LOC_SHARE"]) + ",0)", fmt["pct2"], r["proporcao"])
         else:
             ws.write_number(i, 2, float(r["proporcao"]), fmt["inp"])
         x = calc[calc["tratamento"] == k]
@@ -348,21 +364,23 @@ def _aba_locacao(wb, fmt, cfg, calc, anos, a0) -> None:
     _f(ws, t + 1, 2, f"=IF(ABS(C{t + 1}-1)<0.000001,\"ok\",\"≠ 100%\")", fmt["expl"], None)
     p0 = t + 4
     ws.write(p0, 0, "Pendências a confirmar com o cliente", fmt["sec"])
-    for i, txt in enumerate(PENDENCIAS_LOCACAO, p0 + 1):
+    pend = pendencias_locacao(cfg, cliente)
+    for i, txt in enumerate(pend, p0 + 1):
         ws.write(i, 0, f"{i - p0}."); ws.write(i, 1, txt)
-    q = p0 + len(PENDENCIAS_LOCACAO) + 2
-    ws.write(q, 0, "Nota – visão do grupo (fora do resultado do Cliente)", fmt["sec"])
-    ws.write(q + 1, 1, "Nas partes relacionadas, o IBS/CBS que o locador do grupo recolhe é igual ao crédito do Cliente: o custo fiscal líquido "
+    q = p0 + len(pend) + 2
+    do_cli = f"de {cliente}" if cliente else "do cliente"
+    ws.write(q, 0, f"Nota – visão do grupo (fora do resultado {do_cli})", fmt["sec"])
+    ws.write(q + 1, 1, f"Nas partes relacionadas, o IBS/CBS que o locador do grupo recolhe é igual ao crédito {do_cli}: o custo fiscal líquido "
                        "do grupo cai do PIS/COFINS cumulativo de 3,65% para perto de zero, exceto pelo caixa do split payment.")
     ws.freeze_panes(l0 + 1, 1)
 
 
-def _aba_calc_despesas(wb, fmt, calc, a0) -> tuple[int, int]:
+def _aba_calc_despesas(wb, fmt, calc, a0, renov: float = 0.1) -> tuple[int, int]:
     ws = wb.get_worksheet_by_name(ABA_CD)
     ws.write(0, 0, "Cálculo por conta e ano – despesas (o fornecedor mantém o preço líquido de tributos; o IBS/CBS cobrado gera crédito "
                    "conforme o tratamento)", fmt["tit"])
     ws.write(1, 0, "Custo no ano = despesa + (pago no ano + IBS/CBS cobrado − crédito de IBS/CBS − crédito de PIS/COFINS do ano − despesa) × "
-                   "fração renovada (1, exceto depreciação: 10% ao ano a partir de 2027) + estorno (doação: despesa × mix de crédito das compras). Pago no ano = preço líquido ÷ (1 − PIS/COFINS embutido × "
+                   f"fração renovada (1, exceto depreciação: {br_pct(renov)} ao ano a partir de 2027 – aba Parâmetros) + estorno (doação: despesa × mix de crédito das compras). Pago no ano = preço líquido ÷ (1 − PIS/COFINS embutido × "
                    "vigente − ISS/ICMS embutido × fator do ICMS). Em laranja, as colunas calculadas.", fmt["sub"])
     cab = ["Conta", "Descrição", "Grupo da DRE", "Tratamento", "Ano", f"Valor contábil {a0} (DRE)", "Creditável", "Crédito PIS/COFINS hoje",
            "PIS/COFINS embutido", "ISS/ICMS embutido", "Redução", "CBS + IBS do ano", "PIS/COFINS vigente", "Fator do ICMS", "Teste (1 = sim)",
@@ -735,7 +753,8 @@ def _aba_indicadores(wb, fmt, R, anos, a0, L_dre, L_ap, faixas):
                 ("Variação do EBIT frente ao ano-base", lambda j: f"{dref('ebit', j)}-{d0('ebit')}", "rs"),
                 ("Crédito de IBS/CBS sobre outras despesas", lambda j: f"-{aref('cred_d', j)}", "rs"),
                 ("Ganho no resultado das outras despesas e receitas",
-                 lambda j: "+".join(dref(k, j) for k in grupos) + "-(" + "+".join(_ref(D, Ld[k], 1) for k in grupos) + ")", "rs"),
+                 lambda j: ("+".join(dref(k, j) for k in grupos) + "-(" + "+".join(_ref(D, Ld[k], 1) for k in grupos) + ")") if grupos else "0",
+                 "rs"),
                 ("Crédito adicional líquido sobre despesas – caixa (IBS/CBS − PIS/COFINS de hoje)", lambda j: aref("adic", j), "rs"),
                 ("Débito de IBS/CBS sobre outras receitas", lambda j: aref("deb_o", j), "rs"),
                 ("Tributos sobre o consumo recolhidos pela empresa (ICMS, PIS/COFINS, CBS, IBS)", lambda j: aref("tot", j), "rs"),
@@ -894,7 +913,7 @@ def _aba_vinculo(wb, fmt, cl, cfg, a0, rv):
 
 
 def gerar(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = None, cliente: str = "") -> dict:
-    cfg = cfg or Configuracao(); pasta = Path(pasta); destino = Path(destino)
+    pasta = Path(pasta); cfg = cfg or Configuracao(projeto=pasta); destino = Path(destino)
     destino.parent.mkdir(parents=True, exist_ok=True)
     R = montar(pasta, cfg)
     cl, anos = R["cl"], R["anos"]
@@ -910,8 +929,8 @@ def gerar(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = Non
     _aba_parametros(wb, fmt, cfg, anos, a0, R["m1"])
     _aba_premissas(wb, fmt, cfg)
     if loc:
-        _aba_locacao(wb, fmt, cfg, R["calc"], anos, a0)
-    faixas = {"CD": _aba_calc_despesas(wb, fmt, R["calc"], a0), "CR": _aba_calc_receitas(wb, fmt, R["calc"], a0),
+        _aba_locacao(wb, fmt, cfg, R["calc"], anos, a0, cliente)
+    faixas = {"CD": _aba_calc_despesas(wb, fmt, R["calc"], a0, cfg.gerais_num("renovacao_imobilizado_ano", 0.1)), "CR": _aba_calc_receitas(wb, fmt, R["calc"], a0),
               "CO": _aba_calc_demais(wb, fmt, R["calc"], a0)}
     L_op = _aba_operacao(wb, fmt, R, anos, a0)
     L_dre = {c: _aba_dre(wb, fmt, R, c, anos, a0, L_op, faixas) for c in CENARIOS}
@@ -922,7 +941,7 @@ def gerar(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = Non
     n_ai = _aba_contas_identificar(wb, fmt, cl, a0)
     _aba_vinculo(wb, fmt, cl, cfg, a0, rv)
     wb.get_worksheet_by_name(ABA_DRE["A"]).activate()
-    wb.close()
+    fechar_xlsx(wb, destino)
     ro = {a: float(R["A"]["dre"].loc[R["A"]["dre"]["chave"] == "ebit", a].iloc[0]) for a in anos}
     return dict(destino=str(destino), **rv, a_identificar=n_ai, resultado_operacional=ro)
 

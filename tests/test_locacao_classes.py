@@ -1,4 +1,4 @@
-"""Aluguel de imóvel PJ por classe de locador (config/locacao_classes.csv – docs/prompt_ajuste_locacoes.md): uma conta de aluguel
+"""Aluguel de imóvel PJ por classe de locador (locacao_classes.csv da config do projeto – docs/prompt_ajuste_locacoes.md): uma conta de aluguel
 dividida pelas proporções, efeito de cada classe, soma das proporções = 1, regressão com usar_classes_locacao = 0 e o cenário legal
 (credito_pc_hoje_pr_integrou = 0)."""
 import pandas as pd
@@ -6,15 +6,20 @@ import pytest
 
 from simulador.despesas import classes_locacao
 from simulador.dre_consolidada import calculo_contas
-from test_tratamentos_lc214 import _cfg, _m1
+from test_tratamentos_lc214 import _cfg as _cfg_base, _m1
 
 ANOS = [2025, 2026, 2027, 2029, 2033]
 D = 1_000_000.0
-META = {"share_pr_integrou": "0,5", "renovacao_imobilizado_ano": "0,1"}        # premissa antiga (50%) – o padrão passou a 0 em 25/11/2026
+META = {"share_pr_integrou": "0,5", "renovacao_imobilizado_ano": "0,1"}        # premissa antiga (50%) – o padrão passou a 0
+
+
+def _cfg(tmp_path, gerais=None):
+    """Config com o projeto de exemplo (tests/fixtures/projeto_exemplo): classes de locador anonimizadas, usar_classes_locacao = 1."""
+    return _cfg_base(tmp_path, gerais, projeto=True)
 
 
 def _cl():
-    return pd.DataFrame([dict(conta="51120100001", descricao="ALUGUEL PJ", grupo_dre="Ocupação", tratamento="aluguel_imovel_pj",
+    return pd.DataFrame([dict(conta="95000000010", descricao="ALUGUEL PJ", grupo_dre="Ocupação", tratamento="aluguel_imovel_pj",
                               tipo="despesa", valor=-D)])
 
 

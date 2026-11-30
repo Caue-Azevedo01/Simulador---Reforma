@@ -14,7 +14,7 @@ Projeção (premissa): cada saldo acompanha o fluxo do próprio tributo no ano (
 """
 from __future__ import annotations
 
-import re
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +27,7 @@ CLASSES = [  # (lado, tributo, regex na descrição normalizada)
     ("Ativo", "ICMS a recuperar (inclui antecipação parcial e CIAP)", r"ICMS|CIAP"),
     ("Ativo", "PIS/COFINS a recuperar", r"\bPIS\b|COFINS"),
     ("Passivo", "ICMS a recolher (inclui ST e antecipação parcial)", r"ICMS|ANTECIPACAO PARCIAL"),
-    ("Passivo", "PIS/COFINS a recolher", r"^(PIS|COFINS)\b"),
+    ("Passivo", "PIS/COFINS a recolher", r"^(?:PIS|COFINS)\b"),
     ("Passivo", "ISS a recolher", r"\bISS\b"),
 ]
 FORA = r"RET\.|RETID|PARCELAMENTO|DEPOSITO|IRPJ|^CSLL|INSS|IRRF|FGTS|FUNRURAL|IPTU|SUBVENC"
@@ -41,7 +41,11 @@ def contas_ecd(pasta: Path | str) -> pd.DataFrame:
         arq = con.execute("SELECT arquivo FROM contabil_mensal LIMIT 1").fetchone() if banco.existe(con, "contabil_mensal") else None
     finally:
         con.close()
-    if not arq or not arq[0] or not Path(arq[0]).exists():
+    if not arq or not arq[0]:
+        return pd.DataFrame()
+    if not Path(arq[0]).exists():                 # o balancete foi importado de um caminho que não existe mais
+        warnings.warn(f"tributos no balanço: o balancete da ECD importado ({arq[0]}) não foi encontrado – importe-o de novo para "
+                      "ver a posição dos tributos a recuperar e a recolher", stacklevel=2)
         return pd.DataFrame()
     df = _ler_planilha(arq[0])
     col = {c: normaliza(c) for c in df.columns}
@@ -50,11 +54,14 @@ def contas_ecd(pasta: Path | str) -> pd.DataFrame:
     c_conta = next((c for c, u in col.items() if "CONTA" in u and not any(x in u for x in ("DESC", "NAT", "TIPO", "NIVEL"))), None)
     c_nat, c_tipo, c_sf, c_dc = pega("NATUREZA"), pega("TIPO"), pega("SALDO", "FINAL"), pega("D/C", "FINAL")
     if not all((c_per, c_conta, c_desc, c_nat, c_tipo, c_sf)):
+        warnings.warn("tributos no balanço: o balancete da ECD não tem as colunas de período, conta, descrição, natureza, tipo e saldo "
+                      "final", stacklevel=2)
         return pd.DataFrame()
+    from .leitura import numero
     b = pd.DataFrame({"periodo": pd.to_datetime(df[c_per], errors="coerce", dayfirst=True), "conta": df[c_conta].astype(str),
-                      "descricao": df[c_desc].astype(str).str.strip(), "natureza": df[c_nat].astype(str).str[:2],
+                      "descricao": df[c_desc].astype(str).str.strip(), "natureza": df[c_nat].astype(str).str.strip().str.replace(r"\.0$", "", regex=True).str.zfill(2).str[:2],
                       "tipo": df[c_tipo].astype(str).str.strip().str[:1].str.upper(),
-                      "saldo": pd.to_numeric(df[c_sf], errors="coerce").fillna(0.0),
+                      "saldo": numero(df[c_sf]),                        # texto no formato brasileiro (1.234,56) também
                       "dc": df[c_dc].astype(str).str.strip().str[:1].str.upper() if c_dc else "D"})
     b = b[b["natureza"].isin(["01", "02"]) & (b["tipo"] == "A") & b["periodo"].notna()]
     b = b[b["periodo"] == b["periodo"].max()]
@@ -89,11 +96,10 @@ def projetar(contas: pd.DataFrame, R: dict, cfg=None) -> pd.DataFrame:
     icms_ps, pc_ps, iss_ps = g("Passivo", CLASSES[2][1]), g("Passivo", CLASSES[3][1]), g("Passivo", CLASSES[4][1])
     linhas = []
     for c in ("A",):
-        fB = pd.Series(1.0, index=anos)
         ap = R[c]["apuracao"]
         icms_cred = m1["icms_credito"] * esc
-        icms_liq = m1["icms_debito"] * esc * fB - icms_cred
-        pc_liq = m1["pis_cofins_debito"] * esc * fB - m1["pis_cofins_credito"] * esc
+        icms_liq = m1["icms_debito"] * esc - icms_cred
+        pc_liq = m1["pis_cofins_debito"] * esc - m1["pis_cofins_credito"] * esc
         r = lambda s, base: (s / base if base else s * 0.0)
         out = {}
         # ICMS a recuperar: acompanha o crédito; saldo de 2032 vira crédito a compensar com IBS

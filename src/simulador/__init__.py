@@ -6,4 +6,4 @@ Fluxo em 3 passos:
     3. simulacao.processar_resultado(...)    – custo, margem atual, projeção 2025–2033, agregações e DRE
     + exportacao.exportar_tudo(...)          – CSVs
 """
-__version__ = "1.0.0"
+__version__ = "1.1.0"

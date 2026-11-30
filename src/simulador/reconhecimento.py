@@ -20,8 +20,8 @@ from pathlib import Path
 import pandas as pd
 
 from .config import Configuracao
-from .leitura import (LINHAS_AMOSTRA, _aliases_cabecalho, _pontua_linha, amostra_colunas, encoding_csv, mapear_detalhado, mes_unico_pelo_nome,
-                      normalizar_texto, periodo_pelo_nome, tipo_pelo_nome)
+from .leitura import (LINHAS_AMOSTRA, _aliases_cabecalho, _pontua_linha, amostra_colunas, aplicar_escolhas, campos_supridos, celula_texto,
+                      mapear_detalhado, mes_unico_pelo_nome, normalizar_texto, periodo_pelo_nome, tipo_pelo_nome, topo_csv)
 
 EXTENSOES = (".xlsx", ".xlsm", ".xls", ".csv", ".txt")
 LINHAS_CABECALHO = 40
@@ -48,12 +48,8 @@ def _amostras_cache(caminho: str, _tamanho: int, _mtime: int, linhas: int) -> di
     if ext == ".xls":
         abas = pd.read_excel(caminho, sheet_name=None, header=None, nrows=linhas, engine="calamine")
         return {a: df.values.tolist() for a, df in abas.items()}
-    enc = encoding_csv(caminho)
-    for sep in (";", ",", "\t", "|"):
-        df = pd.read_csv(caminho, sep=sep, header=None, dtype=str, encoding=enc, nrows=linhas, on_bad_lines="skip")
-        if df.shape[1] > 3:
-            break
-    return {"csv": df.values.tolist()}
+    _, _, linhas_csv = topo_csv(caminho, linhas)     # mesma leitura da importação (linha de título e linha em branco antes do cabeçalho)
+    return {"csv": linhas_csv}
 
 
 def _cabecalho(linhas: list[list], campos: dict) -> int:
@@ -62,25 +58,26 @@ def _cabecalho(linhas: list[list], campos: dict) -> int:
     return max(range(len(notas)), key=lambda i: (notas[i], -i)) if notas else 0
 
 
-def analisar_aba(linhas: list[list], campos: dict, mapa_fixo: dict | None = None, mes_nome: str = "") -> dict:
+def analisar_aba(linhas: list[list], campos: dict, mapa_fixo: dict | None = None, mes_nome: str = "", cfg: Configuracao | None = None) -> dict:
     """Colunas da aba para um tipo: cabeçalho, amostra, mapa, origem de cada coluna e obrigatórias faltando.
 
-    `mes_nome`: mês indicado no nome da aba/arquivo (AAAA-MM); supre a coluna de período quando ela não existe."""
+    `mes_nome`: mês indicado no nome da aba/arquivo (AAAA-MM); supre a coluna de período quando ela não existe.
+    `cfg`: parâmetros do projeto que suprem campos obrigatórios sem coluna (ex.: CST PIS/COFINS padrão das Entradas)."""
     i = _cabecalho(linhas, campos)
-    cab = [str(c).strip() if c is not None and str(c) != "nan" else "" for c in (linhas[i] if linhas else [])]
+    cab = [celula_texto(c) for c in (linhas[i] if linhas else [])]
     corpo = pd.DataFrame([list(ln) + [None] * (len(cab) - len(ln)) for ln in linhas[i + 1:]]) if len(linhas) > i + 1 else pd.DataFrame()
     amostra = amostra_colunas(cab, corpo) if not corpo.empty else {}
     mapa, _, origem = mapear_detalhado(cab, campos, amostra)
-    for campo, col in (mapa_fixo or {}).items():            # escolha do usuário prevalece
-        if col and col in cab and campo in campos:
-            for k in [k for k, v in mapa.items() if v == col]:
-                mapa.pop(k); origem.pop(k, None)
-            mapa[campo], origem[campo] = col, "usuário"
-        elif col == "" and campo in mapa:                   # usuário marcou "não usar"
+    fixo = {k: celula_texto(v) for k, v in (mapa_fixo or {}).items() if v}
+    mapa = aplicar_escolhas(mapa, fixo, campos, cab)      # escolha do usuário prevalece (a mesma coluna pode ir a dois campos escolhidos)
+    origem = {k: ("usuário" if fixo.get(k) == v else origem.get(k, "")) for k, v in mapa.items()}
+    for campo, col in (mapa_fixo or {}).items():
+        if col == "" and campo in mapa:                     # usuário marcou "não usar"
             mapa.pop(campo); origem.pop(campo, None)
     periodo_nome = mes_nome if "periodo" in campos and "periodo" not in mapa else ""
+    supridos = campos_supridos(campos, cfg)
     faltando = [c for c, spec in campos.items() if spec.get("obrigatorio") and c not in mapa and spec.get("alternativa") not in mapa
-                and not (c == "periodo" and periodo_nome)]
+                and not (c == "periodo" and periodo_nome) and c not in supridos]
     dados = sum(1 for x in linhas[i + 1:] if any(v not in (None, "") and str(v) != "nan" for v in x))
     return dict(linha_cabecalho=i, cabecalho=[c for c in cab if c], amostra={c: v[:5] for c, v in amostra.items()},
                 mapa=mapa, origem=origem, faltando=faltando, dados=dados, periodo_nome=periodo_nome)
@@ -91,7 +88,7 @@ def _sentido_cfop(analise: dict, linhas: list[list]) -> str:
     col = analise["mapa"].get("cfop")
     if not col:
         return ""
-    cab = [str(c).strip() if c is not None else "" for c in linhas[analise["linha_cabecalho"]]]
+    cab = [celula_texto(c) for c in linhas[analise["linha_cabecalho"]]]
     j = cab.index(col)
     dig = [re.sub(r"\D", "", str(ln[j]))[:1] for ln in linhas[analise["linha_cabecalho"] + 1:] if j < len(ln) and ln[j] not in (None, "")]
     ent, sai = sum(d in "123" for d in dig if d), sum(d in "567" for d in dig if d)
@@ -104,7 +101,8 @@ def reconhecer(caminho: str | Path, cfg: Configuracao | None = None) -> dict:
     vazio = dict(tipos=[], abas={}, provavel="", faltando=[])
     if caminho.suffix.lower() not in EXTENSOES:
         return dict(vazio, obs="Extensão não usada pelo simulador")
-    lay = (cfg or Configuracao()).layouts()
+    cfg = cfg or Configuracao()
+    lay = cfg.layouts()
     tipos = [t for t, v in lay.items() if isinstance(v, dict) and "campos" in v]
     try:
         amostras = _amostras(caminho)
@@ -118,7 +116,7 @@ def reconhecer(caminho: str | Path, cfg: Configuracao | None = None) -> dict:
             t = modelo.get(normalizar_texto(aba))
             if not t:
                 continue
-            an = analisar_aba(linhas, lay[t]["campos"])
+            an = analisar_aba(linhas, lay[t]["campos"], cfg=cfg)
             if an["faltando"]:
                 avisos.append(f"aba {aba}: faltam {', '.join(an['faltando'])}")
             elif an["dados"]:
@@ -129,7 +127,7 @@ def reconhecer(caminho: str | Path, cfg: Configuracao | None = None) -> dict:
     melhor, divergencia = None, ""   # (chave, tipo, aba, análise)
     for aba, linhas in amostras.items():
         mes_nome = mes_unico_pelo_nome(str(aba), caminho.name)
-        analises = {t: analisar_aba(linhas, lay[t]["campos"], mes_nome=mes_nome) for t in tipos}
+        analises = {t: analisar_aba(linhas, lay[t]["campos"], mes_nome=mes_nome, cfg=cfg) for t in tipos}
         movimento = any(analises[t]["mapa"].get("quantidade") and any(v in analises[t]["mapa"] for v in VALORES)
                         for t in ("entradas", "saidas") if t in analises)
         base = analises.get("entradas") or analises.get("saidas")
@@ -165,14 +163,15 @@ def reconhecer(caminho: str | Path, cfg: Configuracao | None = None) -> dict:
 
 def detalhar(caminho: str | Path, tipo: str, mapa_fixo: dict | None = None, cfg: Configuracao | None = None) -> dict:
     """Para a conferência: a aba de dados do tipo (a que tem mais colunas reconhecidas) e a análise das colunas."""
-    lay = (cfg or Configuracao()).layouts()
+    cfg = cfg or Configuracao()
+    lay = cfg.layouts()
     campos = lay[tipo]["campos"]
     amostras = _amostras(Path(caminho))
     modelo = normalizar_texto(lay[tipo]["aba_modelo"])
     opcoes = {a: l for a, l in amostras.items() if normalizar_texto(a) == modelo} or amostras
     res = None
     for aba, linhas in opcoes.items():
-        an = analisar_aba(linhas, campos, mapa_fixo, mes_nome=mes_unico_pelo_nome(str(aba), Path(caminho).name))
+        an = analisar_aba(linhas, campos, mapa_fixo, mes_nome=mes_unico_pelo_nome(str(aba), Path(caminho).name), cfg=cfg)
         chave = (not an["faltando"], len(an["mapa"]), an["dados"])
         if res is None or chave > res[0]:
             res = (chave, dict(an, aba=aba, abas=len(amostras), periodo_arquivo=periodo_pelo_nome(Path(caminho).name)))
@@ -183,7 +182,7 @@ def detalhar(caminho: str | Path, tipo: str, mapa_fixo: dict | None = None, cfg:
 VALOR_POR_TIPO = {"saidas": ("vl_item",), "entradas": ("vl_contabil", "vl_liquido")}
 
 
-def meses_documento(caminho: str | Path, tipo: str, mapa_fixo: dict | None = None) -> pd.DataFrame:
+def meses_documento(caminho: str | Path, tipo: str, mapa_fixo: dict | None = None, cfg: Configuracao | None = None) -> pd.DataFrame:
     """Linhas e valor por mês (AAAA-MM) de um documento, lendo o arquivo inteiro com as colunas conferidas.
 
     Saídas: valor do item (receita bruta). Entradas: valor contábil (ou valor líquido). Mês vazio = sem data.
@@ -191,11 +190,13 @@ def meses_documento(caminho: str | Path, tipo: str, mapa_fixo: dict | None = Non
     from .importacao import periodo
     from .leitura import ler_planilha, numero
     st = Path(caminho).stat()
-    chave = (str(caminho), st.st_size, int(st.st_mtime), tipo, tuple(sorted((mapa_fixo or {}).items())))
+    chave = (str(caminho), st.st_size, int(st.st_mtime), tipo, tuple(sorted((mapa_fixo or {}).items())),
+             str(cfg.projeto) if cfg is not None else "")
     if chave in _CACHE_MESES:
         return _CACHE_MESES[chave]
     partes = []
-    for r in ler_planilha(caminho, tipo, None, mapa_fixo):
+    rms = str((cfg or Configuracao()).gerais().get("data_7_digitos_rms", "0")).strip() == "1"
+    for r in ler_planilha(caminho, tipo, None, mapa_fixo, cfg):
         d = r.dados
         if tipo == "saidas" and "cfop" in d:   # relatório fiscal misto: nas Saídas só contam CFOP 5/6/7xxx (como na importação)
             dig = d["cfop"].astype(str).str.strip().str[:1]
@@ -204,7 +205,7 @@ def meses_documento(caminho: str | Path, tipo: str, mapa_fixo: dict | None = Non
             continue
         if "periodo" in d:
             unicos = pd.unique(d["periodo"].astype(object))
-            mapa = dict(zip(unicos, periodo(pd.Series(unicos, dtype=object))))   # normaliza só os valores distintos
+            mapa = dict(zip(unicos, periodo(pd.Series(unicos, dtype=object), data_7_digitos=rms)))   # normaliza só os valores distintos
             per = d["periodo"].astype(object).map(mapa).fillna("")
         else:
             per = pd.Series("", index=d.index)

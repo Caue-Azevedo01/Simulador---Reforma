@@ -28,7 +28,7 @@ from . import banco, documentos
 from .beneficios import SITUACOES_OK, processar_beneficios
 from .config import Configuracao
 from .exportacao import exportar_tudo
-from .importacao import TIPOS, completar_uf, conferir_base, corrigir_quantidade_repetida, importar
+from .importacao import TIPOS, completar_uf, conferir_base, corrige_unidade, corrigir_quantidade_repetida, importar
 from .relatorio import gerar_excel
 from .simulacao import atualizar_itens, processar_resultado
 
@@ -151,7 +151,7 @@ def _processos_do_projeto(pasta: Path) -> list[dict]:
 def processamento_em_andamento(pasta: Path) -> dict | None:
     """Outro processamento deste projeto ainda rodando (pela trava ou pela linha de comando), ou None."""
     try:
-        t = json.loads((pasta / TRAVA).read_text(encoding="utf-8"))
+        t = json.loads((pasta / TRAVA).read_text(encoding="utf-8-sig"))
         if t.get("pid") != os.getpid() and processo_vivo(int(t.get("pid") or 0)):
             return t
     except (OSError, ValueError):
@@ -186,6 +186,15 @@ def _gb(v: float) -> str:
     return f"{max(v, 0) / 1e9:,.1f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+def _apaga_banco(caminho: Path) -> None:
+    """Apaga um banco temporário e os arquivos -wal/-shm dele (o que estiver preso fica para a limpeza seguinte)."""
+    for f in (caminho, Path(str(caminho) + "-wal"), Path(str(caminho) + "-shm")):
+        try:
+            f.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _limpa_temporarios(pasta: Path) -> None:
     """Apaga bancos temporários de processamentos anteriores; o que estiver preso fica para a próxima vez."""
     for f in [*pasta.glob("simulador.novo*.db*"), *pasta.glob("triagem.novo*.db*")]:
@@ -210,7 +219,7 @@ def _com_trava(pasta: Path, tarefa) -> int:
         return tarefa()
     finally:
         try:
-            t = json.loads((pasta / TRAVA).read_text(encoding="utf-8"))
+            t = json.loads((pasta / TRAVA).read_text(encoding="utf-8-sig"))
             if t.get("pid") == os.getpid():
                 (pasta / TRAVA).unlink(missing_ok=True)
         except (OSError, ValueError):
@@ -273,7 +282,7 @@ def _triagem(pasta: Path, periodos: list[str] | None = None) -> int:
     if isinstance(v, int):
         return v
     proj, uso = v
-    cfg = Configuracao()
+    cfg = Configuracao(projeto=pasta)
     passo(5, "Lendo os itens vendidos do banco do projeto…")
     _limpa_temporarios(pasta)
     novo = pasta / f"triagem.novo.{os.getpid()}.db"
@@ -287,12 +296,17 @@ def _triagem(pasta: Path, periodos: list[str] | None = None) -> int:
     politica = proj.get("politica") or cfg.gerais().get("politica_cclasstrib", "sistema")
     passo(30, f"Avaliando o enquadramento dos benefícios (política: {politica})…")
     ben = processar_beneficios(con, cfg, politica)
+    for a in ben.attrs.get("avisos", []):
+        print(f"   ATENÇÃO: {a}")
     pend = int((~ben["situacao"].isin(SITUACOES_OK)).sum())
     fat_pend = float(ben.loc[~ben["situacao"].isin(SITUACOES_OK), "faturamento"].sum())
     con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     con.close()
     for sufixo in ("-wal", "-shm"):
-        Path(str(novo) + sufixo).unlink(missing_ok=True)
+        try:
+            Path(str(novo) + sufixo).unlink(missing_ok=True)
+        except OSError:
+            pass
     novo.replace(pasta / TRIAGEM_DB)
     res = dict(gerado_em=datetime.now().isoformat(timespec="seconds"), politica=politica, periodos_selecionados=periodos or [],
                segundos=round(time.time() - t0, 1), pendentes=pend, faturamento_pendente=fat_pend, beneficios=beneficios_painel(ben))
@@ -316,9 +330,9 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
         return v
     proj, uso = v
     dados = documentos.caminho_dados(pasta)
-    cfg = Configuracao()
+    cfg = Configuracao(projeto=pasta)
     passo(3, "Verificando a versão anterior e o espaço em disco…")
-    # 1) há versão anterior? 2) dá para gerar a nova (espaço livre + o que a anterior ocupa)? 3) apaga a anterior; 4) gera a nova
+    # 1) há versão anterior? 2) dá para gerar a nova? 3) só se faltar espaço, apaga a anterior antes; 4) gera a nova (troca no fim)
     _limpa_temporarios(pasta)
     anterior = [f for f in (pasta / "simulador.db", pasta / "simulador.db-wal", pasta / "simulador.db-shm", pasta / "resumo.json") if f.exists()]
     tam_ant = sum(f.stat().st_size for f in anterior)
@@ -328,21 +342,30 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
               f"necessários cerca de {_gb(precisa)} GB, já contando a versão anterior). Libere espaço (projetos e cópias antigas, Lixeira, "
               "pasta Temp) e processe de novo. Nada foi apagado.")
         return 5
-    if anterior:
+    if anterior and livre < precisa:          # sem espaço para as duas versões ao mesmo tempo: a anterior sai antes
         quando = datetime.fromtimestamp(anterior[0].stat().st_mtime).strftime("%d/%m/%Y %H:%M")
-        print(f"   Versão anterior encontrada (processada em {quando}, {_gb(tam_ant)} GB): apagada antes de gerar a nova.")
+        print(f"   Versão anterior encontrada (processada em {quando}, {_gb(tam_ant)} GB): apagada antes de gerar a nova, por falta de espaço "
+              f"para as duas (livres: {_gb(livre)} GB).")
         for f in anterior:
             try:
                 f.unlink()
             except OSError:
                 print(f"   aviso: {f.name} está em uso – a versão nova substitui no fim.")
+    elif anterior:
+        print("   Versão anterior mantida até a nova ficar pronta (substituída só no fim, com sucesso).")
     passo(4, "Preparando os dados do banco do projeto…")
     con_dados = documentos.conectar(pasta)
-    if cfg.gerais_num("ratear_quantidade_repetida", 1):
-        n_rat = corrigir_quantidade_repetida(con_dados)
+    ratear = bool(cfg.gerais_num("ratear_quantidade_repetida", 0))
+    unidade = corrige_unidade(cfg)
+    ja_corrigido = any(r[1] == "quantidade_original" for r in con_dados.execute("PRAGMA table_info(saidas)"))
+    if ratear or unidade or ja_corrigido:     # desligados: volta a quantidade original de uma correção anterior
+        n_rat = corrigir_quantidade_repetida(con_dados, ratear=ratear, unidade=unidade)
         if n_rat:
-            print(f"   {n_rat:,} linhas de Saídas com quantidade corrigida (total repetido em cada CFOP, rateado pela receita; ou "
-                  "quantidade em outra unidade, refeita pelo preço típico do item no mês) – original em quantidade_original".replace(",", "."))
+            print(f"   {n_rat:,} linhas de Saídas com quantidade corrigida (".replace(",", ".")
+                  + "; ".join(t for t, on in (("total repetido em cada CFOP, rateado pela receita – ratear_quantidade_repetida", ratear),
+                                               ("quantidade em outra unidade, refeita pelo preço típico do item no mês – corrigir_unidade_quantidade",
+                                                unidade)) if on)
+                  + ") – original em quantidade_original")
     n_uf = completar_uf(con_dados, cfg.gerais().get("uf_padrao", ""))
     sem_uf = con_dados.execute("SELECT loja, SUM(receita_bruta) FROM saidas WHERE COALESCE(uf, '') = '' GROUP BY loja ORDER BY 2 DESC").fetchall()
     con_dados.close()
@@ -363,6 +386,7 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
     print(f"   {len(uso)} documento(s) em uso · {n_vendas:,} linhas de venda".replace(",", ".")
           + (f" nos meses {', '.join(periodos)}" if periodos else " (todos os meses)"))
     if not n_vendas:
+        con.close(); _apaga_banco(novo)
         print("ERRO: nenhuma venda nos meses escolhidos.")
         return 3
     avisos_base = conferir_base(con)
@@ -372,16 +396,19 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
     passo(40, f"Processando benefícios (política: {politica})…")
     ben = processar_beneficios(con, cfg, politica)
     print(f"   {len(ben):,} itens analisados".replace(",", "."))
+    for a in ben.attrs.get("avisos", []):
+        print(f"   ATENÇÃO: {a}")
     passo(50, "Calculando custo médio e projetando 2025–2033…")
     try:
         info = processar_resultado(con, cfg, progresso=lambda p, m: passo(50 + 45 * p, m))
     except RuntimeError as e:
+        con.close(); _apaga_banco(novo)
         print(f"ERRO: {e}")
         return 4
     except sqlite3.OperationalError as e:
+        con.close(); _apaga_banco(novo)
         if "full" not in str(e).lower():
             raise
-        con.close()
         _limpa_temporarios(pasta)
         print(f"ERRO: DISCO CHEIO – o disco do projeto ficou sem espaço durante o processamento (agora livres: "
               f"{_gb(shutil.disk_usage(pasta).free)} GB). Libere espaço (projetos e cópias antigas, Lixeira, pasta Temp) e processe de novo.")
@@ -396,18 +423,28 @@ def _processar(pasta: Path, periodos: list[str] | None = None) -> int:
     con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     con.close()
     atual = pasta / "simulador.db"
-    for sufixo in ("-wal", "-shm"):
-        Path(str(atual) + sufixo).unlink(missing_ok=True)
     for tentativa in range(10):               # troca atômica do banco (o banco atual pode estar sendo lido numa exportação)
         try:
+            for sufixo in ("-wal", "-shm"):   # WAL/SHM do banco anterior (preso enquanto alguém lê o resultado: tenta de novo)
+                Path(str(atual) + sufixo).unlink(missing_ok=True)
             novo.replace(atual)
             break
         except PermissionError:
             if tentativa == 9:
-                raise
+                guardado = pasta / "simulador.gerado.db"
+                try:
+                    novo.replace(guardado)
+                except OSError:
+                    guardado = novo
+                print(f"ERRO: arquivo em uso – o resultado anterior (simulador.db) está aberto em outro programa; o resultado novo ficou em "
+                      f"{guardado.name}. Feche o Excel/exportação que usa o projeto e processe de novo.")
+                return 5
             time.sleep(1)
     for sufixo in ("-wal", "-shm"):
-        Path(str(novo) + sufixo).unlink(missing_ok=True)
+        try:
+            Path(str(novo) + sufixo).unlink(missing_ok=True)
+        except OSError:
+            pass
     tmp = pasta / "resumo.json.tmp"
     tmp.write_text(json.dumps(resumo, ensure_ascii=False), encoding="utf-8")
     tmp.replace(pasta / "resumo.json")
@@ -432,8 +469,8 @@ def _revisar(pasta: Path) -> int:
     if not (pasta / "simulador.db").exists() or not (pasta / "resumo.json").exists():
         print("ERRO: o projeto ainda não foi processado – clique em Processar (as revisões já salvas serão aplicadas).")
         return 2
-    resumo = json.loads((pasta / "resumo.json").read_text(encoding="utf-8"))
-    cfg = Configuracao()
+    resumo = json.loads((pasta / "resumo.json").read_text(encoding="utf-8-sig"))
+    cfg = Configuracao(projeto=pasta)
     con = abrir_resultado(pasta)
     try:
         passo(5, "Reaplicando o enquadramento dos itens…")
@@ -516,25 +553,27 @@ def exportar(pasta: Path, destino: Path, csv: bool = False, pptx: bool = False, 
     if not db.exists():
         print("ERRO: o projeto ainda não foi processado.")
         return 2
-    proj = json.loads((pasta / "projeto.json").read_text(encoding="utf-8"))
-    resumo = json.loads((pasta / "resumo.json").read_text(encoding="utf-8")) if (pasta / "resumo.json").exists() else {}
-    con = abrir_resultado(pasta); cfg = Configuracao()
-    passo(10, "Montando o Excel…")
-    gerar_excel(con, destino, cfg, cliente=proj.get("nome", ""), politica=resumo.get("politica", ""))
-    print(f"   {destino}")
-    if pptx:
-        from .apresentacao import gerar_pptx
-        for mod in (["resumido", "completo"] if modelo == "ambos" else [modelo]):
-            passo(50 if mod == "resumido" else 60, f"Montando a apresentação {mod} (PowerPoint)…")
-            apr = destino.with_suffix(".pptx") if mod == "resumido" else destino.with_name(destino.stem + " (completa).pptx")
-            gerar_pptx(con, apr, cfg, cliente=proj.get("nome", ""), politica=resumo.get("politica", ""), modelo=mod)
-            print(f"   {apr}")
-    if csv:
-        passo(70, "Gravando os CSVs…")
-        pasta_csv = destino.with_name(destino.stem + " (CSV)")
-        for f in exportar_tudo(con, pasta_csv, cfg):
-            print(f"   {f}")
-    con.close()
+    proj = json.loads((pasta / "projeto.json").read_text(encoding="utf-8-sig"))
+    resumo = json.loads((pasta / "resumo.json").read_text(encoding="utf-8-sig")) if (pasta / "resumo.json").exists() else {}
+    con = abrir_resultado(pasta); cfg = Configuracao(projeto=pasta)
+    try:
+        passo(10, "Montando o Excel…")
+        gerar_excel(con, destino, cfg, cliente=proj.get("nome", ""), politica=resumo.get("politica", ""))
+        print(f"   {destino}")
+        if pptx:
+            from .apresentacao import gerar_pptx
+            for mod in (["resumido", "completo"] if modelo == "ambos" else [modelo]):
+                passo(50 if mod == "resumido" else 60, f"Montando a apresentação {mod} (PowerPoint)…")
+                apr = destino.with_suffix(".pptx") if mod == "resumido" else destino.with_name(destino.stem + " (completa).pptx")
+                gerar_pptx(con, apr, cfg, cliente=proj.get("nome", ""), politica=resumo.get("politica", ""), modelo=mod)
+                print(f"   {apr}")
+        if csv:
+            passo(70, "Gravando os CSVs…")
+            pasta_csv = destino.with_name(destino.stem + " (CSV)")
+            for f in exportar_tudo(con, pasta_csv, cfg):
+                print(f"   {f}")
+    finally:
+        con.close()
     passo(100, "Exportação concluída")
     return 0
 
@@ -545,11 +584,11 @@ def pendencias(pasta: Path, destino: Path) -> int:
         print("ERRO: o projeto ainda não foi processado (o custo e a ligação com a árvore são feitos no processamento).")
         return 2
     from .pendencias import gerar_pendencias
-    proj = json.loads((pasta / "projeto.json").read_text(encoding="utf-8"))
+    proj = json.loads((pasta / "projeto.json").read_text(encoding="utf-8-sig"))
     con = abrir_resultado(pasta)
     try:
         passo(20, "Levantando itens sem classificação e sem custo…")
-        r = gerar_pendencias(con, destino, Configuracao(), proj.get("nome", ""))
+        r = gerar_pendencias(con, destino, Configuracao(projeto=pasta), proj.get("nome", ""))
     finally:
         con.close()
     if r["sem_classificacao"] is not None:
@@ -566,10 +605,10 @@ def resultado_completo(pasta: Path, destino: Path) -> int:
         print("ERRO: processe o projeto antes (o módulo 2 usa o resultado das vendas e compras do módulo 1).")
         return 2
     from .resultado_completo import gerar
-    proj = json.loads((pasta / "projeto.json").read_text(encoding="utf-8"))
+    proj = json.loads((pasta / "projeto.json").read_text(encoding="utf-8-sig"))
     passo(20, "Vinculando as contas da ECD e calculando o resultado completo…")
     try:
-        r = gerar(pasta, destino, Configuracao(), proj.get("nome", ""))
+        r = gerar(pasta, destino, Configuracao(projeto=pasta), proj.get("nome", ""))
     except ValueError as ex:
         print(f"ERRO: {ex}")
         return 3
@@ -593,6 +632,8 @@ def efd(pasta: Path, fontes: list[str]) -> int:
     except ValueError as e:
         print(f"ERRO: {e}")
         return 3
+    for a in r.get("avisos", []):
+        print(f"   ATENÇÃO: {a}")
     passo(100, f"EFD-Contribuições: {len(r['meses'])} mês(es), base de crédito R$ {r['base']:,.2f}, crédito de PIS/COFINS R$ {r['credito']:,.2f}"
           .replace(",", "X").replace(".", ",").replace("X", "."))
     return 0
@@ -640,6 +681,15 @@ def main() -> None:
     except PermissionError as ex:
         print(f"ERRO: arquivo em uso por outro programa (Excel ou outro processamento) – feche-o e tente de novo ({ex.filename})")
         rc = 5
+    except Exception as ex:  # noqa: BLE001 – o painel lê a linha "ERRO:" e o código de saída
+        if type(ex).__name__ == "FileCreateError":            # xlsxwriter: o Excel de destino está aberto
+            print(f"ERRO: arquivo em uso por outro programa (Excel aberto?) – feche-o e tente de novo ({ex})")
+            rc = 5
+        else:
+            import traceback
+            traceback.print_exc()
+            print(f"ERRO: {type(ex).__name__}: {ex}")
+            rc = 1
     sys.exit(rc)
 
 

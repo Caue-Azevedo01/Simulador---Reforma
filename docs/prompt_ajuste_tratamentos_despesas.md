@@ -5,8 +5,8 @@ Você vai ajustar o módulo 2 (despesas e outras receitas da ECD) do Simulador d
 > **Status (19/11/2026): implementado.** Itens A a F aplicados, com uma chave para ligar e desligar cada ajuste em `config\parametros_gerais.csv` e testes em `tests\test_tratamentos_lc214.py`. O resumo está em "Implementação" no fim deste arquivo. Use este prompt como referência para revisar ou estender o trabalho.
 
 ## Onde está
-- Sistema: `C:\Users\BMSSP-0155\Desktop\Simulador Reforma Tributaria` (git local).
-- Projeto de referência: Cliente, `Projetos do painel\20261029-152116`.
+- Sistema: a pasta do simulador (git local).
+- Projeto de referência: um projeto real em `Projetos do painel\<id>` (fora do Git).
 - **Fonte da verdade:** `docs\tratamentos_despesas_LC214.xlsx`. Leia as abas na ordem abaixo:
   1. **Temas:** 118 temas, cada um com regime, chave de alíquota, alíquota efetiva 2027/2033, crédito, fração creditável, base legal, tratamento atual, ajuste sugerido e status da norma.
   2. **Parâmetros:** cronograma CBS/IBS e chaves de alíquota.
@@ -27,10 +27,10 @@ Você vai ajustar o módulo 2 (despesas e outras receitas da ECD) do Simulador d
 2. Toda mudança fica parametrizada em `config\` (sem número fixo no código) e documentada em `docs\03_premissas_e_formulas.md`, com a base legal.
 3. Os itens com status **"A confirmar"** na aba Temas entram com a premissa da planilha e um parâmetro que permita desligá-los. Registre-os na aba de premissas a confirmar do Excel de saída.
 4. **Teste de regressão obrigatório:**
-   - com os novos parâmetros desligados, o **EBIT** do módulo 2 do Cliente não pode mudar;
+   - com os novos parâmetros desligados, o **EBIT** do módulo 2 do projeto de referência não pode mudar;
    - com eles ligados, 2025 tem que ficar idêntico no resultado e só mudam 2027–2033. A exceção é a apuração estimada de 2025: o crédito de PIS/COFINS de hoje sem o ICMS na base (Tema 69) muda o tributo recolhido do ano-base;
    - rode `PYTHONPATH=src python -X utf8 -W ignore -m pytest -q tests` e acrescente testes para cada mecânica nova.
-5. **Revisões manuais:** as contas em `despesas_revisao` (106 no Cliente) prevalecem sobre as regras. Um tratamento novo (`midia_imune`, `refeicao_restaurante`, `hospedagem`, `brinde`, `doacao`, `tarifa_bancaria`…) não chega a uma conta revisada. Liste as revisões que conflitam com os tratamentos novos e atualize-as com `despesas.salvar_revisao`, guardando uma cópia antes. Contas em par (561… e 562…, lançamento e estorno) têm de ter o mesmo tratamento.
+5. **Revisões manuais:** as contas em `despesas_revisao` prevalecem sobre as regras. Um tratamento novo (`midia_imune`, `refeicao_restaurante`, `hospedagem`, `brinde`, `doacao`, `tarifa_bancaria`…) não chega a uma conta revisada. Liste as revisões que conflitam com os tratamentos novos e atualize-as com `despesas.salvar_revisao`, guardando uma cópia antes. Contas em par (561… e 562…, lançamento e estorno) têm de ter o mesmo tratamento.
 6. Não reprocesse o módulo 1 (estas mudanças são só do módulo 2). Para conferir, use `resultado_completo.montar(...)` em memória.
 7. O Excel do módulo 2 (`resultado_completo.py`) usa fórmulas vivas. Toda mecânica nova precisa de fórmula equivalente lá, e a conferência Python × Excel tem que continuar dando zero de diferença.
 
@@ -93,7 +93,7 @@ Você vai ajustar o módulo 2 (despesas e outras receitas da ECD) do Simulador d
 
 ## Critérios de aceite
 - Todos os testes passam, mais um teste por mecânica nova (alíquota específica, ad rem, imune, vedação, brinde, doação, estorno de perdas, saúde condicionada, `fracao_simples`).
-- Regressão: com os parâmetros novos desligados, o **EBIT** do módulo 2 do Cliente é idêntico ao atual em todos os anos.
+- Regressão: com os parâmetros novos desligados, o **EBIT** do módulo 2 do projeto de referência é idêntico ao atual em todos os anos.
 - O Excel do módulo 2 continua batendo com o Python (diferença zero).
 - `docs\03_premissas_e_formulas.md` atualizado, com uma tabela por tratamento: alíquota, crédito e base legal.
 - Relatório final com o efeito de cada ajuste no **EBIT** e no tributo a recolher em 2027 e 2033, separando resultado de apuração.
@@ -102,20 +102,5 @@ Você vai ajustar o módulo 2 (despesas e outras receitas da ECD) do Simulador d
 
 - **Chaves** (`config\parametros_gerais.csv`, 1 = ligado): `servicos_financeiros_aliquota`, `combustivel_ad_rem`, `ibs_combustivel_fator`, `tema69_pis_cofins_sem_icms`, `imunidade_midia`, `reducao_restaurante_hotelaria`, `reducao_profissional`, `tarifa_bancaria_separada`, `frete_venda_credito_hoje`, `brinde_debito`, `estorno_credito_doacoes`, `verbas_por_natureza`, `estorno_credito_perdas`, `estorno_icms_perdas_hoje`, `convencao_saude`, `parcela_empresa_saude`, `convencao_educacao` e `fracao_simples_ativa`.
 - **Tratamentos** (`config\despesas_tratamentos.csv`): colunas `icms_na_base_pc`, `fracao_simples`, `condicao_credito`, `estorno_mix`, `estorno_icms_hoje`, `liga` e `alternativo`. Tratamentos novos: `beneficio_alimentacao_va`, `beneficio_refeicao_coletiva`, `beneficio_bolsa`, `refeicao_restaurante`, `hospedagem`, `brinde`, `combustivel_gasolina`, `combustivel_etanol`, `servico_profissional`, `midia_imune`, `frete_venda`, `tarifa_bancaria`, `doacao`, `verba_desconto` e `verba_ressarcimento`.
-- **Excel:** aba "Parâmetros" com o creditável efetivo e o PIS/COFINS efetivo em fórmula, o mix de crédito por ano, os combustíveis e as alíquotas específicas. Aba nova "Premissas a confirmar". Colunas de estorno nas abas de cálculo, linhas de estorno na "Operação" e na "Apuração IBS-CBS". Conferência: 84.880 fórmulas, nenhuma diferença.
-- **Cliente:** 18 revisões manuais atualizadas (backup em `Projetos do painel\20261029-152116\despesas_revisao_backup_19_11.csv`). Efeito de cada ajuste no EBIT e no tributo a recolher (R$ milhões):
-
-  | Ajuste | EBIT 2027 | Recolher 2027 | EBIT 2033 | Recolher 2033 |
-  |---|---|---|---|---|
-  | Reclassificação das revisões | −0,25 | +0,14 | −0,65 | +0,37 |
-  | Serviços financeiros (art. 233) | 0 | +0,27 | 0 | +10,06 |
-  | Combustíveis ad rem | 0 | +0,55 | 0 | +0,56 |
-  | Tema 69 | −1,02 | −0,09 | −0,82 | −0,24 |
-  | Mídia imune (a confirmar) | −0,02 | +1,08 | −0,53 | +2,78 |
-  | Restaurante e hotelaria | +0,11 | 0 | +0,26 | 0 |
-  | Profissões intelectuais | 0 | +0,10 | 0 | +0,25 |
-  | Estorno nas doações | −0,02 | +0,02 | −0,07 | +0,07 |
-  | Estorno nas perdas de estoque | −2,54 | +2,54 | −2,00 | +2,00 |
-  | **Total** | **−3,75** | **+4,62** | **−3,80** | **+15,84** |
-
-  A soma das linhas difere do total em até 0,02 por interação entre os ajustes. EBIT passa de 228,83 para 225,08 em 2027 e de 831,38 para 827,57 em 2033; 2025 fica igual (260,34). As verbas de fornecedor continuam "a identificar", sem efeito, até o cliente informar a natureza.
+- **Excel:** aba "Parâmetros" com o creditável efetivo e o PIS/COFINS efetivo em fórmula, o mix de crédito por ano, os combustíveis e as alíquotas específicas. Aba nova "Premissas a confirmar". Colunas de estorno nas abas de cálculo, linhas de estorno na "Operação" e na "Apuração IBS-CBS". Conferência Python × Excel sem nenhuma diferença.
+- **Projeto de referência:** as revisões manuais que conflitavam com os tratamentos novos foram atualizadas (com cópia de segurança na pasta do projeto). O efeito de cada ajuste no EBIT e no tributo a recolher foi medido e fica só nas notas locais do projeto (fora do Git); 2025 ficou igual. As verbas de fornecedor continuam "a identificar", sem efeito, até o cliente informar a natureza.

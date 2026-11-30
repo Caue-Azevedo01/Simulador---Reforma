@@ -35,10 +35,10 @@ def _medias(e: pd.DataFrame, chave: list[str]) -> pd.DataFrame:
 
 
 def premissas_entradas(e: pd.DataFrame, uf_loja: dict[str, str], aliq_uf: dict[str, float], st_credita: bool = False,
-                       proprio_st_credita: bool = True) -> pd.DataFrame:
-    """Crédito de ICMS e custo líquido da compra, pelas premissas do estudo Cliente (docs/03, item 5).
+                       proprio_st_credita: bool = True, uf_padrao: str = "") -> pd.DataFrame:
+    """Crédito de ICMS e custo líquido da compra, pelas premissas de custo (docs/03, item 5).
 
-    - Crédito de ICMS = ICMS próprio. O ICMS-ST retido fica no custo (premissa do estudo, abr–nov/2025); com o parâmetro
+    - Crédito de ICMS = ICMS próprio. O ICMS-ST retido fica no custo (premissa padrão); com o parâmetro
       `icms_st_retido_credita` = 1 ele também vira crédito.
     - Compra com ST (CST ICMS final 60) estadual, ou sem ICMS destacado: ICMS próprio calculado
         * com alíquota do item:  alíquota × (valor contábil − ST retido − IPI);
@@ -47,14 +47,16 @@ def premissas_entradas(e: pd.DataFrame, uf_loja: dict[str, str], aliq_uf: dict[s
       Sem Valor Contábil, vale o Valor Líquido informado.
     - `icms_proprio_st_credita` = 0 (proprio_st_credita=False): na compra com ST o ICMS próprio NÃO é calculado nem creditado –
       o custo fica com o valor contábil inteiro (menos IPI e PIS/COFINS), como no CMV do relatório de lucro do cliente.
-    ICMS antecipado não é deduzido do custo nem creditado (premissa do estudo).
+    - A alíquota interna é a da UF da LOJA (uf_loja; sem ela, `uf_padrao`). Loja sem UF conhecida: sem alíquota interna (linha
+      marcada em st_sem_aliquota) – a UF da nota é a do fornecedor e não serve para a alíquota interna da loja.
+    ICMS antecipado não é deduzido do custo nem creditado (premissa padrão).
     """
     e = e.copy()
     for c in ("vl_contabil", "aliq_icms", "icms_st", "icms", "ipi", "pis_cofins"):
         e[c] = pd.to_numeric(e[c], errors="coerce")
     ret = e["icms_st"].fillna(0.0)
     uf = e["loja"].map(uf_loja).fillna("")                       # UF da LOJA (a de e["uf"] é a do fornecedor)
-    uf = uf.where(uf != "", e["uf"].fillna(""))
+    uf = uf.where(uf != "", (uf_padrao or "").strip().upper())
     a_uf = uf.map(aliq_uf)
     aliq = e["aliq_icms"].fillna(0.0)
     aliq = aliq.where(aliq <= 1, aliq / 100)                      # aceita 20,5 ou 0,205
@@ -153,10 +155,13 @@ def calcular_custos(con, cfg: Configuracao) -> pd.DataFrame:
         lojas = [r[0] for r in con.execute("SELECT DISTINCT loja FROM entradas")]
         uf_loja = {**{l: uf_padrao for l in lojas}, **uf_loja}
     janela = int(cfg.gerais_num("custo_janela_meses", 0))
-    sem_cred = set(cfg.cst_pis_cofins().query("gera_credito == 0")["cst"].map(lambda x: str(int(x))))
+    # CST de PIS/COFINS com 2 dígitos dos dois lados ('4' de bancos antigos e '04' casam)
+    cst2 = lambda x: str(int(x)).zfill(2) if str(x).strip().isdigit() else str(x).strip()
+    sem_cred = set(cfg.cst_pis_cofins().query("gera_credito == 0")["cst"].map(cst2))
+    sem_aliquota = [0, 0.0]                      # compras com ST sem alíquota interna (loja sem UF): linhas, valor contábil
 
-    # produção interna: famílias (peça comprada -> cortes vendidos) pela descrição de cada item NO PERÍODO – nos arquivos sem
-    # dígito verificador o mesmo código pode ser outro produto (ex.: 57487 = ketchup em jan–mar, carne paleta em abr–dez)
+    # produção interna: famílias (peça comprada -> cortes vendidos) pela descrição de cada item NO PERÍODO – quando o ERP reaproveita
+    # códigos, o mesmo código pode ser outro produto em outro período
     prod = None
     fam = cfg.producao_interna() if hasattr(cfg, "producao_interna") else pd.DataFrame()
     if int(cfg.gerais_num("producao_interna", 0)) and len(fam):
@@ -180,11 +185,13 @@ def calcular_custos(con, cfg: Configuracao) -> pd.DataFrame:
                            f"uf, vl_contabil, cst_icms, aliq_icms, icms_st FROM entradas WHERE cfop IN ({lista})")
         e["item"] = e["item"].astype(str)
         e = premissas_entradas(e, uf_loja, cfg.aliquota_icms_uf(), bool(cfg.gerais_num("icms_st_retido_credita", 0)),
-                                bool(cfg.gerais_num("icms_proprio_st_credita", 1)))
+                                bool(cfg.gerais_num("icms_proprio_st_credita", 1)), uf_padrao)
+        sa = e["st_sem_aliquota"].fillna(False).astype(bool)
+        sem_aliquota[0] += int(sa.sum()); sem_aliquota[1] += float(e.loc[sa, "vl_contabil"].fillna(0).sum())
         e = e[e["cfop"].isin(cfops) & (e["vl_liquido"] > 0) & (e["quantidade"] > 0)]
         e = pd.DataFrame({"loja": e["loja"], "item": e["item"], "periodo": e["periodo"], "quantidade": e["quantidade"],
                           "vl_liquido": e["vl_liquido"], "icms": e["icms"], "ipi": e["ipi"], "pis_cofins": e["pis_cofins"],
-                          "pc_sem_credito": np.where(e["cst_cofins"].isin(sem_cred), e["pis_cofins"], 0.0)})
+                          "pc_sem_credito": np.where(e["cst_cofins"].fillna("").map(cst2).isin(sem_cred), e["pis_cofins"], 0.0)})
         m = tabelas_mensais(e)
         g = [(chave, rotulo, _medias(e, chave)) for chave, rotulo in HIERARQUIA] if len(e) else []
         if com_pool and prod is not None:
@@ -226,16 +233,50 @@ def calcular_custos(con, cfg: Configuracao) -> pd.DataFrame:
     transf = set(cfg.cfop_transferencias()["cfop"].map(lambda x: str(int(x)))) if hasattr(cfg, "cfop_transferencias") else set()
     mensais_t, gerais_t = tabelas(transf)
     periodos = [r[0] for r in con.execute("SELECT DISTINCT COALESCE(periodo, '') FROM saidas ORDER BY 1")]
-    resumo = []
+    resumo, alertas = [], []
     for k, per in enumerate(periodos or [""]):
-        s = banco.ler(con, "SELECT id, loja, item, quantidade, periodo FROM saidas WHERE COALESCE(periodo, '') = ?", (per,))
+        s = banco.ler(con, "SELECT id, loja, item, quantidade, receita_bruta, periodo FROM saidas WHERE COALESCE(periodo, '') = ?", (per,))
         out = _custo_vendas(s, mensais, gerais, janela, mensais_t, gerais_t, prod)
+        alertas.append(alerta_unidade(s, out))
         banco.gravar(con, "custos_saidas", out, substituir=(k == 0))
         resumo.append(out.groupby("status_custo").agg(linhas=("saida_id", "size")))
         del s, out
         gc.collect()
     con.execute("CREATE INDEX IF NOT EXISTS ix_custos_id ON custos_saidas(saida_id)")
+    _avisa_custo(con, alertas, sem_aliquota)
     return pd.concat(resumo).groupby(level=0).sum() if resumo else pd.DataFrame()
+
+
+FATOR_ALERTA_UNIDADE = 3.0      # custo unitário da compra acima de 3x o preço unitário da venda: unidade de compra ≠ de venda?
+
+
+def alerta_unidade(s: pd.DataFrame, out: pd.DataFrame) -> pd.DataFrame:
+    """Vendas com custo unitário de compra acima de FATOR_ALERTA_UNIDADE × o preço unitário de venda – sinal de unidade diferente
+    entre compra e venda (caixa × unidade, kg × g). Só alerta: o cálculo não muda (não há conversão de unidade)."""
+    x = pd.DataFrame({"item": s["item"].astype(str).values, "q": s["quantidade"].astype(float).values,
+                      "rb": s["receita_bruta"].astype(float).values, "cliq": out["cliq"].astype(float).values,
+                      "pcnc": out["pcnc"].astype(float).values, "com": out["com_custo"].values})
+    m = (x["com"] == 1) & (x["q"] > 0) & (x["rb"] > 0) & ((x["cliq"] + x["pcnc"]) > FATOR_ALERTA_UNIDADE * x["rb"])
+    if not m.any():
+        return pd.DataFrame(columns=["item", "linhas", "receita_bruta", "custo"])
+    return x[m].groupby("item").agg(linhas=("q", "size"), receita_bruta=("rb", "sum"), custo=("cliq", "sum")).reset_index()
+
+
+def _avisa_custo(con, alertas: list[pd.DataFrame], sem_aliquota: list) -> None:
+    """Grava a tabela alerta_unidade_custo e escreve os avisos no log do processamento."""
+    a = pd.concat([x for x in alertas if len(x)], ignore_index=True) if any(len(x) for x in alertas) else \
+        pd.DataFrame(columns=["item", "linhas", "receita_bruta", "custo"])
+    if len(a):
+        a = a.groupby("item", as_index=False).sum().sort_values("receita_bruta", ascending=False)
+    banco.gravar(con, "alerta_unidade_custo", a, substituir=True)
+    br = lambda v: f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    if len(a):
+        print(f"   ATENÇÃO: {int(a['linhas'].sum()):,} venda(s) de {len(a):,} item(ns) com custo de compra acima de ".replace(",", ".")
+              + f"{FATOR_ALERTA_UNIDADE:.0f}x o preço de venda (R$ {br(a['receita_bruta'].sum())} de receita) – unidade da compra diferente "
+              f"da venda? Confira (tabela alerta_unidade_custo): {', '.join(a['item'].astype(str).head(8))}", flush=True)
+    if sem_aliquota[0]:
+        print(f"   ATENÇÃO: {sem_aliquota[0]:,} compra(s) com ST sem alíquota de ICMS no item e loja sem UF (R$ ".replace(",", ".")
+              + f"{br(sem_aliquota[1])}): ICMS próprio não calculado – informe a UF das lojas ou o parâmetro uf_padrao", flush=True)
 
 
 PREFIXO_TRANSF = "Transferência recebida – "

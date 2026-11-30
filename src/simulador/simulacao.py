@@ -76,10 +76,18 @@ def preparar_embutidos(con, cfg: Configuracao) -> None:
         con.execute(f"DROP TABLE IF EXISTS {t}")
     if not banco.existe(con, "entradas"):
         return
-    e = banco.ler(con, """SELECT item, SUM(vl_contabil) AS tot,
+    # embutidos_so_compras = 1: só as compras para revenda (config/cfop_compras.csv), como no custo; 0 (padrão, comportamento anterior):
+    # todas as entradas com valor (inclui transferências e outras naturezas) – decisão de método em aberto.
+    # CST de PIS/COFINS com ou sem o zero à esquerda ('04' e '4')
+    if int(cfg.gerais_num("embutidos_so_compras", 0)):
+        cfops = ",".join("'" + str(int(c)) + "'" for c in cfg.cfop_compras()["cfop"]) or "''"
+        filtro_cfop = f" AND cfop IN ({cfops})"
+    else:
+        filtro_cfop = ""
+    e = banco.ler(con, f"""SELECT item, SUM(vl_contabil) AS tot,
                                  SUM(CASE WHEN SUBSTR(TRIM(COALESCE(cst_icms, '')), -2) = '60' THEN vl_contabil ELSE 0 END) AS st,
-                                 SUM(CASE WHEN TRIM(COALESCE(cst_cofins, '')) IN ('70', '04') THEN vl_contabil ELSE 0 END) AS mono
-                          FROM entradas WHERE vl_contabil > 0 GROUP BY item""")
+                                 SUM(CASE WHEN TRIM(COALESCE(cst_cofins, '')) IN ('70', '04', '4') THEN vl_contabil ELSE 0 END) AS mono
+                          FROM entradas WHERE vl_contabil > 0{filtro_cfop} GROUP BY item""")
     if e.empty:
         return
     e["item"] = e["item"].astype(str)
@@ -324,7 +332,8 @@ def _agrega(b: pd.DataFrame, r: dict, ano: int, dims: dict[str, pd.Series]) -> p
 
 
 def _dimensoes(b: pd.DataFrame) -> dict[str, pd.Series]:
-    return {"total": pd.Series("TOTAL", index=b.index), "grupo": b["grupo"], "capitulo": b["capitulo"], "uf": b["uf"].replace("", "N/I"),
+    return {"total": pd.Series("TOTAL", index=b.index), "grupo": b["grupo"], "capitulo": b["capitulo"],
+            "uf": b["uf"].fillna("").astype(str).replace("", "N/I"),
             "categoria_is": b["categoria_is"].replace("", "Fora do IS"), "item": b["item"],
             "categoria_tratamento": b["capitulo"].astype(str) + "|" + b["tratamento"].astype(str),
             "periodo": b["periodo"].fillna("").replace({"": "Não informado", "INVALIDO": "Não informado"}),
@@ -361,9 +370,17 @@ def _descricoes(agg: pd.DataFrame, tipi: dict, desc_item: pd.Series) -> np.ndarr
 
 
 def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=None) -> dict:
-    t0 = time.time()
     fechar = con is None
     con = con or banco.conectar(); cfg = cfg or Configuracao()
+    try:
+        return _processar_resultado(con, cfg, progresso)
+    finally:
+        if fechar:
+            con.close()
+
+
+def _processar_resultado(con, cfg: Configuracao, progresso=None) -> dict:
+    t0 = time.time()
     if progresso: progresso(0.05, "Calculando custo médio e cruzando com as vendas…")
     calcular_custos(con, cfg)
     gc.collect()                                   # o custo deixa muita memória livre para trás: devolve antes da projeção
@@ -415,8 +432,6 @@ def processar_resultado(con=None, cfg: Configuracao | None = None, progresso=Non
     con.execute("CREATE INDEX IF NOT EXISTS ix_res_dim ON resultado_agregado(dimensao, ano)")
     banco.marcar_etapa(con, "3_resultado", "concluída", f"{n:,} linhas com custo × {len(params)} anos em {time.time() - t0:,.1f} s".replace(",", "."))
     if progresso: progresso(1.0, "Concluído")
-    if fechar:
-        con.close()
     return dict(linhas=n, anos=len(params), segundos=time.time() - t0)
 
 
@@ -424,7 +439,9 @@ def atualizar_itens(con, cfg: Configuracao, antes: pd.DataFrame, depois: pd.Data
     """Recalcula o resultado só dos itens cujo enquadramento mudou (revisão do usuário), sem refazer o custo nem a base toda.
 
     O agregado é somável: tira-se a contribuição das vendas desses itens com o enquadramento anterior (`antes`, tabela beneficios
-    antiga) e soma-se a do novo (`depois`). Custo, meses e demais itens ficam como estavam.
+    antiga) e soma-se a do novo (`depois`). Custo, meses e demais itens ficam como estavam. Os embutidos (ICMS-ST pela carga de ICMS
+    do grupo) são refeitos com o enquadramento novo antes de somar a parte nova (a parte antiga sai com os embutidos de antes);
+    os demais itens do grupo só pegam a carga nova no próximo processamento completo.
     """
     t0 = time.time()
     if not itens:
@@ -442,6 +459,8 @@ def atualizar_itens(con, cfg: Configuracao, antes: pd.DataFrame, depois: pd.Data
         raise RuntimeError("o resultado é de uma versão anterior do simulador – clique em Processar para refazê-lo.")
     partes = [agg[["dimensao", "chave", "ano"] + somas]]
     for k, (sinal, ben) in enumerate(((-1, antes), (1, depois))):
+        if k == 1:
+            preparar_embutidos(con, cfg)          # carga de ICMS por grupo com o enquadramento novo
         if "ncm_venda" in ben:      # enquadramento por código + NCM da venda
             cols = ben[["item", "ncm_venda"] + list(COLS_BENEFICIO)].drop_duplicates(["item", "ncm_venda"]).rename(columns=COLS_BENEFICIO)
             cols = cols.rename(columns={"ncm_venda": "_ncm_venda"})
@@ -655,6 +674,10 @@ def exportar_linhas(con, cfg: Configuracao, anos: list[int], pasta: Path | None 
     sep, dec = cfg.separador_csv(), cfg.gerais().get("decimal_csv", ",")
     saida = []
     ident = b[["id", "loja", "uf", "item", "descricao", "ncm", "capitulo", "cclasstrib", "grupo", "red", "categoria_is", "aliquota_is", "status_custo"]]
+    fora = [a for a in anos if a not in params.index]
+    if fora:
+        raise ValueError(f"ano(s) {', '.join(map(str, fora))} fora de config/parametros_anos.csv "
+                         f"(anos disponíveis: {', '.join(map(str, params.index))})")
     for ano in anos:
         r = calcular_ano(b, params.loc[ano])
         df = pd.concat([ident.reset_index(drop=True), pd.DataFrame(r)], axis=1)

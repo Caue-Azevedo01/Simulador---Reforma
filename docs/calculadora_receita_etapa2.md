@@ -1,9 +1,8 @@
 # Calculadora da Receita – Etapa 2: investigação técnica, arquitetura e regras de negócio
 
-**Data:** 18/11/2026 · **Base:** `C:\Users\BMSSP-0155\Desktop\calculadora-rtc-regime-regular` (v1.6.1, commit `150cccb`)
+**Data:** 18/11/2026 · **Base:** clone local do repositório da calculadora (v1.6.1, commit `150cccb`)
 **Método:** leitura do código-fonte e dos testes; **reconstrução do banco oficial** a partir dos 61 scripts SQL (beforeMigrate, B0001,
-V0002–V0059, afterMigrate) com Python/SQLite, sem instalar Java nem executar código da Receita. Banco gerado em
-`C:\Users\BMSSP-~1\AppData\Local\Temp\claude\8b05288435618a38\4da832f0-ff38-405a-bda7-9726ee5d1c48\scratchpad\rfb\calculadora-pro.db`
+V0002–V0059, afterMigrate) com Python/SQLite, sem instalar Java nem executar código da Receita. Banco gerado numa pasta temporária
 (58 migrações, 0 violações de chave estrangeira). A aplicação Java **não foi executada**.
 
 Legenda: **[comprovado]** = visto no código ou nos dados · **[provável]** = forte indício, confirmar com teste · **[oportunidade]** = ideia para nós.
@@ -69,8 +68,8 @@ valores do IS. Para 2027 em diante, o usuário precisa informar `aliquotasNomina
 (TCU 11,3% etc.). Ela é fonte do **enquadramento** (quem tem redução, de quanto, por qual NCM) e da **lista de produtos do IS**.
 
 **Achado 2.4.2 – água sanitária [comprovado].** O Anexo VIII oficial (tabela `ANEXO`, item 5) diz: "Água sanitária classificada no código
-**3808.94.19** da NCM/SH", e `NCM_APLICAVEL` vincula só a NCM 38089419 ao cClassTrib 200035. A NCM **2828.90.11** (usada pelo Cliente e
-sugerida na revisão de métricas, item 2.2) **não tem redução**. A correção sugerida pelo revisor estaria errada: o certo é manter a
+**3808.94.19** da NCM/SH", e `NCM_APLICAVEL` vincula só a NCM 38089419 ao cClassTrib 200035. A NCM **2828.90.11** (usada no cadastro do cliente de referência e
+sugerida numa revisão anterior) **não tem redução**. A correção sugerida pelo revisor estaria errada: o certo é manter a
 alíquota padrão e alertar o cliente sobre a NCM (se o produto for de fato água sanitária, a NCM correta é 3808.94.19).
 O Anexo VIII tem só 7 itens: sabonete 3401.11.90, dentifrício 3306.10.00, escova de dente 9603.21.00, papel higiênico 4818.10.00, água
 sanitária 3808.94.19, sabão em barra 3401.19.00, fraldas 9619.00.00. **Detergentes (3402) não estão** – confirma a alíquota padrão.

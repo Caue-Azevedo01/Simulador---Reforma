@@ -312,7 +312,7 @@
         "obrigatorio": true,
         "tipo": "número",
         "exemplo": "50",
-        "descricao": "CST do PIS/COFINS na entrada. CST 50 gera crédito; 70, 72, 73 e 75 não geram (o valor fica no custo)",
+        "descricao": "CST do PIS/COFINS na entrada. CST 50 gera crédito; 70, 72, 73 e 75 não geram (o valor fica no custo). Se o arquivo não tiver a coluna, use o parâmetro cst_pis_cofins_padrao_entradas (config do projeto) para informar um CST único",
         "aliases": [
           "CST COFINS",
           "CSTCOFINS",
@@ -340,7 +340,8 @@
             "PIS"
           ]
         ],
-        "conteudo": "codigo"
+        "conteudo": "codigo",
+        "padrao_parametro": "cst_pis_cofins_padrao_entradas"
       },
       "quantidade": {
         "modelo": "Quantidade",
@@ -735,7 +736,8 @@
           "COFINS",
           "TOTAL"
         ],
-        "conteudo": "numero"
+        "conteudo": "numero",
+        "alternativa": "pis_cofins"
       },
       "cofins": {
         "modelo": "Valor COFINS",
@@ -787,6 +789,21 @@
           "CTB",
           "PIS",
           "TOTAL"
+        ],
+        "conteudo": "numero",
+        "alternativa": "pis_cofins"
+      },
+      "pis_cofins": {
+        "modelo": "PIS + COFINS (total)",
+        "obrigatorio": false,
+        "tipo": "R$",
+        "exemplo": "11,10",
+        "descricao": "PIS e COFINS da entrada somados, numa coluna só (reconhecida pelo nome exato ou indicada na conferência). Usada quando o arquivo não tem as colunas PIS e COFINS separadas",
+        "aliases": [
+          "Total PIS e COFINS",
+          "TOTAL PIS COFINS",
+          "PIS E COFINS",
+          "PIS/COFINS"
         ],
         "conteudo": "numero"
       }

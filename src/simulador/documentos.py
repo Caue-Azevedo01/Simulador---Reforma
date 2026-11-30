@@ -50,8 +50,12 @@ def _apaga_linhas(con, doc_id: int) -> None:
         con.execute(f"DELETE FROM {t} WHERE doc_id = ?", (doc_id,))
 
 
-def importar_documento(pasta: Path | str, doc_id: int, progresso=None) -> dict:
-    """Lê o arquivo do documento com as colunas confirmadas e grava no dados.db (substitui o que havia desse documento)."""
+def importar_documento(pasta: Path | str, doc_id: int, progresso=None, cfg=None) -> dict:
+    """Lê o arquivo do documento com as colunas confirmadas e grava no dados.db (substitui o que havia desse documento).
+
+    `cfg`: configuração do projeto (padrão: Configuracao(projeto=pasta)) – os ajustes de ERP do cliente valem na importação."""
+    from .config import Configuracao
+    cfg = cfg or Configuracao(projeto=Path(pasta))
     con = conectar(pasta)
     try:
         doc = con.execute("SELECT tipo, origem, mapeamento FROM documentos WHERE doc_id = ?", (doc_id,)).fetchone()
@@ -73,7 +77,7 @@ def importar_documento(pasta: Path | str, doc_id: int, progresso=None) -> dict:
         con.execute("UPDATE documentos SET situacao = 'importando' WHERE doc_id = ?", (doc_id,))
         _apaga_linhas(con, doc_id)
         con.commit()
-        res = importar([origem], tipo, con, substituir=False, mapas={origem: mapa}, progresso=progresso, doc_id=doc_id)
+        res = importar([origem], tipo, con, substituir=False, mapas={origem: mapa}, progresso=progresso, doc_id=doc_id, cfg=cfg)
         linhas = sum(r["linhas"] for r in res)
         ok = linhas > 0 and any(r["situacao"] == "OK" for r in res)
         avisos = [f"[{r['aba']}] {a}" for r in res for a in r["avisos"]] + [f"[{r['aba']}] {r['situacao']}" for r in res if r["situacao"] != "OK"]
@@ -84,8 +88,14 @@ def importar_documento(pasta: Path | str, doc_id: int, progresso=None) -> dict:
         con.commit()
         return dict(situacao="OK" if ok else "ERRO – nenhuma linha importada", linhas=linhas, avisos=avisos, abas=res)
     except Exception as e:
-        con.execute("UPDATE documentos SET situacao = ? WHERE doc_id = ?", (f"erro: {e}"[:200], doc_id))
-        con.commit()
+        # importação interrompida: desfaz a transação aberta e apaga as linhas já gravadas deste documento (arquivo a arquivo há commit)
+        try:
+            con.rollback()
+            _apaga_linhas(con, doc_id)
+            con.execute("UPDATE documentos SET situacao = ?, linhas = 0 WHERE doc_id = ?", (f"erro: {e}"[:200], doc_id))
+            con.commit()
+        except Exception:  # noqa: BLE001 – o erro original é o que importa
+            pass
         raise
     finally:
         con.close()
@@ -404,9 +414,16 @@ def cfops_fora(pasta: Path | str, doc_ids: list[int] | None = None, cfg=None) ->
 
 # ---------------- complementos do projeto: itens importados pelo cliente e balancete contábil (ECD)
 def _ler_planilha(arquivo: Path | str) -> pd.DataFrame:
+    """Planilha de complemento (itens importados, balancete, árvore). CSV/TXT: separador e encoding detectados (UTF-8 ou cp1252) e
+    linhas de título antes do cabeçalho ignoradas (o cabeçalho é a primeira linha com o número de colunas mais comum)."""
     arquivo = Path(arquivo)
     if arquivo.suffix.lower() in (".csv", ".txt"):
-        return pd.read_csv(arquivo, sep=None, engine="python", dtype=str, encoding_errors="replace")
+        from .leitura import topo_csv
+        sep, enc, topo = topo_csv(arquivo, 60)
+        n = [len(r) for r in topo if r]
+        moda = max(set(n), key=n.count) if n else 0
+        cab = next((i for i, r in enumerate(topo) if r and len(r) == moda), 0)
+        return pd.read_csv(arquivo, sep=sep, dtype=str, encoding=enc, encoding_errors="replace", skiprows=cab, engine="python")
     return pd.read_excel(arquivo, dtype=object)
 
 
@@ -460,13 +477,15 @@ GRUPOS_CONTABEIS = {"receita": "Receita bruta de vendas", "icms": "(−) ICMS so
 def classificar_contas(df: pd.DataFrame) -> pd.Series:
     """Grupo de cada conta do balancete, pela descrição e pelas contas sintéticas acima dela (prefixo do código, sem os zeros à
     direita), no mesmo período (o plano de contas pode mudar no ano): receita de venda/revenda de mercadorias; deduções (ICMS,
-    PIS/COFINS, cancelamentos/devoluções, outras); CMV."""
+    PIS/COFINS, cancelamentos/devoluções, outras); CMV. Palavras comuns de planos de contas (sem acento, maiúsculas)."""
+    import unicodedata
+    tira = lambda x: unicodedata.normalize("NFKD", str(x if x is not None else "").upper()).encode("ascii", "ignore").decode()
     grupo = pd.Series("", index=df.index, dtype=object)
     for _, g in df.groupby(df["periodo"].fillna(""), sort=False):
         cod = g["conta"].astype(str)
-        desc = g["descricao"].astype(str).str.upper()
+        desc = g["descricao"].map(tira)
         sint = g[g["tipo"].astype(str).str.upper().str.startswith("S")].drop_duplicates("conta")
-        pref = [(str(c).rstrip("0") or str(c), str(d).upper()) for c, d in zip(sint["conta"], sint["descricao"])]
+        pref = [(str(c).rstrip("0") or str(c), tira(d)) for c, d in zip(sint["conta"], sint["descricao"])]
         cache = {}
         for ix, c, d in zip(g.index, cod, desc):
             if c not in cache:
@@ -483,29 +502,68 @@ def classificar_contas(df: pd.DataFrame) -> pd.Series:
     return grupo
 
 
+COLUNAS_BALANCETE = {   # nome exato (normalizado) primeiro; depois, partes do nome (sem pegar CONTA SUPERIOR, DESCRIÇÃO DA CONTA…)
+    "periodo": (("PERIODO", "DTINI", "DATA", "COMPETENCIA", "MES", "DTFIN"), ("PER", "DATA", "DT")),
+    "conta": (("CONTA", "CODCTA", "CODIGOCONTA", "CODCONTA", "CONTACONTABIL", "CODIGO"), ("CONTA", "CTA")),
+    "descricao": (("DESCRICAO", "DESCRICAOCONTA", "NOMECONTA", "NOME", "CTA"), ("DESC", "NOME")),
+    "tipo": (("TIPO", "INDCTA", "TIPOCONTA"), ("TIPO", "INDCTA")),
+    "debito": (("DEBITO", "DEBITOS", "VLDEB", "VALORDEBITO"), ("DEB",)),
+    "credito": (("CREDITO", "CREDITOS", "VLCRED", "VALORCREDITO"), ("CRED",)),
+}
+FORA_COLUNA = {"conta": ("DESC", "NAT", "TIPO", "NIVEL", "SUP", "PAI", "NOME", "REFER"), "descricao": ("SUP", "PAI"),
+               "tipo": (), "periodo": (), "debito": ("SALDO",), "credito": ("SALDO",)}
+
+
+def colunas_balancete(colunas) -> dict:
+    """Coluna do arquivo para cada campo do balancete: nome exato (sem acento, espaço e pontuação) antes de parte do nome."""
+    from .leitura import normalizar_texto
+    up = {c: normalizar_texto(c) for c in colunas}
+    usadas, col = set(), {}
+    for k, (exatos, partes) in COLUNAS_BALANCETE.items():
+        achou = next((c for e in exatos for c, u in up.items() if u == e and c not in usadas), None)
+        if achou is None:
+            fora = FORA_COLUNA.get(k, ())
+            achou = next((c for p in partes for c, u in up.items()
+                          if p in u and c not in usadas and not any(f in u for f in fora)), None)
+        if achou is not None:
+            col[k] = achou; usadas.add(achou)
+    return col
+
+
 def importar_balancete(pasta: Path | str, arquivo: Path | str) -> dict:
     """Balancete contábil mensal (ECD I150/I155: período, conta, descrição, tipo, débito, crédito). Guarda, por mês, receita de
-    venda de mercadorias, deduções e CMV (tabela contabil_mensal) para conferir a base recebida com a contabilidade do cliente."""
-    df = _ler_planilha(arquivo)
-    up = {c: str(c).upper() for c in df.columns}
-    acha = lambda *ps, fora=(): next((c for c, u in up.items() if all(p in u for p in ps) and not any(f in u for f in fora)), None)
-    col = dict(periodo=acha("PER") or acha("DATA"), conta=acha("CONTA", fora=("DESC", "NAT", "TIPO", "NÍVEL", "NIVEL")),
-               descricao=acha("DESC"), tipo=acha("TIPO"), debito=acha("DÉB") or acha("DEB"), credito=acha("CRÉD") or acha("CRED"))
-    falta = [k for k, v in col.items() if v is None]
-    if falta:
-        raise ValueError("colunas não encontradas no balancete: " + ", ".join(falta))
+    venda de mercadorias, deduções e CMV (tabela contabil_mensal) para conferir a base recebida com a contabilidade do cliente.
+    Devolve também `avisos` (grupo sem conta, período não reconhecido, módulo 2 sem as contas de resultado)."""
+    from .importacao import periodo as _periodo
     from .leitura import numero
+    df = _ler_planilha(arquivo)
+    col = colunas_balancete(df.columns)
+    falta = [k for k in COLUNAS_BALANCETE if k not in col]
+    if falta:
+        raise ValueError("colunas não encontradas no balancete: " + ", ".join(falta)
+                         + f" (colunas do arquivo: {', '.join(str(c) for c in df.columns[:20])})")
+    avisos = []
     b = pd.DataFrame({k: df[v] for k, v in col.items()})
     b["tipo"] = b["tipo"].astype(str)
     b["conta"] = b["conta"].astype(str).str.replace(r"\.0$", "", regex=True).str.replace(r"\D", "", regex=True)
-    per = pd.to_datetime(b["periodo"], errors="coerce", dayfirst=True)
-    b["periodo"] = per.dt.strftime("%Y-%m")
+    # data da ECD (DDMMAAAA: 01012025 – ou 1012025, sem o zero à esquerda, se a planilha tratou como número), 01/2025, 2025-01…
+    bruto = b["periodo"].map(lambda v: v if hasattr(v, "year") else str(v).strip())
+    bruto = bruto.map(lambda v: v.zfill(8) if isinstance(v, str) and v.isdigit() and len(v) == 7 else v)
+    per = _periodo(bruto)
+    ruins = per.isin(["", "INVALIDO"])
+    if ruins.any():
+        avisos.append(f"{int(ruins.sum())} linha(s) do balancete com período não reconhecido (ex.: {bruto[ruins].astype(str).iloc[0]}) – ficaram fora")
+    b["periodo"] = per.where(~ruins, None)
     b["grupo"] = classificar_contas(b)
     a = b[(b["grupo"] != "") & b["tipo"].str.upper().str.startswith("A") & b["periodo"].notna()].copy()
     deb, cred = numero(a["debito"]), numero(a["credito"])
     a["valor"] = (cred - deb).where(a["grupo"] == "receita", deb - cred)       # movimento do mês (receita a crédito; o resto a débito)
     a["arquivo"] = str(arquivo)
     out = a[["periodo", "grupo", "conta", "descricao", "valor", "arquivo"]]
+    vazios = [GRUPOS_CONTABEIS[g] for g in ("receita", "icms", "pis_cofins", "cmv") if g not in set(out["grupo"])]
+    if vazios:
+        avisos.append("Nenhuma conta classificada em: " + "; ".join(vazios) + " – confira se o plano de contas usa outras palavras "
+                      "(a conferência com a contabilidade fica sem esses grupos)")
     con = conectar(pasta)
     try:
         con.execute("DELETE FROM contabil_mensal")
@@ -516,10 +574,10 @@ def importar_balancete(pasta: Path | str, arquivo: Path | str) -> dict:
     try:                                       # módulo 2: todas as contas de resultado (despesas e outras receitas)
         from .despesas import importar_resultado
         importar_resultado(pasta, arquivo, df)
-    except ValueError:
-        pass
+    except ValueError as e:
+        avisos.append(f"Contas de resultado do módulo 2 não importadas: {e}")
     g = out.groupby("grupo")["valor"].sum()
-    return dict(meses=sorted(out["periodo"].unique().tolist()), contas=int(out["conta"].nunique()), totais=g.to_dict())
+    return dict(meses=sorted(out["periodo"].unique().tolist()), contas=int(out["conta"].nunique()), totais=g.to_dict(), avisos=avisos)
 
 
 def contabil_mensal(pasta: Path | str) -> pd.DataFrame:

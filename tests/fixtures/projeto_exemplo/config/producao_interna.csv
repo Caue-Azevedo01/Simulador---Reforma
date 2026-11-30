@@ -1,0 +1,19 @@
+familia;insumo;venda;descricao
+bovino chupa molho;^CARNE BOV CHUPA MOLHO.*COMPRA;^(CARNE BOV|BIFE BOV) CHUPA MOLHO;Chupa molho porcionado na loja
+bovino traseiro;^CARNE BOV TRASEIRO.*COMPRA;^(CARNE BOV|BIFE BOV) (ALCATRA|PATINHO|CHAN|COXAO|LAGARTO|MUSCULO TRAS|MUSC TRAS|PICANHA|FILE|C FILE|CONTRA FILE|CAPA FILE|FRALDINHA|MAMINHA|MIOLO|COR ALC|PARIS|CRUZ MACHADO|PALHA|BANANINHA|ARANHA|TATU|BOMBOM|PONTA);Cortes do traseiro bovino desossado na loja
+bovino dianteiro;^CARNE BOV DIANT.*COMPRA;^(CARNE BOV|BIFE BOV|CARNE MOI);Cortes do dianteiro (acém, paleta, peito, cupim, músculo, costela, moída) e demais cortes bovinos
+miudos figado;^FIGADO BOV.*COMPRA;^FIGADO BOV;Fígado bovino porcionado
+miudos bucho;^BUCHO BOV.*COMPRA;^BUCHO BOV;Bucho bovino porcionado
+miudos fato;^FATO MISTO.*COMPRA;^FATO MISTO;Fato misto porcionado
+miudos outros;(BOFE|PASSARINHA|RABADA|MOCOTO|SARAPATEL).*COMPRA;(BOFE|PASSARINHA|RABADA|MOCOTO|SARAPATEL);Demais miúdos bovinos
+suino carre;^CARRE SUIN.*COMPRA;^CARRE SUIN;Carré suíno porcionado
+suino inteiro;^SUINO INT.*COMPRA;^(PERNIL SUIN|COSTELA SUI|LOMBO SUIN|PALETA SUIN|BISTECA SUIN|CARNE SUIN|SUINO)(?!.*(SALG|DEF));Cortes do suíno inteiro
+charque pa;^CHARQUE PA.*COMPRA;^CHARQUE PA;Charque PA fracionado
+charque dianteiro;^CHARQUE DIANT.*COMPRA;^CHARQUE DIANT;Charque dianteiro fracionado
+charque traseiro;^CHARQUE TRAS.*COMPRA;^CHARQUE TRAS;Charque traseiro fracionado
+charque lagarto;^CHARQUE LAGAR.*COMPRA;^CHARQUE LAGAR;Charque lagarto fracionado
+carne do sol;^CARNE DO SOL.*COMPRA;^CARNE DO SOL;Carne do sol fracionada
+bacon;^BACON.*COMPRA;^BACON;Bacon fracionado
+suino salgado espinhaco;^ESPINHACO SUIN.*COMPRA;^ESPIN(HACO)? SUI;Espinhaço suíno salgado
+suino salgado pe;^PE SUIN.*COMPRA;^PE SUIN;Pé suíno salgado ou defumado
+suino salgado outros;(CARNE SUINA|TOUCINHO|BARRIGA SUINA|COSTELA SUINA|LOMBO|ORELHA).*(SALG|DEF).*COMPRA;(CARNE SUI|TOUCINHO|BARRIGA SUI|COSTELA SUI|LOMBO|ORELHA).*(SALG|DEF);Demais salgados e defumados suínos

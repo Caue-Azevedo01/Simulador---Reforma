@@ -1,4 +1,4 @@
-"""Regra da DRE com créditos (24/11/2026): conta com crédito de PIS/COFINS na EFD mantém o saldo (sem refazer o PIS/COFINS); sem crédito,
+"""Regra da DRE com créditos (dre_regra_credito_efd): conta com crédito de PIS/COFINS na EFD mantém o saldo (sem refazer o PIS/COFINS); sem crédito,
 sai o PIS/COFINS embutido; ISS/ICMS embutidos saem com o cronograma (fator_icms) nas duas partes."""
 import pandas as pd
 import pytest
@@ -54,7 +54,7 @@ def test_sem_credito_de_ibs_cbs_o_tributo_vira_custo():
     assert r["cred"] == pytest.approx(0.0)
 
 
-# preço bruto mantido (decisões de 24 e 25/11/2026): valor bruto = contábil + crédito de PIS/COFINS de hoje; base = valor bruto − ICMS/ISS −
+# preço bruto mantido (dre_preco_bruto_mantido): valor bruto = contábil + crédito de PIS/COFINS de hoje; base = valor bruto − ICMS/ISS −
 # PIS/COFINS embutidos; CBS/IBS dentro do valor bruto (sem gross-up) e crédito conforme o tratamento; sem estorno
 def test_bruto_conta_com_credito_perde_o_pis_cofins_e_o_cbs_ibs_volta_como_credito():
     calc = pd.DataFrame([_calc("A", -9075.0, 0.0925, 0.0, 0.28)])

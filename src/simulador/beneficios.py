@@ -116,12 +116,34 @@ def _ncm_valida(s: pd.Series) -> pd.Series:
     return s.str.fullmatch(r"\d{8}") & (s != "00000000")
 
 
+def grupos_completos(cfg: Configuracao) -> pd.DataFrame:
+    """Grupos de cClassTrib: os da config (grupos_cclasstrib.csv, prevalecem) + os da tabela oficial da Receita que faltarem
+    (oficial.grupos_oficiais – só alíquota "Padrão" com redução). Sem eles, um cClassTrib válido da lei fora da lista local virava
+    000001 sem aviso, e nem a revisão manual valia."""
+    from . import oficial
+    g = cfg.grupos()
+    of = oficial.grupos_oficiais()
+    if len(of):
+        of = of[~of["cclasstrib"].isin(set(g["cclasstrib"]))]
+        g = pd.concat([g, of[[c for c in of.columns if c in g.columns]]], ignore_index=True)
+    return g
+
+
 def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: str | None = None) -> pd.DataFrame:
+    """Enquadramento de cada item (tabela beneficios e beneficios_ncm). Avisos (cClassTrib desconhecido etc.) em out.attrs['avisos']."""
     fechar = con is None
     con = con or banco.conectar(); cfg = cfg or Configuracao()
+    try:
+        return _processar_beneficios(con, cfg, politica)
+    finally:
+        if fechar:
+            con.close()
+
+
+def _processar_beneficios(con, cfg: Configuracao, politica: str | None) -> pd.DataFrame:
     politica = politica or cfg.gerais().get("politica_cclasstrib", "sistema")
     politica = POLITICA_LEGADA.get(politica, politica)
-    grupos = cfg.grupos(); regras = cfg.regras_anexos()
+    grupos = grupos_completos(cfg); regras = cfg.regras_anexos()
     # itens a analisar = itens vendidos (com faturamento) + itens do cadastro
     # cadastro tirado das próprias Saídas: descrição e NCM mais vendidas de cada item (o Cadastro, se importado, complementa)
     vend = banco.ler(con, """SELECT item, descricao, ncm, SUM(receita_bruta) AS fat, COUNT(*) AS n FROM saidas GROUP BY item, descricao, ncm""")
@@ -130,6 +152,7 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
             .agg(descricao_venda=("descricao", "first"), ncm_venda=("ncm", "first"), faturamento=("fat", "sum"), linhas=("n", "sum")).reset_index())
     vend["ncms_vendas"] = vend["item"].map(ncms_item).fillna(0).astype(int)
     cad = banco.ler(con, "SELECT * FROM cadastro")
+    cad = cad.drop(columns=["doc_id"], errors="ignore").drop_duplicates("item", keep="last")   # item em dois documentos: o mais recente
     df = vend.merge(cad, on="item", how="outer")
     df["faturamento"] = df["faturamento"].fillna(0.0); df["linhas"] = df["linhas"].fillna(0).astype(int)
     df["descricao"] = df["descricao"].fillna(df["descricao_venda"]).fillna("")
@@ -153,9 +176,9 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     sit[incoer & sit.isin(["OK_BENEFICIO"])] = "REDUCAO_INCOERENTE"
     sit[(inf != "") & ~inf.isin(gi.index)] = "CCLASSTRIB_DESCONHECIDO"
     sit[(df["conflito_regra"] != "") & sit.isin(["OK_BENEFICIO", "DIVERGENCIA_CCLASSTRIB", "BENEFICIO_NAO_APROVEITADO"])] = "NCM_COM_CONFLITO"
-    sit[~df["ncm"].str.fullmatch(r"\d{8}")] = "NCM_INVALIDA"
+    sit[~_ncm_valida(df["ncm"])] = "NCM_INVALIDA"            # vazia, fora de 8 dígitos ou 00000000
     # sem cClassTrib informado (cadastro opcional): o enquadramento é feito pelo sistema, pela NCM das vendas
-    sem_inf = (inf == "") & df["ncm"].str.fullmatch(r"\d{8}")
+    sem_inf = (inf == "") & _ncm_valida(df["ncm"])
     sit[sem_inf] = np.where(benef_rg[sem_inf], np.where(df["conflito_regra"][sem_inf] != "", "SISTEMA_CONDICIONAL", "SISTEMA_BENEFICIO"),
                             "SISTEMA_PADRAO")
     if tem_cadastro:   # cadastro importado, mas o item vendido não está nele
@@ -163,7 +186,7 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     sit[df["ncms_vendas"].fillna(0) > 1] = "NCM_DIVERGENTE_VENDAS"
     df["situacao"] = sit; df["descricao_situacao"] = sit.map(ROTULOS)
     # cClassTrib final usado na simulação
-    sistema = np.where(rg.isin(gi.index), rg, "000001")   # enquadramento do sistema: regra da NCM ou alíquota padrão
+    sistema = np.where(rg.isin(gi.index), rg, PADRAO)   # enquadramento do sistema: regra da NCM ou alíquota padrão
     # item sem NCM válida: enquadramento dos itens com NCM de mesma descrição, quando há consenso (revisão de métricas, achado 2.1)
     por_desc, nota_desc = enquadrar_por_descricao(df, pd.Series(sistema, index=df.index))
     sistema = np.where(por_desc != "", por_desc, sistema)
@@ -171,14 +194,24 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     if politica == "informado":            # cClassTrib informado pelo cliente; sem informação, o do sistema
         final = np.where(inf.isin(gi.index), inf, sistema)
     elif politica == "informado_validado":  # informado, mas benefício sem lastro ou desconhecido volta ao padrão
-        final = np.where(sit.isin(["BENEFICIO_SEM_LASTRO", "CCLASSTRIB_DESCONHECIDO"]), "000001", np.where(inf.isin(gi.index), inf, sistema))
+        final = np.where(sit.isin(["BENEFICIO_SEM_LASTRO", "CCLASSTRIB_DESCONHECIDO"]), PADRAO, np.where(inf.isin(gi.index), inf, sistema))
     else:                                   # sistema (padrão)
         final = sistema
     # revisão do usuário: o cClassTrib escolhido prevalece sobre a política
     rev = ler_revisoes(con).drop_duplicates("item").set_index("item")
     ct_rev = df["item"].astype(str).map(rev["cclasstrib"])
+    avisos = []
+    desc_inf = df.loc[(inf != "") & ~inf.isin(gi.index), ["item", "faturamento"]].assign(cc=inf)
+    if len(desc_inf):
+        top = desc_inf.groupby("cc")["faturamento"].sum().sort_values(ascending=False)
+        avisos.append(f"{len(desc_inf)} item(ns) com cClassTrib informado fora da tabela de grupos e da tabela oficial (alíquota padrão com "
+                      f"redução): {', '.join(top.index[:10])}{'…' if len(top) > 10 else ''} – simulados pelo enquadramento do sistema")
+    rev_desc = ct_rev.notna() & ~ct_rev.isin(gi.index)
+    if rev_desc.any():
+        avisos.append(f"{int(rev_desc.sum())} revisão(ões) com cClassTrib fora da tabela de grupos e da tabela oficial "
+                      f"({', '.join(sorted(set(ct_rev[rev_desc].astype(str)))[:10])}): não aplicada(s) – revise o código")
     ncm_rev = df["item"].astype(str).map(rev["ncm"]).fillna("")
-    # códigos reaproveitados (ex.: jan–mar sem dígito verificador): a revisão vale para a NCM revisada; se ela não é a NCM principal
+    # códigos reaproveitados (ex.: períodos com e sem dígito verificador): a revisão vale para a NCM revisada; se ela não é a NCM principal
     # do item, vai só para as vendas daquela NCM (tabela beneficios_ncm) e o item segue com o enquadramento do sistema
     rev_outra_ncm = ct_rev.notna() & _ncm_valida(ncm_rev) & _ncm_valida(df["ncm"]) & (ncm_rev != df["ncm"].astype(str))
     revisado = ct_rev.notna() & ct_rev.isin(gi.index) & ~rev_outra_ncm
@@ -224,6 +257,7 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     cols = ["item", "descricao", "ncm", "capitulo", "linhas", "faturamento", "ncms_vendas", "cst", "cclasstrib_informado", "reducao_informada", "cclasstrib_regra", "cclasstrib_sistema",
             "cclasstrib_final", "grupo", "reducao_final", "anexo", "artigo_lc214", "situacao", "descricao_situacao", "mensagem", "revisao", "critica_oficial", "alerta_ncm", "categoria_is", "aliquota_is", "base_is", "perc_base_is", "is_especifica", "base_legal"]
     out = df[cols].sort_values(["situacao", "faturamento"], ascending=[True, False])
+    out.attrs["avisos"] = avisos
     banco.gravar(con, "beneficios", out, substituir=True)
     con.execute("CREATE INDEX IF NOT EXISTS ix_benef_item ON beneficios(item)")
     por_ncm = beneficios_por_ncm(con, out, cfg, rev.reset_index(), gi, regras, tis, par_is)
@@ -233,9 +267,9 @@ def processar_beneficios(con=None, cfg: Configuracao | None = None, politica: st
     nota = f"{len(out):,} itens – política '{politica}'".replace(",", ".")
     if oficial.disponivel():
         nota += f" – {n_crit} sem lastro na tabela oficial ({oficial.versao()})"
+    if avisos:
+        nota += " – " + " | ".join(avisos)
     banco.marcar_etapa(con, "2_beneficios", "concluída", nota)
-    if fechar:
-        con.close()
     return out
 
 
@@ -293,8 +327,8 @@ def beneficios_por_ncm(con, item: pd.DataFrame, cfg: Configuracao, rev: pd.DataF
                        tis: pd.DataFrame, par_is: pd.DataFrame) -> pd.DataFrame:
     """Enquadramento de cada par código do item + NCM da venda (tabela beneficios_ncm, usada pelo motor).
 
-    Um mesmo código pode ser produtos diferentes (ex.: arquivos de jan–mar sem dígito verificador: 92592 = uísque em jan–mar e
-    brócolis em abr–dez). A NCM principal do item (a de `beneficios`) herda o enquadramento do item; cada outra NCM vendida com o
+    Um mesmo código pode ser produtos diferentes (ERP que reaproveita códigos, ou arquivos de períodos com e sem dígito verificador:
+    o mesmo número é um uísque num período e brócolis em outro). A NCM principal do item (a de `beneficios`) herda o enquadramento do item; cada outra NCM vendida com o
     mesmo código é enquadrada pela regra do sistema para aquela NCM e a descrição daquelas vendas; a revisão do usuário vale para a
     NCM gravada na revisão (sem NCM gravada, para o item todo).
     """

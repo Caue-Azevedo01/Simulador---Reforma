@@ -34,8 +34,8 @@ CREATE TABLE IF NOT EXISTS saidas (
     id INTEGER PRIMARY KEY, loja TEXT, cnpj TEXT, periodo TEXT, uf TEXT, item TEXT, descricao TEXT, ncm TEXT, cfop TEXT, quantidade REAL,
     receita_bruta REAL, icms REAL, ipi REAL, pis_cofins REAL, valor_liquido REAL, arquivo TEXT, cod_sit TEXT);
 CREATE TABLE IF NOT EXISTS cadastro (
-    item TEXT PRIMARY KEY, descricao TEXT, ncm TEXT, cst TEXT, cclasstrib TEXT,
-    reducao_informada TEXT, base_legal TEXT, ean TEXT);
+    item TEXT, descricao TEXT, ncm TEXT, cst TEXT, cclasstrib TEXT,
+    reducao_informada TEXT, base_legal TEXT, ean TEXT, doc_id INTEGER);
 CREATE TABLE IF NOT EXISTS revisoes (
     item TEXT PRIMARY KEY, cclasstrib TEXT, observacao TEXT, descricao TEXT, ncm TEXT, faturamento REAL,
     cclasstrib_anterior TEXT, situacao_anterior TEXT, revisado_em TEXT, aplicado_em TEXT);
@@ -65,6 +65,7 @@ INDICES = [
     "CREATE INDEX IF NOT EXISTS ix_saidas_doc ON saidas(doc_id)",
     "CREATE INDEX IF NOT EXISTS ix_saidas_periodo ON saidas(periodo)",
     "CREATE INDEX IF NOT EXISTS ix_entradas_doc ON entradas(doc_id)",
+    "CREATE INDEX IF NOT EXISTS ix_cadastro_item ON cadastro(item)",
 ]
 TABELAS_BASE = ("entradas", "saidas", "cadastro")
 SITUACOES_FORA = ("02", "03", "04", "05")      # SPED COD_SIT: cancelada, cancelada extemporânea, denegada, inutilizada
@@ -94,7 +95,24 @@ def conectar(caminho: Path | str = BANCO_PADRAO, base: bool = True) -> sqlite3.C
         for c, t in colunas.items():
             if c not in existentes:
                 con.execute(f"ALTER TABLE {tabela} ADD COLUMN {c} {t}")
+    _cadastro_por_documento(con)
     return con
+
+
+def _cadastro_por_documento(con: sqlite3.Connection) -> None:
+    """Bancos antigos: o cadastro tinha o item como chave primária – importar um documento apagava o mesmo item de OUTRO documento.
+    Refaz a tabela sem a chave (um item pode estar em vários documentos; as views usam o do documento gravado por último)."""
+    if not any(r[1] == "item" and r[5] for r in con.execute("PRAGMA table_info(cadastro)")):
+        return
+    cols = [r[1] for r in con.execute("PRAGMA table_info(cadastro)")]
+    lista = ", ".join(cols)
+    con.execute("ALTER TABLE cadastro RENAME TO cadastro_antigo")
+    con.execute("""CREATE TABLE cadastro (item TEXT, descricao TEXT, ncm TEXT, cst TEXT, cclasstrib TEXT, reducao_informada TEXT,
+                   base_legal TEXT, ean TEXT, doc_id INTEGER)""")
+    con.execute(f"INSERT INTO cadastro ({lista}) SELECT {lista} FROM cadastro_antigo")
+    con.execute("DROP TABLE cadastro_antigo")
+    con.execute("CREATE INDEX IF NOT EXISTS ix_cadastro_item ON cadastro(item)")
+    con.commit()
 
 
 @contextmanager
@@ -207,7 +225,12 @@ def anexar_dados(con: sqlite3.Connection, dados: Path | str, doc_ids: list[int] 
             con.execute("CREATE TEMP VIEW saidas_todas AS SELECT * FROM d.saidas" + (" WHERE " + " AND ".join(cond) if cond else ""))
         if t in ("saidas", "cadastro"):
             cond += [excl] if excl else []
-        con.execute(f"CREATE TEMP VIEW {t} AS SELECT * FROM d.{t}" + (" WHERE " + " AND ".join(cond) if cond else ""))
+        where = (" WHERE " + " AND ".join(cond)) if cond else ""
+        if t == "cadastro":       # item em mais de um documento: vale a linha gravada por último
+            con.execute(f"CREATE TEMP VIEW cadastro AS SELECT * FROM d.cadastro WHERE rowid IN "
+                        f"(SELECT MAX(rowid) FROM d.cadastro{where} GROUP BY item)")
+            continue
+        con.execute(f"CREATE TEMP VIEW {t} AS SELECT * FROM d.{t}" + where)
     for t in ("revisoes", "lojas_uf", "itens_excluidos", "itens_importados", "contabil_mensal", "arvore_produtos"):   # complementos
         if con.execute("SELECT 1 FROM d.sqlite_master WHERE type = 'table' AND name = ?", (t,)).fetchone():
             con.execute(f"CREATE TEMP VIEW {t} AS SELECT * FROM d.{t}")

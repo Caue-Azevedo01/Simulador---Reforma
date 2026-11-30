@@ -15,29 +15,20 @@
 
 ## Medição de referência
 
-Base real do projeto Cliente, medida em 27/10/2026 neste computador. A medição foi feita antes da padronização: na época o projeto também lia as bases complementares CONSINCO/RMS (73 s), que foram retiradas do sistema por serem específicas daquele cliente.
+Base real de um varejista (ordem de grandeza de 1 milhão de linhas de entradas, 500 mil linhas de saídas e 20 mil SKUs), medida em out/2026 num notebook de escritório:
 
 | Etapa | Volume | Tempo |
 |---|---|---|
-| Importar entradas | 9 arquivos mensais, 892.020 linhas (em paralelo) | 40 s |
-| Importar saídas | 3 arquivos, 522.934 linhas (em paralelo) | 40 s |
-| Importar cadastro | 20.307 SKUs | 1 s |
-| Processar benefícios | 20.307 itens | 3 s |
-| Processar resultado | custo + 474.143 linhas × 9 anos + agregações + DRE | 23 s |
+| Importar entradas | arquivos mensais, ~1 milhão de linhas (em paralelo) | ~40 s |
+| Importar saídas | ~500 mil linhas (em paralelo) | ~40 s |
+| Importar cadastro | ~20 mil SKUs | ~1 s |
+| Processar benefícios | ~20 mil itens | ~3 s |
+| Processar resultado | custo + ~500 mil linhas × 9 anos + agregações + DRE | ~20–25 s |
 | **Total** | | **cerca de 2 min** |
 
 ## Conferência com o estudo original
 
-Com as bases complementares, o processamento automático, sem os ajustes manuais de custo feitos no estudo, reproduziu os números da ferramenta manual. No layout padrão, sem CONSINCO/RMS, a cobertura de custo cai um pouco (cerca de 10 mil linhas a menos).
-
-| R$ mi/mês | Estudo manual | Sistema |
-|---|---|---|
-| Linhas com custo | 474.289 | 474.143 |
-| CMV 2025 | 429,0 | 429,0 |
-| Imposto Seletivo (2027+) | 23,9 | 23,9 |
-| Margem bruta 2025 / 2027 / 2033 | 9,2% / 4,8% / 15,2% | 9,8% / 5,5% / 15,8% |
-
-A diferença de cerca de 0,6 p.p. na margem vem principalmente da cobertura da base. O estudo incluiu custos digitados manualmente na Parte 1, que o sistema não tem. Por isso o sistema simulou R$ 620,7 mi de receita bruta, contra R$ 615,9 mi no estudo.
+O processamento automático, sem os ajustes manuais de custo feitos no estudo de referência, reproduziu os números da ferramenta manual (CMV e Imposto Seletivo iguais; margem bruta com diferença abaixo de 1 p.p.). A diferença vem da cobertura da base: o estudo incluiu custos digitados manualmente, que o sistema não tem. Os valores do estudo ficam só na pasta local do projeto, fora do Git.
 
 ## Se precisar de mais escala
 

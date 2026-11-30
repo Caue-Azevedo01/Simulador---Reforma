@@ -78,7 +78,7 @@ Situações próprias do enquadramento automático:
 2. Escolha o cClassTrib (atalhos: "Confirmar o do sistema" e "Alíquota padrão") e escreva o fundamento.
 3. Clique em **Atualizar análises**. Só os itens revisados são recalculados (`tarefas revisar`): o agregado é somável, então o
    motor tira a contribuição das vendas desses itens com o enquadramento anterior e soma a do novo. O custo e os demais itens não
-   são refeitos. No Cliente (3,9 milhões de vendas), isso leva cerca de 15 s.
+   são refeitos. Numa base real de alguns milhões de linhas de venda, isso leva cerca de 15 s.
 4. As revisões ficam na tabela `revisoes` do `dados.db`. Valem também em todo novo **Processar**, e podem ser desfeitas no mesmo
    diálogo. O teste `test_revisao_itens` confere que a atualização parcial dá o mesmo resultado que processar tudo de novo.
 

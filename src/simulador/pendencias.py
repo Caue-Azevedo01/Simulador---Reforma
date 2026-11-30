@@ -14,6 +14,7 @@ import xlsxwriter
 
 from . import banco
 from .config import Configuracao
+from .exportacao import fechar_xlsx
 
 NAVY = "#002366"
 
@@ -167,7 +168,7 @@ def gerar_pendencias(con, destino: str | Path, cfg: Configuracao | None = None, 
             "O cálculo segue a NCM informada. Confirme com o cliente e, se for o caso, corrija o cadastro e reprocesse.",
             sus, base + [("faturamento", "Receita", rs, 15), ("cclasstrib_final", "cClassTrib usado", None, 12), ("grupo", "Grupo", None, 16),
                          ("alerta_ncm", "Por quê", None, 90), ("ncm_ok", "NCM correta (cliente)", None, 16)], entrada=("ncm_ok",))
-    wb.close()
+    fechar_xlsx(wb, destino)
     return dict(ncm_a_confirmar=len(sus), receita_ncm_a_confirmar=float(sus["faturamento"].sum()) if len(sus) else 0.0,
                 sem_classificacao=len(sc) if tem_arv else None, receita_sem_classificacao=float(sc["receita_com_custo"].sum()) if tem_arv else 0.0,
                 sem_custo=len(sem), receita_sem_custo=float(sem["receita_sem_custo"].sum()),

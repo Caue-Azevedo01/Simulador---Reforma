@@ -26,25 +26,57 @@ def normalizar_texto(s) -> str:
     return re.sub(r"[^A-Z0-9]", "", s.upper())
 
 
+_RX_INTEIRO = re.compile(r"^[+-]?\d+(?:[.,]0+)?$")
+
+
 def chave(v) -> str:
-    """Normaliza códigos (loja, item, CFOP, CST): '00123', 123.0 e ' 123 ' viram '123'."""
-    if v is None or (isinstance(v, float) and np.isnan(v)):
+    """Normaliza códigos (loja, item, CFOP, CST): '00123', 123.0, '123,0' e ' 123 ' viram '123'.
+
+    Só número inteiro de fato perde os zeros à esquerda e o ',0'/'.0'; texto como '1.5', '1E3' ou um código de 20 dígitos
+    fica como veio (sem passar por float, que perderia precisão)."""
+    if v is None:
         return ""
+    if isinstance(v, (bool, np.bool_)):
+        return str(int(v))
+    if isinstance(v, (int, np.integer)):
+        return str(int(v))
+    if isinstance(v, (float, np.floating)):
+        if np.isnan(v):
+            return ""
+        f = float(v)
+        return str(int(f)) if f.is_integer() else repr(f).upper()
     s = str(v).strip()
-    try:
-        return str(int(float(s.replace(",", "."))))
-    except ValueError:
-        return s.upper()
+    if s.lower() in ("nan", "none", "<na>", "nat"):
+        return ""
+    if _RX_INTEIRO.match(s):
+        return str(int(re.split(r"[.,]", s)[0]))
+    return s.upper()
 
 
 def numero(s: pd.Series) -> pd.Series:
-    if s.dtype.kind in "fiu":
+    """Valores numéricos: aceita célula já numérica, formato brasileiro (1.234,56 e 1.500 = mil e quinhentos), americano
+    (1234.56 e 1,234.56), 'R$', espaços e negativo entre parênteses ((5,00) = −5). Não reconhecido = 0."""
+    if s.dtype.kind in "fiub":
         return s.astype(float).fillna(0.0)
-    t = s.astype(str).str.strip()
-    # formato brasileiro (1.234,56) -> 1234.56 ; mantém formato americano (1234.56)
-    br = t.str.contains(",", regex=False)
-    t = t.where(~br, t.str.replace(".", "", regex=False).str.replace(",", ".", regex=False))
-    return pd.to_numeric(t, errors="coerce").fillna(0.0)
+    tipo = s.map(type)
+    ja_num = tipo.isin([int, float, np.float64, np.float32, np.int64, np.int32])
+    out = pd.Series(np.nan, index=s.index, dtype=float)
+    if ja_num.any():
+        out[ja_num] = pd.to_numeric(s[ja_num], errors="coerce")
+    txt = ~ja_num & s.notna()
+    if txt.any():
+        t = s[txt].astype(str).str.replace(r"(?i)R\$", "", regex=True).str.replace("\xa0", "", regex=False).str.replace(r"\s", "", regex=True)
+        neg = t.str.fullmatch(r"\(.*\)") | t.str.endswith("-") & ~t.str.startswith("-")
+        t = t.where(~neg, t.str.strip("()-"))
+        virg, pto = t.str.rfind(","), t.str.rfind(".")
+        americano = (virg >= 0) & (pto > virg)                                   # 1,234.56
+        br = (virg >= 0) & ~americano                                            # 1.234,56 | 12,5
+        milhar = (virg < 0) & t.str.fullmatch(r"[+-]?\d{1,3}(?:\.\d{3})+")       # 1.500 | 1.234.567
+        t = t.where(~americano, t.str.replace(",", "", regex=False))
+        t = t.where(~(br | milhar), t.str.replace(".", "", regex=False).str.replace(",", ".", regex=False))
+        v = pd.to_numeric(t, errors="coerce")
+        out[txt] = v.where(~neg, -v)
+    return out.fillna(0.0)
 
 
 @dataclass
@@ -58,14 +90,74 @@ class ResultadoLeitura:
 
 
 def encoding_csv(caminho: Path) -> str:
-    """UTF-8 (inclusive o "CSV UTF-8" do Excel, com BOM) ou, se não for, Latin-1 (ANSI do Windows)."""
+    """UTF-8 (inclusive o "CSV UTF-8" do Excel, com BOM) ou, se não for, cp1252 (ANSI do Windows – inclui –, “ ” e €).
+
+    Confere o início e o fim do arquivo; a leitura usa encoding_errors="replace" (um byte fora do padrão no meio do arquivo vira
+    '�' na descrição, sem interromper a importação)."""
+    tam = Path(caminho).stat().st_size
     with open(caminho, "rb") as f:
-        amostra = f.read(1_000_000)
-    try:
-        amostra.decode("utf-8")
-        return "utf-8-sig"
-    except UnicodeDecodeError as e:
-        return "utf-8-sig" if e.start > len(amostra) - 4 else "latin-1"   # corte no meio de um caractere no fim da amostra
+        amostras = [f.read(1_000_000)]
+        if tam > 2_000_000:
+            f.seek(tam - 1_000_000)
+            amostras.append(f.read())
+    for k, amostra in enumerate(amostras):
+        try:
+            amostra.decode("utf-8")
+        except UnicodeDecodeError as e:
+            corte = (k == 0 and e.start > len(amostra) - 4) or (k == 1 and e.start < 4)   # corte no meio de um caractere
+            if not corte:
+                return "cp1252"
+    return "utf-8-sig"
+
+
+def celula_texto(c) -> str:
+    """Texto de uma célula de cabeçalho, igual em todos os leitores: 2025 (openpyxl) e 2025.0 (calamine) viram '2025'."""
+    if c is None:
+        return ""
+    if isinstance(c, (float, np.floating)):
+        if np.isnan(c):
+            return ""
+        if float(c).is_integer():
+            return str(int(c))
+    s = str(c).strip()
+    return "" if s.lower() == "nan" else s
+
+
+SEPARADORES = (";", ",", "\t", "|")
+
+
+def topo_csv(caminho: Path, linhas: int, enc: str | None = None) -> tuple[str, str, list[list]]:
+    """(separador, encoding, primeiras linhas) de um CSV/TXT, uma lista por linha FÍSICA do arquivo (linha em branco = []).
+
+    O separador é o que aparece mais vezes, de forma constante, nas ~50 primeiras linhas não vazias (linha de título antes do
+    cabeçalho não atrapalha). As linhas são separadas pelo módulo csv (aspas respeitadas), sem exigir o mesmo número de colunas."""
+    import csv
+    enc = enc or encoding_csv(caminho)
+    brutas = []
+    with open(caminho, encoding=enc, errors="replace", newline="") as f:
+        for _ in range(linhas):
+            ln = f.readline()
+            if not ln:
+                break
+            brutas.append(ln.rstrip("\r\n"))
+    cheias = [b for b in brutas if b.strip()][:50]
+    sep, melhor = ";", -1.0
+    for s_ in SEPARADORES:
+        cont = [b.count(s_) for b in cheias]
+        if not cont or max(cont) == 0:
+            continue
+        moda = max(set(cont), key=cont.count)
+        nota = moda * cont.count(moda) / len(cont) + 0.01 * max(cont)        # constância entre as linhas, depois a quantidade
+        if nota > melhor:
+            sep, melhor = s_, nota
+    linhas_out = []
+    for b in brutas:
+        if not b.strip():
+            linhas_out.append([])
+            continue
+        campos = next(csv.reader([b], delimiter=sep), [])
+        linhas_out.append([c if c.strip() != "" else None for c in campos])
+    return sep, enc, linhas_out
 
 
 def nomes_aceitos(spec: dict) -> list[str]:
@@ -98,8 +190,8 @@ def _texto(v) -> str:
 
 def confere_conteudo(valores: list, tipo: str) -> float:
     """Fração das linhas preenchidas (até 100) compatível com o tipo esperado. 1.0 sem tipo ou sem dados."""
-    vals = [_texto(v) for v in valores[:LINHAS_AMOSTRA]]
-    vals = [v for v in vals if v]
+    originais = [v for v in valores[:LINHAS_AMOSTRA] if _texto(v)]
+    vals = [_texto(v) for v in originais]
     if not tipo or not vals:
         return 1.0
     dig = [re.sub(r"\.0+$", "", v.replace(" ", "")) for v in vals]
@@ -118,7 +210,7 @@ def confere_conteudo(valores: list, tipo: str) -> float:
     if tipo == "data":
         return sum(bool(re.match(r"^(\d{4}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4}|\d{1,2}[-/.]\d{4}$|(19|20)\d{2}(0[1-9]|1[0-2])(\d{2})?$|[A-Za-zç]{3,}[\s/.-]*\d{4}$"
                                 r"|[01]\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(\.0)?$)", v))
-                   or hasattr(valores[0], "year") for v in vals) / len(vals)
+                   or hasattr(o, "year") for v, o in zip(vals, originais)) / len(vals)
     if tipo in ("numero", "codigo"):
         num = 0
         for v in vals:
@@ -265,21 +357,22 @@ def _abas_em_partes(caminho: Path):
     """
     ext = caminho.suffix.lower()
     if ext in (".csv", ".txt"):
-        enc = encoding_csv(caminho)
-        sep, topo = ";", None
-        for s in (";", ",", "\t", "|"):
-            topo = pd.read_csv(caminho, sep=s, header=None, dtype=str, encoding=enc, nrows=LINHAS_TOPO, on_bad_lines="skip")
-            if topo.shape[1] > 3:
-                sep = s
-                break
-        primeiras = topo.where(topo.notna(), None).values.tolist()
+        sep, enc, primeiras = topo_csv(caminho, LINHAS_TOPO)
 
         def ler_csv(indices, inicio):
+            """Colunas pedidas, da linha física seguinte a `inicio` em diante (skiprows conta as linhas físicas, inclusive as em
+            branco – o mesmo índice de topo_csv). Linha que o leitor descarta (aspas abertas, colunas a mais) é contada em
+            '_descartadas' para o aviso da importação."""
+            import warnings
             out = {j: [] for j in indices}
-            for bloco in pd.read_csv(caminho, sep=sep, header=None, dtype=str, encoding=enc, skiprows=inicio + 1, usecols=list(indices),
-                                     on_bad_lines="skip", chunksize=500_000, low_memory=False):
-                for j in indices:
-                    out[j].extend(bloco[j].tolist() if j in bloco else [None] * len(bloco))
+            with warnings.catch_warnings(record=True) as avisos_pd:
+                warnings.simplefilter("always")
+                for bloco in pd.read_csv(caminho, sep=sep, header=None, dtype=str, encoding=enc, encoding_errors="replace",
+                                         skiprows=inicio + 1, usecols=list(indices), on_bad_lines="warn", chunksize=500_000,
+                                         low_memory=False):
+                    for j in indices:
+                        out[j].extend(bloco[j].tolist() if j in bloco else [None] * len(bloco))
+            out["_descartadas"] = sum(str(w.message).count("Skipping line") for w in avisos_pd)
             return out
         yield "csv", primeiras, ler_csv
         return
@@ -333,19 +426,22 @@ def _aba_linha_a_linha(caminho: Path, aba: str):
         wb.close()
 
 
-def ler_planilha(caminho: str | Path, tipo: str, pasta_config: str | Path | None = None, mapa_fixo: dict | None = None) -> list[ResultadoLeitura]:
+def ler_planilha(caminho: str | Path, tipo: str, pasta_config: str | Path | None = None, mapa_fixo: dict | None = None,
+                 cfg: Configuracao | None = None) -> list[ResultadoLeitura]:
     """Lê um arquivo (todas as abas) e devolve, por aba reconhecida, os dados já com as colunas padronizadas.
 
     `mapa_fixo` = {campo: coluna} confirmado pelo usuário na conferência (vale para todas as abas que tiverem essas colunas);
     os campos não informados seguem o reconhecimento automático. Guarda só as colunas usadas (arquivos de ERP têm dezenas).
+    `cfg` = configuração do projeto (layouts e parâmetros do cliente); sem ela, `pasta_config` ou a global.
     """
-    cfg = Configuracao(Path(pasta_config)) if pasta_config else Configuracao()
+    cfg = cfg or (Configuracao(Path(pasta_config)) if pasta_config else Configuracao())
     layouts = cfg.layouts()
     campos = layouts[tipo]["campos"]
+    supridos = campos_supridos(campos, cfg)
     caminho = Path(caminho)
     res = []
     nomes_modelo = {normalizar_texto(v["aba_modelo"]): k for k, v in layouts.items() if isinstance(v, dict) and "aba_modelo" in v}
-    fixo = {k: v for k, v in (mapa_fixo or {}).items() if v}
+    fixo = {k: celula_texto(v) for k, v in (mapa_fixo or {}).items() if v}
     partes = list(_nomes_abas(caminho))
     so_modelo = any(normalizar_texto(a) in nomes_modelo for a in partes)
     for aba, primeiras, ler in _abas_em_partes(caminho):
@@ -356,29 +452,36 @@ def ler_planilha(caminho: str | Path, tipo: str, pasta_config: str | Path | None
             continue
         topo = pd.DataFrame([list(r) for r in primeiras])
         i, pont = achar_cabecalho(topo, campos)
-        cab = [str(c).strip() if c is not None and str(c) != "nan" else "" for c in topo.iloc[i].tolist()]
+        cab = [celula_texto(c) for c in topo.iloc[i].tolist()]
         if fixo and sum(c in cab for c in fixo.values()) >= max(2, len(fixo) // 2):
             pont = max(pont, 2)
         if pont < 2:
             continue  # aba sem as colunas esperadas (ex.: tabela auxiliar)
         mapa, faltando, origem = mapear_detalhado(cab, campos, amostra_colunas(cab, topo.iloc[i + 1:]))
-        for campo, col in fixo.items():                    # escolha do usuário prevalece
-            if campo in campos and col in cab:
-                mapa = {k: v for k, v in mapa.items() if v != col}
-                mapa[campo] = col
+        mapa = aplicar_escolhas(mapa, fixo, campos, cab)
         mes_nome = mes_unico_pelo_nome(str(aba), caminho.name) if "periodo" in campos and "periodo" not in mapa else ""
         faltando = [c for c, spec in campos.items() if spec.get("obrigatorio") and c not in mapa and spec.get("alternativa") not in mapa
-                    and not (c == "periodo" and mes_nome)]
+                    and not (c == "periodo" and mes_nome) and c not in supridos]
         # por posição: cabeçalho repetido (duas colunas "CFOP", por exemplo) usa a primeira ocorrência
         indices = {campo: cab.index(col) for campo, col in mapa.items()}
+        avisos = []
+        if {"pis", "cofins"} <= set(indices) and "pis_cofins" in campos and "pis_cofins" not in indices \
+                and indices["pis"] == indices["cofins"]:          # a mesma coluna nos dois: é o total (PIS + COFINS), não soma duas vezes
+            indices["pis_cofins"] = indices.pop("pis"); indices.pop("cofins")
+            avisos.append(f"A coluna {cab[indices['pis_cofins']]} foi indicada para PIS e para COFINS: usada uma vez, como PIS + COFINS (total)")
         brutos = ler(sorted(set(indices.values())), i)
+        descartadas, a_mais = int(brutos.pop("_descartadas", 0) or 0), int(brutos.pop("_colunas_a_mais", 0) or 0)
         dados = pd.DataFrame({campo: brutos[j] for campo, j in indices.items()})
         del brutos
         total_linhas = i + 1 + len(dados)
         dados = dados.dropna(how="all")
-        avisos = []
+        mil = lambda n: f"{n:,}".replace(",", ".")
+        if descartadas:
+            avisos.append(f"{mil(descartadas)} linha(s) do arquivo descartada(s) na leitura (formato inválido: aspas abertas ou colunas a mais)")
+        if a_mais:
+            avisos.append(f"{mil(a_mais)} linha(s) com mais colunas que o cabeçalho (separador dentro do texto, sem aspas?): "
+                          "os valores podem ter deslocado de coluna – confira o arquivo")
         if caminho.suffix.lower() != ".csv" and total_linhas >= LIMITE_LINHAS_EXCEL - 100:
-            mil = lambda n: f"{n:,}".replace(",", ".")
             avisos.append(f"A aba tem {mil(total_linhas)} linhas, no limite do Excel ({mil(LIMITE_LINHAS_EXCEL)}): confira se o arquivo não foi "
                           "cortado (se foi, peça a extração em CSV ou dividida por período)")
         if mes_nome:   # planilha de um mês só, sem coluna de data: o mês vem do nome da aba ou do arquivo
@@ -386,6 +489,26 @@ def ler_planilha(caminho: str | Path, tipo: str, pasta_config: str | Path | None
             avisos.append(f"Período pelo nome da aba/arquivo: {mes_nome}")
         res.append(ResultadoLeitura(str(caminho), str(aba), dados, mapa, faltando, avisos))
     return res
+
+
+def campos_supridos(campos: dict, cfg: Configuracao | None) -> set:
+    """Campos obrigatórios sem coluna que um parâmetro do projeto supre (`padrao_parametro` no layout, ex.: CST PIS/COFINS das
+    Entradas pelo parâmetro cst_pis_cofins_padrao_entradas)."""
+    if cfg is None:
+        return set()
+    g = cfg.gerais()
+    return {c for c, spec in campos.items() if spec.get("padrao_parametro") and str(g.get(spec["padrao_parametro"], "") or "").strip()}
+
+
+def aplicar_escolhas(mapa: dict, fixo: dict, campos: dict, cab: list) -> dict:
+    """Colunas escolhidas pelo usuário prevalecem. A coluna escolhida sai dos campos achados AUTOMATICAMENTE; se o próprio usuário
+    indicou a mesma coluna em dois campos (ex.: CNPJ como Loja e como CNPJ), as duas escolhas valem."""
+    escolhidas = {col for campo, col in fixo.items() if campo in campos and col in cab}
+    mapa = {k: v for k, v in mapa.items() if v not in escolhidas or k in fixo}
+    for campo, col in fixo.items():
+        if campo in campos and col in cab:
+            mapa[campo] = col
+    return mapa
 
 
 def _nomes_abas(caminho: Path) -> list[str]:
@@ -399,19 +522,21 @@ def _nomes_abas(caminho: Path) -> list[str]:
 
 
 def _ler_um(args):
-    caminho, tipo, fixo = args
-    return ler_planilha(caminho, tipo, None, fixo)
+    caminho, tipo, fixo, cfg = args
+    return ler_planilha(caminho, tipo, None, fixo, cfg)
 
 
-def ler_varios(caminhos: list[str | Path], tipo: str, paralelo: bool = True, mapas: dict | None = None) -> list[ResultadoLeitura]:
+def ler_varios(caminhos: list[str | Path], tipo: str, paralelo: bool = True, mapas: dict | None = None,
+               cfg: Configuracao | None = None) -> list[ResultadoLeitura]:
     """`mapas` = {caminho: {campo: coluna}} confirmados na conferência dos documentos.
 
     Arquivos pequenos (até LIMITE_PARALELO_MB) são lidos em paralelo; os grandes, um de cada vez, para não faltar memória.
     """
-    return [r for p in iter_leituras(caminhos, tipo, paralelo, mapas) for r in p]
+    return [r for p in iter_leituras(caminhos, tipo, paralelo, mapas, cfg) for r in p]
 
 
-def iter_leituras(caminhos: list[str | Path], tipo: str, paralelo: bool = True, mapas: dict | None = None):
+def iter_leituras(caminhos: list[str | Path], tipo: str, paralelo: bool = True, mapas: dict | None = None,
+                  cfg: Configuracao | None = None):
     """Como ler_varios, mas devolve arquivo por arquivo (lista de abas), para gravar e liberar a memória entre um e outro."""
     caminhos = [Path(c) for c in caminhos]
     fixo = lambda c: (mapas or {}).get(str(c)) or (mapas or {}).get(c.name)
@@ -419,12 +544,12 @@ def iter_leituras(caminhos: list[str | Path], tipo: str, paralelo: bool = True, 
     grandes = [c for c in caminhos if c not in pequenos]
     if paralelo and len(pequenos) > 1:
         with ProcessPoolExecutor(max_workers=min(len(pequenos), 4)) as ex:
-            yield from ex.map(_ler_um, [(c, tipo, fixo(c)) for c in pequenos])
+            yield from ex.map(_ler_um, [(c, tipo, fixo(c), cfg) for c in pequenos])
     else:
         for c in pequenos:
-            yield ler_planilha(c, tipo, None, fixo(c))
+            yield ler_planilha(c, tipo, None, fixo(c), cfg)
     for c in grandes:
-        yield ler_planilha(c, tipo, None, fixo(c))
+        yield ler_planilha(c, tipo, None, fixo(c), cfg)
 
 
 # ---------------------------------------------------------------- pistas no nome do arquivo / da aba

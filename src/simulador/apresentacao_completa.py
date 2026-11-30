@@ -18,7 +18,7 @@ from pptx.enum.chart import XL_CHART_TYPE, XL_TICK_LABEL_POSITION
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 
 from .despesas import normaliza
-from .apresentacao import CAPA, GOLD, GREEN, LIGHT, LOGO_COR, MESES, MUTED, NAVY, NAVY_L, RED, WHITE, Deck, br, curto
+from .apresentacao import CAPA, GOLD, GREEN, LIGHT, LOGO_COR, MESES, MUTED, NAVY, NAVY_L, RED, WHITE, Deck, beneficios_txt, br, curto, salvar_pptx
 from .apresentacao import pp as _pp
 from .config import Configuracao
 from .despesas import A_IDENTIFICAR, GRUPO_FORA, GRUPO_IR, GRUPO_OPERACAO, ORDEM_GRUPOS, resumo_vinculo, tratamentos
@@ -62,6 +62,26 @@ def _capa(d: Deck, cliente: str, base: str) -> None:
          anchor=MSO_ANCHOR.MIDDLE)
     d.tb(s, 0.8, 6.2, 11.73, 0.4, f"Base: {base}  |  {MESES[date.today().month - 1].capitalize()} de {date.today().year}", size=13,
          color=RGBColor(0xC9, 0xD3, 0xE3), align=PP_ALIGN.CENTER)
+
+
+def _verbo(v: float, tol: float = 1e-9) -> str:
+    """Verbo pelo sinal da variação: sobe / cai / não muda."""
+    return "sobe" if v > tol else ("cai" if v < -tol else "não muda")
+
+
+def _mov(v: float, fmt) -> str:
+    """“sobe R$ x mi” / “cai R$ x mi” / “fica praticamente estável” (abaixo de R$ 0,005 mi)."""
+    return "fica praticamente estável" if abs(v) < 0.005e6 else f"{_verbo(v)} {fmt(v).lstrip('+−')}"
+
+
+def _origem_ebit(dE: float, dlb: float, ganho: float) -> str:
+    """De onde vem a variação do EBIT (lucro bruto x outras despesas e receitas), sem supor o sinal nem o tamanho de cada parte."""
+    sg_ = lambda v: ("+" if v >= 0 else "−") + f"R$ {_m(abs(v))} mi"
+    if abs(dE) < 0.005e6:
+        return f"o EBIT praticamente não muda: lucro bruto {sg_(dlb)} e outras despesas e receitas {sg_(ganho)}."
+    if abs(dlb) >= 0.8 * abs(dE) and (dlb >= 0) == (dE >= 0) and abs(ganho) <= 0.2 * abs(dE):
+        return f"quase toda a variação vem do lucro bruto (operação, {sg_(dlb)}); as outras despesas e receitas somam {sg_(ganho)}."
+    return f"variação = lucro bruto {sg_(dlb)} + outras despesas e receitas {sg_(ganho)}."
 
 
 def _esquerda(tb_, col: int, n: int) -> None:
@@ -133,73 +153,12 @@ def _subtexto(tb_, i: int, texto: str, tam: int = 8) -> None:
     r = p.add_run(); r.text = texto; r.font.size = Pt(tam); r.font.color.rgb = MUTED; r.font.italic = True
 
 
-def _baloes(d: Deck, s, ch, anos, IA, par, marcos, X=0.6, Y=1.85, W=12.1, H=4.3, serie: str = EBIT, escala: tuple = (EBIT,)) -> None:
-    """Balões com o motivo da variação da série (EBIT) nos anos-marco: lucro bruto + outras despesas e receitas."""
-    import math
-    from lxml import etree
-    from pptx.enum.shapes import MSO_SHAPE
-    from pptx.oxml.ns import qn
-    from pptx.util import Inches, Pt
-    from .apresentacao import _tributos_ano
-    vals = [IA.at[e, a] / 1e6 for e in escala for a in anos]
-    passo = 50 if max(vals) > 200 else 20
-    topo = math.ceil(max(vals) * 1.7 / passo) * passo
-    base = min(0.0, math.floor(min(vals) * 1.2 / passo) * passo)
-    ch.value_axis.minimum_scale = base; ch.value_axis.maximum_scale = topo
-    ch.value_axis.tick_labels.number_format = "#,##0"
-    px0, py0, pw, ph = 0.06, 0.05, 0.92, 0.78
-    plot = ch._chartSpace.chart.plotArea
-    lay = plot.find(qn("c:layout"))
-    if lay is None:
-        lay = etree.Element(qn("c:layout")); plot.insert(0, lay)
-    for c in list(lay):
-        lay.remove(c)
-    ml = etree.SubElement(lay, qn("c:manualLayout"))
-    for tag, val in (("layoutTarget", "inner"), ("xMode", "edge"), ("yMode", "edge"), ("x", px0), ("y", py0), ("w", pw), ("h", ph)):
-        etree.SubElement(ml, qn(f"c:{tag}")).set("val", str(val))
-    n = len(anos); slot = W * pw / n
-    marcos = [a for a in marcos if a in anos]
-    m = len(marcos)
-    bw = min(3.9, (W - 0.2 * (m - 1)) / max(m, 1)); bh = 0.44 if bw >= 3.5 else 0.62
-    a0 = anos[0]
-    for k_, a in enumerate(marcos):
-        i = anos.index(a)
-        cx = X + W * px0 + slot * (i + 0.5)
-        alto = max(IA.at[e, a] for e in escala) / 1e6
-        py = Y + H * py0 + H * ph * (1 - (alto - base) / (topo - base))
-        bx = X + (k_ * (W - bw) / (m - 1) if m > 1 else min(max(cx - bw / 2, 0), W - bw))
-        # o balão desce até logo acima das barras que ele cobre (rabicho curto)
-        ys = [Y + H * py0 + H * ph * (1 - (max(IA.at[e, b_] for e in escala) / 1e6 - base) / (topo - base))
-              for j_, b_ in enumerate(anos) if bx - slot / 2 <= X + W * px0 + slot * (j_ + 0.5) <= bx + bw + slot / 2]
-        by = max(Y + 0.02, min(ys + [py]) - bh - 0.45)
-        b = s.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGULAR_CALLOUT, Inches(bx), Inches(by), Inches(bw), Inches(bh))
-        b.fill.solid(); b.fill.fore_color.rgb = LIGHT; b.line.color.rgb = NAVY; b.line.width = Pt(1); b.shadow.inherit = False
-        b.adjustments[0] = (cx - (bx + bw / 2)) / bw
-        b.adjustments[1] = (py - 0.25 - (by + bh / 2)) / bh
-        tf = b.text_frame; tf.word_wrap = True; tf.vertical_anchor = MSO_ANCHOR.TOP
-        tf.margin_left = tf.margin_right = Inches(0.05); tf.margin_top = Inches(0.02); tf.margin_bottom = Inches(0.01)
-        anterior = anos[i - 1] if i else a
-        cab = f"{a} · " + (_tributos_ano(par.loc[anterior], par.loc[a], 2) if a in par.index and anterior in par.index else "")
-        linhas = [(cab, 8, True, NAVY)]
-        for cen, I, cor in (("", IA, NAVY),):
-            dll = I.at[serie, a] - I.at[serie, a0]
-            dlb = I.at["Variação do lucro bruto frente ao ano-base", a]
-            gd = I.at[GANHO, a]
-            sinal = lambda v: ("+" if v >= 0 else "−") + br(abs(v) / 1e6, 2)
-            linhas.append((f"EBIT {sinal(dll)} = lucro bruto {sinal(dlb)} · outras despesas e receitas {sinal(gd)}",
-                           8, False, cor))
-        for k, (tx, tam, neg, c) in enumerate(linhas):
-            pg = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
-            pg.alignment = PP_ALIGN.LEFT
-            r = pg.add_run(); r.text = tx; r.font.size = Pt(tam); r.font.bold = neg; r.font.color.rgb = c
-
-
 def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuracao | None = None, cliente: str = "",
                         modelo: str = "resumido") -> Path:
     """modelo = "resumido" (anos-chave: ano-base, 2027 e regime pleno) ou "completo" (acrescenta a DRE e os indicadores de todos os
     anos nos dois cenários e a lista inteira de contas a identificar)."""
     from pptx.util import Inches
-    cfg = cfg or Configuracao(); destino = Path(destino)
+    cfg = cfg or Configuracao(projeto=Path(pasta)); destino = Path(destino)
     COMPLETO = modelo == "completo"
     R = montar(pasta, cfg)
     cl, calc, anos = R["cl"], R["calc"], R["anos"]
@@ -212,8 +171,22 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
     par = cfg.parametros_anos().set_index("ano")
     IA = R["A"]["indicadores"].set_index("indicador")
     APA = R["A"]["apuracao"]
-    d = Deck(f"{cliente} · DRE consolidada com a reforma tributária (operação + outras despesas e receitas) · BMS Consultoria Tributária".strip(" ·"))
-    _capa(d, cliente, f"ECD {a0} e simulação da operação")
+    renov = cfg.gerais_num("renovacao_imobilizado_ano", 0.1)
+    # aluguel em imóvel que já integrou o patrimônio (classe loc_pr_integrou): só com valor o texto cita o PIS/COFINS perdido nele
+    loc_pr = float(calc.loc[calc["tratamento"] == "loc_pr_integrou", "valor"].abs().sum()) if "tratamento" in calc else 0.0
+    perdido_aluguel = ", menos o PIS/COFINS perdido no aluguel de imóveis que já integraram o patrimônio" if loc_pr > 0.5e3 else ""
+    # anexos de redução e alíquota zero com receita no módulo 1 (para não citar o que o cliente não vende)
+    try:
+        from . import banco
+        _con = banco.conectar(Path(pasta) / "simulador.db", base=False)
+        try:
+            ben_txt = beneficios_txt(_con, cfg)
+        finally:
+            _con.close()
+    except Exception:  # noqa: BLE001
+        ben_txt = ""
+    d = Deck(f"{cliente or 'Cliente'} · DRE consolidada com a reforma tributária (operação + outras despesas e receitas) · BMS Consultoria Tributária".strip(" ·"))
+    _capa(d, cliente or "Cliente", f"ECD {a0} e simulação da operação")
 
     # ---- premissas (no começo)
     s = d.slide("Premissas", "Premissas do resultado consolidado")
@@ -225,7 +198,9 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
         "Compras e despesas: o fornecedor mantém o preço líquido de tributos. Os tributos embutidos que acabam saem do custo (IPI e PIS/COFINS "
         "monofásico em 2027, ICMS-ST e ICMS de 2029 a 2033); o IBS/CBS cobrado gera crédito conforme o tratamento.",
         "Outras receitas: débito de IBS/CBS por fora.",
-        "Depreciação: o crédito de IBS/CBS entra conforme o imobilizado é renovado (10% ao ano a partir de 2027).",
+        (f"Depreciação: o crédito de IBS/CBS entra conforme o imobilizado é renovado ({br(renov * 100, 0)}% ao ano a partir de 2027)."
+         if renov > 0 else "Depreciação: sem crédito de IBS/CBS na simulação (renovação do imobilizado não considerada – chave "
+                           "renovacao_imobilizado_ano = 0)."),
         "A DRE para no resultado operacional (EBIT), depois das outras despesas e receitas: o foco são os tributos indiretos. Resultado "
         "financeiro e IR/CSLL ficam fora; receitas não recorrentes ficam pelo valor contábil, sem efeito.",
         "Alíquotas: cronograma da LC 214/2025 (teste em 2026, CBS em 2027, IBS gradual de 2029 a 2032, regime pleno em 2033); volume e "
@@ -266,8 +241,8 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
     cat[cl["tratamento"] == A_IDENTIFICAR] = "A identificar com a empresa"
     cat[cl["tipo"] == "fora"] = "Compensação (fora do resultado)"
     if "ger_grupo" in cl.columns:                                               # DRE gerencial: financeiro e IR pelo grupo do cliente
-        from .dre_gerencial import FORA_DA_DRE
-        cat[cl["ger_grupo"].isin(FORA_DA_DRE) & (cl["tipo"] != "operacao")] = ""
+        from .dre_gerencial import eh_fora
+        cat[eh_fora(cl["ger_grupo"], cfg) & (cl["tipo"] != "operacao")] = ""
     else:
         cat[cl["grupo_dre"].isin([GRUPO_IR, "Resultado financeiro"])] = ""          # fora da DRE operacional
     ordem = ["Operação – vendas, tributos e CMV (módulo 1)", "Despesa que gera crédito de IBS/CBS", "Despesa sem crédito (uso e consumo pessoal)",
@@ -278,11 +253,14 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
     d.tabela(s, 0.6, 1.8, 7.4, 0.36 * (len(linhas) + 1), ["Categoria", "Contas", "Valor (R$ mi)"], linhas, [5.0, 0.9, 1.5], size=11,
              destaque=lambda i: linhas[i][0].startswith("Despesa que gera") or linhas[i][0].startswith("Outra receita"))
     cred_base = float(-cl.loc[cat == "Despesa que gera crédito de IBS/CBS", "valor"].sum())
+    tc = (cl[cat == "Despesa que gera crédito de IBS/CBS"].assign(av=lambda t: -t["valor"]).groupby("tratamento")["av"].sum()
+          .sort_values(ascending=False))
+    nomes_tc = [_corta(str(trat.loc[k, "descricao"]).split(":")[0], 34).lower() for k in tc[tc > 0].index[:6] if k in trat.index]
+    lista_tc = (" – " + ", ".join(nomes_tc)) if nomes_tc else ""
     d.box(s, 8.3, 1.8, 4.4, 4.6, LIGHT)
     d.tb(s, 8.5, 1.9, 4.0, 4.4, [[("Ponto de atenção", {"bold": True, "color": NAVY, "size": 15})],
                                  [(f"R$ {_m(cred_base)} mi", {"bold": True, "color": GREEN, "size": 22})],
-                                 [("de despesas passam a gerar crédito de IBS/CBS – energia, serviços de terceiros, materiais, fretes, "
-                                   "aluguel de PJ, tarifas e depreciação dos bens.", {})],
+                                 [(f"de despesas passam a gerar crédito de IBS/CBS{lista_tc}.", {})],
                                  [("Folha, tributos e provisões não são aquisição de bem ou serviço: ficam sem efeito. Resultado financeiro e IR/CSLL ficam fora "
                                    "da DRE operacional.", {})]],
          size=12)
@@ -291,15 +269,15 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
     fora = [GRUPO_IR, GRUPO_FORA, GRUPO_OPERACAO, "Outras receitas operacionais"]
     gcol = "grupo_dre"
     if "ger_grupo" in calc.columns:                       # DRE gerencial: crédito por grupo do cliente (T)
-        from .dre_gerencial import FORA_DA_DRE
-        gcol, fora = "ger_grupo", list(FORA_DA_DRE)
+        from .dre_gerencial import fora_da_dre
+        gcol, fora = "ger_grupo", list(fora_da_dre(cfg))
     de = calc[(calc["tipo"] == "despesa") & ~calc[gcol].isin(fora)]
     pv = de.pivot_table(index=gcol, columns="ano", values="cred_ibs_cbs", aggfunc="sum").fillna(0.0)
     hoje = de[de["ano"] == a0].groupby(gcol)["cred_pc_hoje"].sum()
     base_g = de[de["ano"] == a0].groupby(gcol)["valor"].sum()
     if gcol == "ger_grupo":
-        from .dre_gerencial import ORDEM_T
-        ordem_g = [g for b in ORDEM_T.values() for g in b]
+        from .dre_gerencial import ordem_t
+        ordem_g = [g for b in ordem_t(cfg).values() for g in b]
         grupos = [x for x in ordem_g if x in pv.index] + sorted(x for x in pv.index if x not in ordem_g)
         grupos = [x for x in grupos if abs(float(base_g.get(x, 0))) >= 0.5e3 or float(pv.loc[x].abs().max()) >= 0.5e3]
     else:
@@ -313,15 +291,25 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
     detalhe = {g_: _principais(g_) for g_ in grupos}
     s = d.slide("Crédito sobre despesas", "Crédito adicional de IBS/CBS sobre as outras despesas",
                 "R$ milhões. Crédito adicional = IBS/CBS creditado − crédito de PIS/COFINS que a despesa já gera hoje (acaba em 2027).")
+    MAX_G = 11                                            # cabe no slide: maiores grupos (pela despesa) + “Demais”
+    resto = []
+    if len(grupos) > MAX_G + 1:
+        maiores = set(sorted(grupos, key=lambda x: -abs(float(base_g.get(x, 0))))[:MAX_G])
+        resto = [x for x in grupos if x not in maiores]
+    vis = [x for x in grupos if x not in resto]
     linhas = [[x, _m(float(base_g.get(x, 0))), _m(float(hoje.get(x, 0))), _m(float(pv.at[x, F])), _m(float(pv.at[x, a1])),
-               _m(float(pv.at[x, a1]) - float(hoje.get(x, 0)))] for x in grupos]
+               _m(float(pv.at[x, a1]) - float(hoje.get(x, 0)))] for x in vis]
+    if resto:
+        linhas.append([f"Demais grupos ({len(resto)})", _m(float(base_g.reindex(resto).sum())), _m(float(hoje.reindex(resto).sum())),
+                       _m(float(pv.loc[resto, F].sum())), _m(float(pv.loc[resto, a1].sum())),
+                       _m(float(pv.loc[resto, a1].sum() - hoje.reindex(resto).sum()))])
     linhas.append(["Total", _m(float(base_g.reindex(grupos).sum())), _m(float(hoje.reindex(grupos).sum())), _m(float(pv.loc[grupos, F].sum())),
                    _m(float(pv.loc[grupos, a1].sum())), _m(float(pv.loc[grupos, a1].sum() - hoje.reindex(grupos).sum()))])
     tb_ = d.tabela(s, 0.6, 1.75, 12.1, 0.36 * (len(linhas) + 1),
                    ["Grupo da DRE (principais contas)", f"Despesa {a0}", "Crédito PIS/COFINS hoje", f"Crédito IBS/CBS {F}", f"Crédito IBS/CBS {a1}",
                     f"Adicional {a1}"], linhas, [4.6, 1.5, 1.5, 1.5, 1.5, 1.5], size=10, destaque=lambda i: i == len(linhas) - 1,
                    cores=lambda i, j: (GREEN if not linhas[i][j].startswith("−") else RED) if j == 5 else None)
-    for i, x in enumerate(grupos, 1):
+    for i, x in enumerate(vis, 1):
         _subtexto(tb_, i, f"({detalhe.get(x, '')})" if detalhe.get(x) else "", 7)
     for row in tb_.rows:
         row.height = Inches(0.36)
@@ -331,7 +319,7 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
               f"pessoal. Maiores fontes em {a1}: " +
               ", ".join(f"{_corta(trat.loc[k, 'descricao'].split(':')[0], 40).lower()} (R$ {_m(v)} mi)" for k, v in top.items()) +
               f". O crédito é efeito de caixa (o fornecedor cobra e a empresa recupera); o ganho no resultado vem do fim dos tributos embutidos "
-              f"no preço, menos o PIS/COFINS perdido no aluguel: R$ {_m(IA.at[GANHO, F])} mi em {F} e R$ {_m(IA.at[GANHO, a1])} mi em {a1}.",
+              f"no preço{perdido_aluguel}: R$ {_m(IA.at[GANHO, F])} mi em {F} e R$ {_m(IA.at[GANHO, a1])} mi em {a1}.",
               rotulo="O que gera: ")
 
     # ---- débito sobre outras receitas: tributo de hoje x tributos do ano (CBS/IBS por fora e o ISS que ainda existe)
@@ -339,7 +327,11 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
     s = d.slide("Débito sobre outras receitas", "Débito de IBS/CBS sobre as outras receitas",
                 f"R$ milhões, com 3 casas. Preço ao cliente mantido: efeito no resultado = tributo de hoje − tributos do ano. "
                 f"{F}: CBS cheia e IBS de teste; {a1}: regime pleno.")
-    if rc.empty:
+    pr_ok = False
+    if not rc.empty:
+        pr0 = rc.pivot_table(index="tratamento", columns="ano", aggfunc="sum", values=["valor", "deb_A"]).fillna(0.0)
+        pr_ok = bool(((pr0[("valor", a0)].abs() >= 0.0005e6) | (pr0[("deb_A", a1)].abs() >= 0.0005e6)).any())
+    if not pr_ok:
         d.tb(s, 0.6, 2.0, 12.1, 1.0, "Não há outras receitas tributáveis no ano-base.", size=16, color=MUTED)
     else:
         rc["pc_hoje"] = rc["valor"] * rc["pc_embutido"]
@@ -397,9 +389,11 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
             cF, iF, eF = v_(ex, "deb_A", F) + v_(ex, "pc_ano", F), v_(ex, "iss_ano", F), v_(ex, "efeito_A", F)
             c1, i1, e1 = v_(ex, "deb_A", a1) + v_(ex, "pc_ano", a1), v_(ex, "iss_ano", a1), v_(ex, "efeito_A", a1)
             txt.append([(f"Exemplo – {nome}: ", {"bold": True, "color": NAVY}),
-                        (f"em {F} a CBS ({m2(cF)}) é maior que o PIS/COFINS de hoje ({m2(pc0)}), mas o ISS cai de {m2(is0)} para {m2(iF)} "
-                         f"porque o ISS passa a incidir sobre o preço sem a CBS: total {m2(cF + iF)} contra {m2(pc0 + is0)} hoje, efeito {m2(eF)}. Em {a1} o ISS acaba e "
-                         f"o IBS/CBS ({m2(c1 + i1)}) supera os {m2(pc0 + is0)} de hoje: efeito {m2(e1)}.", {})])
+                        (f"em {F} a CBS ({m2(cF)}) é {'maior' if cF > pc0 else ('menor' if cF < pc0 else 'igual')} que o PIS/COFINS de hoje "
+                         f"({m2(pc0)}) e o ISS {_verbo(iF - is0, 0.0005e6).replace('não muda', 'vai')} de {m2(is0)} para {m2(iF)} "
+                         f"(o ISS passa a incidir sobre o preço sem a CBS): total {m2(cF + iF)} contra {m2(pc0 + is0)} hoje, efeito {m2(eF)}. "
+                         f"Em {a1} o ISS acaba e o IBS/CBS ({m2(c1 + i1)}) "
+                         f"{'supera' if c1 + i1 > pc0 + is0 else 'fica abaixo de'} os {m2(pc0 + is0)} de hoje: efeito {m2(e1)}.", {})])
         d.tb(s, 0.6, y, 12.1, 7.0 - y, txt, size=11)
 
     # ---- apuração (com a receita bruta para dar a escala)
@@ -420,7 +414,8 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
     d.leitura(s, 1.95 + 0.34 * (len(linhas) + 1),
               f"o crédito de IBS/CBS sobre outras despesas reduz o tributo a recolher em R$ {_m(APA.at[F, 'cred_ibs_cbs_despesas'])} mi em {F} e "
               f"R$ {_m(APA.at[a1, 'cred_ibs_cbs_despesas'])} mi em {a1}, compensado pelo IBS/CBS pago aos fornecedores (efeito de caixa). "
-              "O recolhido pela empresa cai porque o tributo passa a ser pago ao longo da cadeia; a carga sobre o preço ao consumidor é a última linha.",
+              f"O recolhido pela empresa {_verbo(float(APA.at[a1, 'total_recolher']) - float(APA.at[a0, 'total_recolher']), 0.005e6)} "
+              f"de {a0} a {a1} (com crédito amplo, o tributo passa a ser pago ao longo da cadeia); a carga sobre o preço ao consumidor é a última linha.",
               rotulo="O que gera: ")
 
     # ---- tributos no balanço (a recuperar e a recolher)
@@ -458,7 +453,7 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
             cred = lin_(c, "CBS/IBS a recuperar (saldo credor, 2 meses)")
             expl = (f"O ICMS a recuperar acaba com o ICMS; o saldo do fim de 2032 (R$ {_m(lin_(c, 'Saldo credor de ICMS a compensar com IBS (EC 132)'))} "
                     f"mi) vira crédito a compensar com o IBS em até 240 meses. O PIS/COFINS a recuperar é usado contra a CBS de {F}. "
-                    "A recolher cai porque o IBS/CBS tem crédito amplo e é apurado mês a mês.")
+                    f"A recolher {_verbo(float(ps[str(a1)]) - float(ps['atual']), 0.005e6)} até {a1} (o IBS/CBS tem crédito amplo e é apurado mês a mês).")
             if cred > 0.005e6:
                 expl += f" Com os créditos acima dos débitos, surge CBS/IBS a recuperar (R$ {_m(cred)} mi)."
             X0 = 0.6 + sum(larg) + 0.25; W0 = 13.333 - 0.6 - X0
@@ -500,10 +495,14 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
                 f"em {F} e R$ {_m(IA.at[EBIT, a1])} mi em {a1}: lucro bruto {'+' if vlb >= 0 else '−'}R$ {_m(abs(vlb))} mi (troca dos "
                 f"tributos sobre vendas e custo sem os tributos embutidos) e outras despesas e receitas R$ {_m(IA.at[GANHO, a1])} mi.", size=11)
     if COMPLETO:
-        s = d.slide("Indicadores", "Indicadores ano a ano", CENARIOS["A"] + ". Valores em R$ milhões.")
-        linhas = [[_corta(n_, 60)] + [fmt_(IA, n_, a) for a in anos] for n_ in IA.index]
-        d.tabela(s, 0.6, 1.8, 12.1, 0.3 * (len(linhas) + 1), ["Indicador"] + [str(a) for a in anos], linhas,
-                 [3.95] + [8.15 / len(anos)] * len(anos), size=9)
+        todas = [[_corta(n_, 60)] + [fmt_(IA, n_, a) for a in anos] for n_ in IA.index]
+        POR = 14                                          # 14 linhas × 0,3" por página: não sai do slide
+        blocos = [todas[i:i + POR] for i in range(0, len(todas), POR)]
+        for k, linhas in enumerate(blocos, 1):
+            s = d.slide("Indicadores", "Indicadores ano a ano" + (f" ({k}/{len(blocos)})" if len(blocos) > 1 else ""),
+                        CENARIOS["A"] + ". Valores em R$ milhões.")
+            d.tabela(s, 0.6, 1.8, 12.1, 0.3 * (len(linhas) + 1), ["Indicador"] + [str(a) for a in anos], linhas,
+                     [3.95] + [8.15 / len(anos)] * len(anos), size=9)
 
     # ---- impacto por indicador: linha (receitas, lucro bruto, margens, carga) e cartões (EBITDA/EBIT, ganho das outras despesas)
     import math
@@ -569,18 +568,20 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
                 [(f"de receita líquida em {a1}, com a mesma receita bruta (R$ {_m(rb0)} mi).", {})],
                 [("Por quê: ", {"bold": True, "color": NAVY}),
                  (f"os tributos sobre vendas passam de R$ {_m(trib0)} mi ({pp(trib0 / rb0)} da receita bruta) para R$ {_m(trib1)} mi "
-                  f"({pp(trib1 / rb0)}) em {a1}: ICMS e PIS/COFINS saem, CBS e IBS entram com as reduções da cesta e dos produtos (módulo 1). "
-                  f"Em {F} a CBS cheia pesa mais: receita líquida {sg(IA.at['Variação da receita líquida frente ao ano-base', F])}.",
+                  f"({pp(trib1 / rb0)}) em {a1}: ICMS e PIS/COFINS saem, CBS e IBS entram"
+                  + (f" com as reduções e a alíquota zero dos produtos vendidos – {ben_txt} (módulo 1). " if ben_txt else " (módulo 1). ")
+                  + f"Em {F}: receita líquida {sg(IA.at['Variação da receita líquida frente ao ano-base', F])}.",
                   {"size": 11})]])
 
     # 2) lucro bruto (linha)
     s = d.slide("Impacto por indicador", "Lucro bruto", f"R$ milhões, {a0} a {a1}. Receita líquida − custo das mercadorias vendidas (módulo 1).")
     _linha(s, {"Lucro bruto": serie("Lucro bruto")}, "#,##0.00")
     dlb = IA.at["Variação do lucro bruto frente ao ano-base", a1]
+    dcmv = drl - dlb                                     # lucro bruto = receita líquida − CMV
     _quadro(s, [_grande(sg(dlb), dlb >= 0),
                 [(f"de lucro bruto em {a1}: R$ {_m(IA.at['Lucro bruto', a0])} → R$ {_m(IA.at['Lucro bruto', a1])} mi.", {})],
                 [("Por quê: ", {"bold": True, "color": NAVY}),
-                 (f"a receita líquida sobe {sg(drl)} e o custo cai sem os tributos embutidos que acabam (ICMS-ST, monofásico e IPI). "
+                 (f"a receita líquida {_mov(drl, sg)} e o custo {_mov(dcmv, sg)} (tributos embutidos que acabam saem do custo). "
                   f"Em {F}: {sg(IA.at['Variação do lucro bruto frente ao ano-base', F])}.", {"size": 11})]])
 
     # 3) margens (linha)
@@ -595,8 +596,10 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
                 [(f"Margem bruta {pp(mb0)} → {pp(mb1)}; margem EBITDA {pp(IA.at['Margem EBITDA (% da receita líquida)', a0])} → "
                   f"{pp(IA.at['Margem EBITDA (% da receita líquida)', a1])}.", {"size": 11})],
                 [("Por quê: ", {"bold": True, "color": NAVY}),
-                 ("a margem bruta sobe com a troca dos tributos sobre vendas e o custo sem os tributos embutidos; as despesas quase não mudam em "
-                  "valor, então o ganho chega inteiro ao EBITDA e ao EBIT.", {"size": 11})]])
+                 (f"a margem bruta {'sobe' if mb1 >= mb0 else 'cai'} com a troca dos tributos sobre vendas e o custo sem os tributos embutidos; "
+                  + (f"as outras despesas e receitas variam pouco ({sg(IA.at[GANHO, a1])}), então o efeito do lucro bruto chega quase inteiro "
+                     "ao EBITDA e ao EBIT." if abs(IA.at[GANHO, a1]) <= 0.2 * max(abs(dlb), 1.0) else
+                     f"as outras despesas e receitas somam {sg(IA.at[GANHO, a1])} ao EBITDA e ao EBIT."), {"size": 11})]])
 
     # 4) EBITDA e EBIT (cartões)
     s = d.slide("Impacto por indicador", "EBITDA e resultado operacional (EBIT)", f"R$ milhões nos anos-marco; variação frente a {a0}.")
@@ -613,9 +616,8 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
                 [(f"de EBIT em {a1}: R$ {_m(IA.at[EBIT, a0])} → R$ {_m(IA.at[EBIT, a1])} mi; EBITDA "
                   f"{sg(IA.at['Variação do EBITDA frente ao ano-base', a1])}.", {})],
                 [("Por quê: ", {"bold": True, "color": NAVY}),
-                 (f"quase todo o ganho vem do lucro bruto (operação); as outras despesas e receitas somam {sg(IA.at[GANHO, a1])}. "
-                  f"Em {F} o EBIT cai ({sg(IA.at['Variação do EBIT frente ao ano-base', F])}): a CBS cheia entra antes de o ICMS começar a cair.",
-                  {"size": 11})]])
+                 (_origem_ebit(dE, dlb, IA.at[GANHO, a1]) + f" Em {F} o EBIT {_verbo(IA.at['Variação do EBIT frente ao ano-base', F], 0.005e6)} "
+                  f"({sg(IA.at['Variação do EBIT frente ao ano-base', F])}).", {"size": 11})]])
 
     # 5) ganho das outras despesas e receitas (cartões)
     s = d.slide("Impacto por indicador", "Ganho das outras despesas e receitas",
@@ -627,8 +629,8 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
                 [(f"no resultado em {a1} ({sg(IA.at[GANHO, F])} em {F}).", {})],
                 [("Por quê: ", {"bold": True, "color": NAVY}),
                  (f"o crédito de IBS/CBS (R$ {_m(IA.at['Crédito de IBS/CBS sobre outras despesas', a1])} mi em {a1}) é caixa – o fornecedor cobra "
-                  "e a empresa recupera. O ganho no resultado vem dos tributos embutidos que saem do preço (PIS/COFINS cumulativo, ISS, ICMS), "
-                  f"menos o PIS/COFINS perdido no aluguel e o débito sobre outras receitas (R$ {_m(IA.at['Débito de IBS/CBS sobre outras receitas', a1])} mi).",
+                  "e a empresa recupera. O ganho no resultado vem dos tributos embutidos que saem do preço (PIS/COFINS cumulativo, ISS, ICMS)"
+                  f"{perdido_aluguel}, menos o débito sobre outras receitas (R$ {_m(IA.at['Débito de IBS/CBS sobre outras receitas', a1])} mi).",
                   {"size": 11})]])
 
     # 6) carga (linha)
@@ -638,12 +640,14 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
                "Tributos recolhidos pela empresa": serie("Tributos recolhidos pela empresa (% da receita bruta)", 1)}, "0.00%", pct=True)
     c0, c1 = IA.at["Carga sobre o preço ao consumidor (débitos ÷ receita bruta)", a0], IA.at["Carga sobre o preço ao consumidor (débitos ÷ receita bruta)", a1]
     r0_, r1_ = IA.at["Tributos recolhidos pela empresa (% da receita bruta)", a0], IA.at["Tributos recolhidos pela empresa (% da receita bruta)", a1]
-    _quadro(s, [_grande(("▼ " if c1 < c0 else "▲ ") + br(abs(c1 - c0) * 100, 2) + " p.p.", c1 < c0),
+    _quadro(s, [_grande(("▼ " if c1 < c0 else "▲ ") + br(abs(c1 - c0) * 100, 2) + " p.p.", c1 <= c0),
                 [(f"de carga sobre o preço ao consumidor: {pp(c0)} → {pp(c1)} em {a1}.", {})],
                 [(f"Recolhido pela empresa: {pp(r0_)} → {pp(r1_)} da receita bruta.", {"size": 11})],
                 [("Por quê: ", {"bold": True, "color": NAVY}),
-                 ("a carga cai com as reduções de 60% e a alíquota zero da cesta (módulo 1). O recolhido cai mais porque, com crédito amplo, o "
-                  "tributo passa a ser pago ao longo da cadeia: a empresa recolhe só a diferença entre débitos e créditos.", {"size": 11})]])
+                 (("a carga fica praticamente estável" if abs(c1 - c0) < 0.00005 else f"a carga {_verbo(c1 - c0)}") + (f" com as reduções e a alíquota zero dos produtos vendidos ({ben_txt})" if ben_txt else "")
+                  + f" (módulo 1). O recolhido {_verbo(r1_ - r0_, 0.00005)} "
+                  + ("mais " if (r1_ - r0_) < (c1 - c0) < 0 else "") + "porque, com crédito amplo, o tributo passa a ser pago ao longo da "
+                  "cadeia: a empresa recolhe só a diferença entre débitos e créditos.", {"size": 11})]])
 
     # ---- contas a identificar
     ai = contas_a_identificar(cl)
@@ -663,5 +667,5 @@ def gerar_pptx_completo(pasta: Path | str, destino: Path | str, cfg: Configuraca
                      [1.6, 4.3, 4.4, 1.8], size=10)
     d.encerramento()
     destino.parent.mkdir(parents=True, exist_ok=True)
-    d.prs.save(str(destino))
+    salvar_pptx(d.prs, destino)
     return destino

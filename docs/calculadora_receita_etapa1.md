@@ -1,7 +1,7 @@
 # Calculadora da Receita – Etapa 1: reconhecimento e compreensão do projeto
 
 **Data:** 18/11/2026 · **Repositório:** https://github.com/ReceitaFederal/calculadora-rtc-regime-regular
-**Cópia local:** `C:\Users\BMSSP-0155\Desktop\calculadora-rtc-regime-regular` · versão 1.6.1, último commit de 22/10/2026 (`150cccb`)
+**Cópia local:** clone do repositório acima · versão 1.6.1, último commit de 22/10/2026 (`150cccb`)
 **Método:** leitura do README inteiro, do CHANGELOG, do ROADMAP, das ADRs, dos exemplos, da estrutura de pastas, das tabelas do banco
 (scripts Flyway) e de uma primeira olhada nas classes de cálculo. Nada foi executado, compilado nem alterado.
 

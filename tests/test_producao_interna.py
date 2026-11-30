@@ -1,12 +1,17 @@
 """Produção interna: corte de carne sem compra própria custa o R$/kg da peça comprada da família."""
 import pandas as pd
 
+from pathlib import Path
+
 from simulador import custo
 from simulador.config import Configuracao
 
+PROJETO_EXEMPLO = Path(__file__).parent / "fixtures" / "projeto_exemplo"     # famílias de produção interna ficam na config do projeto
+
 
 def test_classificacao_familias():
-    fam = Configuracao().producao_interna()
+    assert Configuracao().producao_interna().empty                           # global: sem famílias (dado de cliente)
+    fam = Configuracao(projeto=PROJETO_EXEMPLO).producao_interna()
     d = pd.Series(["CARNE BOV TRASEIRO L3 COMPRA KG", "CARNE BOV ALCATRA KG", "CARNE BOV ACEM C OSS RESF KG",
                    "CARNE BOV MOIDA CONG CMP 500G", "CHARQUE PA KG", "KETCHUP PREDILECTA 400GR"])
     assert custo.classificar_producao(d, fam, "insumo").tolist()[0] == "bovino traseiro"

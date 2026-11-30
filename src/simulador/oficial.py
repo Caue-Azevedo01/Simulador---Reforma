@@ -213,3 +213,26 @@ def tabela_enquadramento(con, data: str = DATA_REF) -> pd.DataFrame:
     return b.sort_values("faturamento", ascending=False)[
         ["item", "descricao", "ncm", "faturamento", "cclasstrib_final", "reducao_final", "origem", "situacao_lei", "previsto", "texto_anexo",
          "critica_oficial", "alerta_ncm"]]
+
+
+TIPOS_COM_REDUCAO = ("Padrão",)      # tipo de alíquota da tabela oficial em que a redução (0 a 1) é a do cálculo (alíquota × (1 − red))
+
+
+def grupos_oficiais(data: str = DATA_REF) -> pd.DataFrame:
+    """cClassTrib da tabela oficial (config/oficial/classificacoes_oficiais.csv) no formato de config/grupos_cclasstrib.csv: completa
+    os grupos com os códigos da lei que a tabela local não traz. Só os de tipo de alíquota "Padrão" (alíquota de referência × (1 −
+    redução)); os de alíquota fixa, uniforme ou sem alíquota ficam de fora (cálculo próprio – o item segue como cClassTrib desconhecido)."""
+    cols = ["cclasstrib", "grupo", "reducao", "anexo", "artigo_lc214", "descricao"]
+    t = _tabelas()
+    if t is None:
+        return pd.DataFrame(columns=cols)
+    c = _vigente(t["classificacoes"], data)
+    c = c[c["tipo_aliquota"].isin(TIPOS_COM_REDUCAO)].drop_duplicates("cclasstrib")
+    red = pd.to_numeric(c["reducao"].astype(str).str.replace(",", "."), errors="coerce").fillna(0.0)
+    grupo = np.where(red >= 0.9999, "Alíquota Zero", np.where(red <= 1e-9, "Alíquota Padrão",
+                                                             [f"Redução {round(r * 100):.0f}%" for r in red]))
+    an = t["vinculos"].drop_duplicates("cclasstrib").set_index("cclasstrib")["anexo"]
+    anexo = c["cclasstrib"].map(an).fillna("")
+    return pd.DataFrame({"cclasstrib": c["cclasstrib"].str.zfill(6).values, "grupo": grupo, "reducao": red.values,
+                         "anexo": np.where(anexo != "", "Anexo " + anexo, "—"), "artigo_lc214": "—",
+                         "descricao": c["descricao"].astype(str).values})

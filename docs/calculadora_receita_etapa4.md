@@ -11,16 +11,16 @@ Prioridade: **Alta** (corrige resultado ou evita erro) · **Média** (confiabili
 
 ## Resumo
 
-| # | Melhoria | Categoria | Prioridade | Esforço | Efeito no Cliente |
+| # | Melhoria | Categoria | Prioridade | Esforço | Efeito esperado |
 |---|---|---|---|---|---|
-| 1 | Corrigir as 12 revisões manuais sem previsão legal | Melhorar | **Alta** | baixo | R$ 1,7 mi de receita deixa de ter redução indevida (uísque, mortadela, protetor solar…) |
-| 2 | Crítica da revisão manual contra a tabela oficial (REG-011) | Aproveitar | **Alta** | baixo | evita novos casos como o do uísque |
-| 3 | Tabela oficial de enquadramento importada do repositório da Receita | Aproveitar | **Alta** | médio | base oficial e atualizável; hoje 192 de 193 regras já coincidem |
-| 4 | Alerta de NCM provavelmente incorreta (água sanitária 2828.90.11, ovos 0407.11) | Acrescentar | Média | baixo | itens a confirmar com o cliente, sem mudar o cálculo |
+| 1 | Corrigir as revisões manuais sem previsão legal | Melhorar | **Alta** | baixo | itens revisados à mão deixam de ter redução indevida |
+| 2 | Crítica da revisão manual contra a tabela oficial (REG-011) | Aproveitar | **Alta** | baixo | evita novos casos de redução sem previsão legal |
+| 3 | Tabela oficial de enquadramento importada do repositório da Receita | Aproveitar | **Alta** | médio | base oficial e atualizável; quase todas as regras já coincidem |
+| 4 | Alerta de NCM provavelmente incorreta (ex.: água sanitária 2828.90.11, ovos 0407.11) | Acrescentar | Média | baixo | itens a confirmar com o cliente, sem mudar o cálculo |
 | 5 | Aba "Enquadramento x LC 214" no Excel do módulo 1 | Acrescentar | Média | médio | o cliente valida o enquadramento item a item com o texto da lei |
 | 6 | Versão da tabela oficial registrada em cada processamento | Aproveitar | Média | baixo | rastreabilidade do resultado |
 | 7 | Casos oficiais de teste como gabarito | Aproveitar | Média | médio | garante que alíquota efetiva e reduções seguem a regra oficial |
-| 8 | Ajustes pontuais: IS em veículos comerciais (8704), vinhos 2204.21, exclusão 0802 | Melhorar | Baixa | baixo | nenhum no Cliente |
+| 8 | Ajustes pontuais: IS em veículos comerciais (8704), vinhos 2204.21, exclusão 0802 | Melhorar | Baixa | baixo | pequeno no varejo de alimentos |
 | 9 | Documentar a premissa de manutenção do crédito (cesta básica) | Melhorar | Baixa | baixo | confirma a premissa atual do módulo 2 |
 
 **Não recomendo implementar:** API REST, geração/validação de XML de DF-e, cálculo nota a nota com `BigDecimal`, monofasia de combustíveis,
@@ -28,15 +28,14 @@ compras governamentais, fórmulas em JEXL. Estão fora do objetivo do simulador 
 
 ---
 
-## 1. Corrigir as 12 revisões manuais sem previsão legal — Melhorar · Alta
-- **Oportunidade:** a calculadora rejeita cClassTrib incompatível com a NCM; 12 itens do Cliente foram aprovados manualmente em 29/10 com
+## 1. Corrigir as revisões manuais sem previsão legal — Melhorar · Alta
+- **Oportunidade:** a calculadora rejeita cClassTrib incompatível com a NCM; no caso real, alguns itens foram aprovados manualmente com
   redução que a lei não prevê (Etapa 3, item 2.4).
 - **Original:** `NcmAplicavelService.validarNcmAplicavel` → erro REG-011.
 - **Atual:** `beneficios.processar_beneficios` aplica a revisão (`ler_revisoes`) sem crítica; a revisão vale nos próximos processamentos.
-- **Adaptação:** trocar a revisão dos 12 itens no projeto do Cliente para o cClassTrib oficial (ou padrão): uísque, mortadela, apresuntado,
-  sequilho, protetor solar, fermento, shoyu, kit cebola/alho → padrão; sabonete Nivea → 200035 (60%); esmalte e bobina → padrão;
-  frango 200014 → 200003 (mesma redução; só o código).
-- **Benefício:** resultado correto; o lucro bruto de 2027 em diante cai um pouco (redução indevida em R$ 1,7 mi de receita).
+- **Adaptação:** trocar essas revisões no projeto do cliente para o cClassTrib oficial (ou padrão): embutidos, destilados, cosméticos e
+  temperos → padrão; sabonete → 200035 (60%); frango 200014 → 200003 (mesma redução; só o código).
+- **Benefício:** resultado correto; o lucro bruto de 2027 em diante cai um pouco (sai a redução indevida).
 - **Impacto:** só dados do projeto (`dados.db`, tabela de revisões); exige reprocessar o módulo 1.
 - **Validação:** depois de reprocessar, o script da Etapa 3 deve mostrar 0 itens em "reduzimos sem previsão oficial".
 - **Decisão sua:** as revisões foram feitas por você; só altero com a sua aprovação.
@@ -49,7 +48,7 @@ compras governamentais, fórmulas em JEXL. Estão fora do objetivo do simulador 
   do cliente pode estar errada). No processamento, as revisões incompatíveis vão para as pendências e para o Excel.
 - **Benefício:** evita erro humano na revisão em massa.
 - **Impacto:** `beneficios.py`, `painel_qt.py` (RevisaoItem e lista de benefícios), `pendencias.py`.
-- **Validação:** teste pytest com o uísque (2208.30.20 + 200014 → alerta) e o sabonete (3401.11.90 + 200035 → ok; + 200003 → alerta).
+- **Validação:** teste pytest com um destilado (2208.30.20 + 200014 → alerta) e o sabonete (3401.11.90 + 200035 → ok; + 200003 → alerta).
 
 ## 3. Tabela oficial de enquadramento importada do repositório — Aproveitar · Alta
 - **Original:** `NCM_APLICAVEL`, `EXCECAO_NCM_APLICAVEL`, `PERCENTUAL_REDUCAO`, `ANEXO`, `CLASSIFICACAO_TRIBUTARIA`, versionadas por Flyway.
@@ -66,12 +65,12 @@ compras governamentais, fórmulas em JEXL. Estão fora do objetivo do simulador 
 - **Validação:** o relatório de conferência deve repetir a Etapa 3 (152 iguais, 22+10 exclusões, 8 mais restritas, 1 divergência).
 
 ## 4. Alerta de NCM provavelmente incorreta — Acrescentar · Média
-- **Oportunidade:** a Etapa 2 mostrou que a água sanitária com redução é a NCM 3808.94.19; o Cliente usa 2828.90.11 (R$ 30,8 mi). Ovos de
+- **Oportunidade:** a Etapa 2 mostrou que a água sanitária com redução é a NCM 3808.94.19; o cadastro do cliente usava 2828.90.11. Ovos de
   consumo vêm como 0407.11.00 (ovos fertilizados). O cálculo segue a NCM informada, mas o cliente pode estar com a NCM errada **e** perdendo
   uma redução legítima.
 - **Adaptação:** tabela pequena `config/ncm_suspeitas.csv` (descrição regex → NCM esperada → motivo), mostrada como pendência e no Excel.
 - **Benefício:** ponto de valor para o cliente (revisão do cadastro fiscal), sem alterar a premissa do cálculo.
-- **Validação:** água sanitária e ovos aparecem na lista de pendências do Cliente.
+- **Validação:** água sanitária e ovos aparecem na lista de pendências do projeto.
 
 ## 5. Aba "Enquadramento x LC 214" no Excel do módulo 1 — Acrescentar · Média
 - **Adaptação:** por item: NCM, descrição, receita, nosso cClassTrib e redução, cClassTribs oficiais possíveis para a NCM, texto do item do
@@ -114,10 +113,10 @@ recuperação fiscal, depreciação). A água sanitária **sai** daquela lista: 
 ## Execução (18/11/2026)
 | # | Situação | Commit |
 |---|---|---|
-| 1 | Resolvido de forma estrutural: as 12 "revisões erradas" eram revisões certas de outro produto com o mesmo código (jan–mar sem dígito verificador). Enquadramento passou a ser por código + NCM da venda (`beneficios_ncm`); revisão vale para a NCM revisada | `1bab1a2`, `491fbea` |
+| 1 | Resolvido de forma estrutural: as "revisões erradas" eram revisões certas de outro produto com o mesmo código (jan–mar sem dígito verificador). Enquadramento passou a ser por código + NCM da venda (`beneficios_ncm`); revisão vale para a NCM revisada | `1bab1a2`, `491fbea` |
 | 2 | Crítica REG-011 na revisão, na aprovação em lote, no processamento e nas pendências | `fecb2fe` |
 | 3 | `scripts/atualizar_tabela_oficial.py` → `config/oficial` (V0059) | `fecb2fe` |
-| 4 | `config/ncm_suspeitas.csv` + aba "NCM a confirmar": 113 itens, R$ 40,6 mi no Cliente (água sanitária R$ 30,1 mi) | `1c92537` |
+| 4 | `config/ncm_suspeitas.csv` + aba "NCM a confirmar" | `1c92537` |
 | 5 | Aba "Enquadramento x LC 214" no Excel do módulo 1 | `1c92537` |
 | 6 | Versão da tabela oficial no `base_info`, nas premissas do Excel e da apresentação | `1c92537` |
 | 7 | 17 casos oficiais em `tests/dados_receita` + `oficial.calcular_item`; reduções do simulador = oficiais | `1c92537` |

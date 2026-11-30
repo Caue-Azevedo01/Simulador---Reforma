@@ -21,7 +21,7 @@ Para usar outro banco (PostgreSQL, SQL Server), basta trocar `banco.conectar()`.
 | `dre` | Passo 3 | ordem, ano | Linhas da DRE, da composição do CMV e da apuração fiscal |
 | `base_info` | Passo 3 | — | Meses da base, período inicial e final, fator aplicado na DRE |
 
-O tabelão linha a linha **não** é gravado no banco, para não inflar o arquivo (seriam cerca de 4,3 milhões de linhas para 474 mil vendas × 9 anos). Ele é gerado sob demanda em CSV no Passo 4.
+O tabelão linha a linha **não** é gravado no banco, para não inflar o arquivo (seriam milhões de linhas: cada linha de venda × 9 anos). Ele é gerado sob demanda em CSV no Passo 4.
 
 ## Banco do projeto no painel: `dados.db` + `simulador.db`
 

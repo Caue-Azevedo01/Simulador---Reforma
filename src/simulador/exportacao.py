@@ -35,6 +35,21 @@ def para_csv(df: pd.DataFrame, cfg: Configuracao | None = None) -> bytes:
     return df.to_csv(sep=cfg.separador_csv(), decimal=cfg.gerais().get("decimal_csv", ","), index=False).encode("utf-8-sig")
 
 
+def arquivo_em_uso(destino: str | Path) -> PermissionError:
+    """PermissionError com mensagem clara para arquivo de saída aberto em outro programa (Excel, PowerPoint)."""
+    return PermissionError(13, f"o arquivo “{Path(destino).name}” está aberto em outro programa (Excel/PowerPoint) – feche-o e gere de novo",
+                           str(destino))
+
+
+def fechar_xlsx(wb, destino: str | Path) -> None:
+    """Fecha o Workbook do xlsxwriter; arquivo aberto no Excel (FileCreateError, que não herda de PermissionError) vira PermissionError."""
+    from xlsxwriter.exceptions import FileCreateError
+    try:
+        wb.close()
+    except (FileCreateError, PermissionError) as ex:
+        raise arquivo_em_uso(destino) from ex
+
+
 def exportar_tudo(con, pasta: Path | None = None, cfg: Configuracao | None = None) -> list[Path]:
     pasta = Path(pasta or PASTA_DADOS / "saida"); pasta.mkdir(parents=True, exist_ok=True)
     out = []
@@ -43,5 +58,10 @@ def exportar_tudo(con, pasta: Path | None = None, cfg: Configuracao | None = Non
             df = tabela(con, nome)
         except Exception:
             continue
-        arq = pasta / f"{nome}.csv"; arq.write_bytes(para_csv(df, cfg)); out.append(arq)
+        arq = pasta / f"{nome}.csv"
+        try:
+            arq.write_bytes(para_csv(df, cfg))
+        except PermissionError as ex:
+            raise arquivo_em_uso(arq) from ex
+        out.append(arq)
     return out
