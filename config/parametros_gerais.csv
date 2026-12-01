@@ -1,7 +1,61 @@
 parametro;valor;descricao
-aliquota_modal_cbs;0,088;Alíquota de referência plena da CBS
+aliquota_modal_cbs;0,113;Alíquota de referência plena da CBS (11,3%, divulgada pelo TCU)
 aliquota_modal_ibs;0,177;Alíquota de referência plena do IBS
-politica_cclasstrib;cadastro;cadastro | regra | cadastro_validado (ver docs/05_modulo_beneficios.md)
-fator_anualizacao;1;1 = mês-base, 12 = estimativa anual na DRE
+politica_cclasstrib;sistema;sistema (enquadramento pela NCM) | informado | informado_validado (ver docs/05_modulo_beneficios.md)
+fator_anualizacao;1;Valores da DRE: 1 = total do período importado, ANUAL = projeta 12 meses (12 dividido pelos meses da base), MENSAL = média por mês, ou um número
 sep_csv;PONTO_E_VIRGULA;Separador dos CSV exportados (PONTO_E_VIRGULA, VIRGULA ou TAB)
 decimal_csv;,;Separador decimal dos CSV exportados
+custo_janela_meses;0;Custo da venda: compra do mesmo mês ou, se não houver, a mais recente antes dela. Limite de meses para voltar (0 = sem limite)
+icms_st_retido_credita;0;Compras com ST: 0 = ICMS-ST retido fica no custo (premissa padrão), 1 = vira crédito de ICMS
+icms_proprio_st_credita;0;Compras com ST: 1 = ICMS próprio calculado (alíquota × valor sem ST) abatido do custo como crédito (premissa padrão), 0 = não abate, o custo fica como no CMV do cliente
+ratear_quantidade_repetida;0;Saídas: 1 = corrige a quantidade (total da loja repetido em cada CFOP, rateado pela receita da linha – e quantidade em outra unidade, com preço unitário 5x fora do típico do item no mês, refeita pelo preço típico), 0 = mantém
+uf_padrao;;UF usada para as lojas sem UF (sem operação interna com UF e sem UF informada no painel) (ex.: BA)
+ano_comparacao;2027;Ano da comparação principal da apresentação (2025 x este ano)
+confianca_minima_despesas;0,7;Módulo 2 (resultado completo): contas da ECD vinculadas com confiança abaixo deste valor ficam marcadas para revisão manual
+extrapolar_cobertura_resultado;1;Módulo 2: 1 = a variação do lucro bruto do módulo 1 é estendida às vendas sem custo, na proporção da receita contábil, 0 = só a base simulada
+aliquota_ir_csll;0,34;Módulo 2: alíquota de IR + CSLL aplicada à variação do resultado antes dos tributos sobre o lucro
+producao_interna;0;Carnes desossadas ou fracionadas na loja (producao_interna.csv na config do projeto do cliente): 1 = custo do corte vendido = R$/kg médio da peça comprada (código COMPRA) no mês da venda ou no mais recente antes – sem absorver a perda da desossa – 0 = desliga
+producao_cobertura_max;0,2;Produção interna: o corte só usa o custo da peça se a compra do próprio código cobrir menos que esta fração da quantidade vendida no ano (0,2 = 20%)
+st_sai_do_custo_na_reforma;1;Compras com ICMS-ST: 1 = o ICMS embutido no preço do fornecedor (pago antes na cadeia) sai do custo com a reforma (× fator do ICMS do ano) e não entra na base do crédito de IBS/CBS, como o IPI e o ICMS próprio – 0 = fica no custo até 2033
+icms_embutido_teto_custo;0,3;Teto do ICMS-ST embutido estimado, em fração do custo da linha (proteção contra preço de venda atípico)
+monofasico_sai_do_custo_na_reforma;1;Itens comprados com PIS/COFINS monofásico (CST 70): 1 = o PIS/COFINS concentrado da indústria (config/monofasico_ncm.csv) sai do custo a partir de 2027 e não entra na base do crédito – 0 = fica no custo
+monofasico_fracao_preco_industria;0,85;Preço da indústria (base do PIS/COFINS monofásico) em fração do custo de compra do varejista
+nao_recorrente_ate;2026;Módulo 2: último ano em que as receitas do tratamento nao_recorrente (recuperação de créditos do sistema atual) ficam no resultado
+renovacao_imobilizado_ano;0;Módulo 2: fração do imobilizado renovada por ano a partir de 2027 – o crédito de IBS/CBS na depreciação entra aos poucos (2027: 10%, 2033: 70%)
+credito_pc_deprec_pela_efd;1;Módulo 2: 1 = crédito de PIS/COFINS de hoje na depreciação e amortização calibrado pela EFD-Contribuições (base do F120 da conta ÷ despesa da conta – limitado a 100%) no lugar da coluna credito_pc_atual do tratamento – 0 = usa o tratamento
+servicos_financeiros_aliquota;1;Módulo 2: 1 = MDR, POS e seguros na alíquota conjunta do regime de serviços financeiros (config/aliquotas_especificas.csv – LC 214, art. 233: 10,85% em 2027–2028 a 12,50% em 2033) no lugar de (CBS + IBS) × (1 − redução), 0 = alíquota padrão. Cada linha de aliquotas_especificas.csv tem a sua chave (coluna liga)
+combustivel_ad_rem;1;Módulo 2: 1 = combustíveis e GLP no monofásico ad rem (config/combustiveis_ad_rem.csv): CBS = R$ por unidade ÷ preço médio + IBS do ano × ibs_combustivel_fator (LC 214, arts. 172–180 – Portaria MF 3.074/2026) – 0 = alíquota padrão
+ibs_combustivel_fator;1;Módulo 2: IBS dos combustíveis em fração do IBS do ano (2027–2028: 0,1% ad valorem – de 2029 em diante, ad rem ainda não definido – padrão proporcional ao cronograma do IBS)
+tema69_pis_cofins_sem_icms;1;Módulo 2: 1 = PIS/COFINS embutido sem o ICMS na base (STF Tema 69) e crédito de PIS/COFINS de hoje sem o ICMS (Lei 14.592/2023) nos tratamentos com ICMS embutido (coluna icms_na_base_pc) – 0 = desliga
+holding_rateio_sem_credito;1;Módulo 2: 1 = despesas da holding cobradas por nota de débito (rateio) sem IBS/CBS e sem crédito (tratamento rateio_nota_debito) – 0 = usa servico_pj (holding fatura serviço com nota fiscal e há crédito)
+guerrilha_sem_credito;1;Módulo 2: 1 = marketing de guerrilha e influenciadores pessoa física sem crédito (tratamento fornecedor_nao_contribuinte) – 0 = usa servico_pj (crédito integral)
+imunidade_midia;1;Módulo 2 (a confirmar): 1 = TV aberta, rádio, jornais e revistas imunes (art. 9º) – tratamento midia_imune – 0 = usa servico_pj (alíquota padrão com crédito)
+reducao_restaurante_hotelaria;1;Módulo 2: 1 = refeições em restaurante e hospedagem com redução de 40% e crédito vedado (arts. 275, 276 e 283) – 0 = usa beneficio_sem_credito
+reducao_profissional;1;Módulo 2 (a confirmar): 1 = profissões intelectuais com redução de 30% (art. 127) – 0 = usa servico_pj
+tarifa_bancaria_separada;1;Módulo 2: 1 = tarifas bancárias na alíquota padrão (art. 184), separadas do MDR – 0 = usa cartao_financeiro
+frete_venda_credito_hoje;1;Módulo 2: 1 = frete na venda/entrega já gera crédito de PIS/COFINS hoje (Lei 10.833, art. 3º, IX) – 0 = usa frete
+brinde_debito;1;Módulo 2: 1 = brinde com débito sobre o valor de mercado na saída (≈ custo sem crédito – art. 5º, II e §9º) – 0 = usa material_consumo
+estorno_credito_doacoes;0;Módulo 2 (a confirmar): 1 = doação de mercadorias com estorno do crédito (valor × alíquota média de crédito das compras – art. 6º, VIII e §2º) – 0 = usa outras_sem_efeito
+verbas_por_natureza;1;Módulo 2: 1 = verbas de fornecedor por natureza (verba_desconto reduz o crédito das compras – verba_ressarcimento é serviço sem PIS/COFINS hoje) – 0 = usa receita_verbas
+estorno_credito_perdas;0;Módulo 2: 1 = estorno do crédito de IBS/CBS sobre as perdas de estoque do CMV (perdas × alíquota média de crédito das compras do ano – art. 47, §§6º e 7º) – 0 = desliga
+estorno_icms_perdas_hoje;1;Módulo 2: 1 = o estorno do ICMS sobre as perdas já está no valor contábil e cai com o ICMS (× fator do ICMS) – 0 = hoje não há estorno
+convencao_saude;0;Módulo 2 (a confirmar): 1 = plano de saúde previsto em acordo/convenção coletiva (crédito permitido – art. 57, §3º, IV, 'f' e art. 238) – 0 = sem crédito
+parcela_empresa_saude;1;Módulo 2: fração do plano de saúde custeada pela empresa (0 a 1) – o crédito é proporcional a ela (exclui coparticipação e desconto em folha)
+convencao_educacao;0;Módulo 2 (a confirmar): 1 = bolsas de estudo previstas em convenção e oferecidas a todos os empregados (crédito – art. 57, §3º, IV, 'g') – 0 = sem crédito
+fracao_simples_ativa;1;Módulo 2: 1 = aplica a coluna fracao_simples dos tratamentos (fração do crédito quando o fornecedor é do Simples – art. 47, §9º, II) – 0 = crédito integral
+usar_classes_locacao;0;Módulo 2: 1 = aluguel de imóvel PJ dividido por classe de locador (locacao_classes.csv na config do projeto do cliente – parte relacionada que já integrou o patrimônio, demais partes relacionadas, terceiros, imune, isenta, Simples) – 0 = tratamento único aluguel_imovel_pj
+share_pr_integrou;0;Módulo 2: fração do aluguel em imóveis que já integraram o patrimônio do cliente (informada pelo cliente) – classe loc_pr_integrou – a classe loc_pr fica com 0,9075 menos essa fração
+credito_pc_hoje_pr_integrou;1;Módulo 2: crédito de PIS/COFINS de hoje na classe loc_pr_integrou – 1 = como a EFD de 2025 mostra (crédito tomado sobre a base cheia – oficial) – 0 = sem crédito como manda a Lei 10.865 art. 31 §3º (cenário legal: a reforma vira ganho nessa parte)
+credito_locatario_art487;0;Módulo 2: fração do crédito do locatário quando o locador optou pelo regime do art. 487 da LC 214 (classe loc_art487 – sem contratos informados)
+dre_regra_credito_efd;1;DRE com créditos (apresentação): 1 = conta com crédito de PIS/COFINS na EFD mantém o saldo da ECD (já líquido do crédito) e a parte sem crédito perde o PIS/COFINS embutido – ISS e ICMS embutidos saem com o cronograma (extintos em 2033) – CBS/IBS calculado sobre esse valor (decisões de 24/11/2026) – 0 = custo do módulo 2 (preço reconstituído, ISS/ICMS saem conforme o cronograma)
+dre_preco_bruto_mantido;1;DRE com créditos: 1 = o fornecedor não tira os tributos do preço (contratos a preço bruto): valor contábil de cada ano = preço pago em 2025 com PIS/COFINS, ICMS e ISS dentro (conta com crédito: saldo da ECD + crédito de PIS/COFINS da EFD), o crédito de PIS/COFINS acaba em 2027, CBS/IBS por fora sobre o valor sem o ICMS/ISS ainda cobrado (LC 214, art. 12, §2º, V), com crédito conforme o tratamento – 0 = regra anterior (parte sem crédito perde o PIS/COFINS embutido, ICMS/ISS saem com o cronograma)
+recalcular_ir_csll;1;DRE com créditos: 1 = IR/CSLL dos anos simulados = IR/CSLL de 2025 + alíquota marginal × variação do lucro antes dos impostos (sem prejuízo fiscal, incentivos ou JCP adicional) – 0 = IR/CSLL fixo no valor de 2025
+aliquota_ir_csll_marginal;0,34;DRE com créditos: alíquota marginal de IRPJ + adicional (25%) e CSLL (9%) sobre a variação do lucro
+dre_deprec_mantida;1;DRE com créditos: 1 = depreciação e amortização sem efeito – os bens comprados até 2026 seguem a apropriação de crédito de hoje (crédito presumido – LC 214/2025, art. 380), sem tratar como aquisição de 2027
+dre_embalagens_do_modelo;1;DRE com créditos: 1 = embalagens pelo 2025 do modelo do cliente (sem saldo próprio na ECD – o consumo sai no CMV), com o tratamento de material de uso e consumo, e o mesmo valor sai do CMV no topo
+loja_digito_verificador;0;Importação: 1 = retira o dígito verificador (módulo 11, pesos 2, 3, 4… – ex.: ERP RMS: 19 = loja 1, 124 = loja 12) do código da loja quando a coluna inteira bate com ele (5+ códigos e 95% batendo, ou cabeçalho citando o DAC) – 0 = mantém o código como veio (só avisa se parecer ter o dígito)
+data_7_digitos_rms;0;Importação: 1 = aceita a data de 7 dígitos do ERP RMS (século + AAMMDD: 1250101 = 01/01/2025) – 0 = esse formato é data inválida
+corrigir_unidade_quantidade;;Saídas: 1 = quantidade em outra unidade (preço unitário 5x abaixo ou acima do típico do item no mês) refeita pelo preço típico – 0 = mantém – vazio = segue ratear_quantidade_repetida
+cst_pis_cofins_padrao_entradas;;Entradas sem coluna de CST PIS/COFINS: CST aplicado a todas as linhas (ex.: 50) – vazio = a coluna é obrigatória
+embutidos_so_compras;0;ICMS-ST e PIS/COFINS monofásico embutidos (fração por item): 1 = só as entradas com CFOP de compra (config/cfop_compras.csv), 0 = todas as entradas com valor, inclusive transferências (comportamento anterior) – a decidir
+abas_fora_excel;Por grupo|Por UF|Por mês|Por departamento|Por grupo (árvore)|Margem por categoria|Base por ano|Conciliação realizado|Cobertura de custo;Abas fora do Excel do módulo 1 (nomes separados por | – vazio = todas)

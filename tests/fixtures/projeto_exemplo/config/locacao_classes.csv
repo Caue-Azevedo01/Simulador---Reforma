@@ -1,0 +1,8 @@
+classe;proporcao;credito_pc_atual;pc_embutido;creditavel;fracao_credito;reducao;locadores;descricao;base_legal
+loc_pr_integrou;0,5;0;0,0365;1;1;0,7;Empresas do grupo – imóveis que já integraram o patrimônio do cliente;Parte relacionada no lucro presumido, imóvel que já integrou o patrimônio do locatário: crédito de PIS/COFINS vedado – na reforma, crédito de IBS/CBS com redução de 70%;Lei 10.865/2004, art. 31, §3º e LC 214/2025, arts. 47 e 261
+loc_pr;0,4076;1;0,0365;1;1;0,7;Empresas do grupo – demais imóveis;Parte relacionada no lucro presumido: hoje crédito de PIS/COFINS de 9,25% – na reforma, crédito de IBS/CBS com redução de 70%;Lei 10.833/2003, art. 3º, IV e LC 214/2025, art. 261
+loc_terceiro_regular;0,0651;1;0,0365;1;1;0,7;Locadores terceiros;Terceiro no lucro presumido: hoje crédito de PIS/COFINS de 9,25% – na reforma, crédito de IBS/CBS com redução de 70%;Lei 10.833/2003, art. 3º, IV e LC 214/2025, art. 261
+loc_imune;0,0132;1;0;0;0;1;Entidade imune (exemplo);Entidade imune: sem IBS/CBS na locação e sem crédito para o locatário;LC 214/2025, art. 9º
+loc_isenta;0,0095;1;0;0;0;1;Entidade isenta do IRPJ (exemplo);Entidade "isenta do IRPJ": a confirmar se imune ou regime regular – padrão conservador = imune (sem crédito);LC 214/2025, art. 9º (a confirmar)
+loc_simples;0,0046;1;0;0;0;1;Locador do Simples (exemplo);Locador do Simples Nacional: crédito limitado ao recolhido no Simples – padrão 0 (sem crédito);LC 214/2025, art. 47, §9º
+loc_art487;0;1;0,0365;1;1;0,7;Contratos em que o locador optou pelo art. 487 (nenhum informado);Locador no regime de transição do art. 487 (3,65% sobre a receita): crédito do locatário = parâmetro credito_locatario_art487 (padrão 0);LC 214/2025, art. 487

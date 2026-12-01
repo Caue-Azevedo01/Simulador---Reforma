@@ -1,8 +1,8 @@
-cfop;descricao
-1102;Compra para comercialização (estadual)
-2102;Compra para comercialização (interestadual)
-3102;Compra para comercialização (importação)
-1403;Compra para comercialização com ST (estadual)
-2403;Compra para comercialização com ST (interestadual)
-1121;Compra de mercadoria em operação triangular (estadual)
-2121;Compra de mercadoria em operação triangular (interestadual)
+cfop;descricao;tipo
+1102;Compra para comercialização (estadual);compra
+2102;Compra para comercialização (interestadual);compra
+3102;Compra para comercialização (importação);compra
+1403;Compra para comercialização com ST (estadual);compra
+2403;Compra para comercialização com ST (interestadual);compra
+1121;Compra de mercadoria em operação triangular (estadual);compra
+2121;Compra de mercadoria em operação triangular (interestadual);compra

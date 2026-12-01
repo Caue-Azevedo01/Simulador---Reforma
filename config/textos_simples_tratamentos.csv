@@ -1,0 +1,63 @@
+tratamento;texto;base
+agua;Água e esgoto: hoje não dá crédito de PIS/COFINS. Na reforma, o CBS/IBS da conta volta inteiro como crédito – por isso o custo cai;LC 214/2025, art. 47
+aluguel_imovel_pj;Aluguel de imóvel de empresa: a lei dá ao aluguel um desconto de 70% na alíquota do CBS/IBS. Hoje a empresa recupera 9,25% de PIS/COFINS. Na reforma recupera o CBS/IBS do aluguel, que é menor por causa do desconto – por isso o crédito cai;LC 214/2025, art. 261
+aluguel_imovel_pf;Aluguel de pessoa física: em geral a pessoa física não cobra CBS/IBS (só quem tem muitos imóveis e receita alta de aluguel). Sem imposto cobrado, não há crédito;LC 214/2025, art. 251
+ajuste_ifrs16;Ajuste contábil do aluguel (norma IFRS 16): não é uma compra – o imposto é calculado sobre o aluguel pago, na linha do aluguel;CPC 06
+beneficio_alimentacao;Vale-refeição e alimentação: a lei deixa a empresa recuperar o CBS/IBS das refeições pagas pelo vale. Usamos a alíquota de restaurante (desconto de 40%). O valor exato ainda depende de regulamentação;LC 214/2025, art. 57, §3º, IV
+beneficio_bens;Uniformes e EPI: são usados no trabalho, não são uso pessoal – o CBS/IBS volta inteiro como crédito;LC 214/2025, art. 57
+beneficio_bolsa;Bolsas de estudo: educação tem desconto de 60% na alíquota. A lei só dá crédito se o benefício estiver na convenção coletiva e for oferecido a todos – sem isso, não há crédito e o custo fica igual ao valor pago;LC 214/2025, arts. 57 e 129
+beneficio_educacao;Cursos e treinamentos ligados ao trabalho: alíquota normal e o CBS/IBS volta inteiro como crédito;LC 214/2025, art. 47
+beneficio_saude;Plano de saúde: os planos têm desconto de 60% na alíquota. A lei só dá crédito se o plano estiver em acordo ou convenção coletiva – sem isso, não há crédito e o custo fica igual ao valor pago;LC 214/2025, arts. 57 e 238
+beneficio_sem_credito;Despesas de uso pessoal (eventos, estacionamento, condução, viagens): a lei não dá crédito para o que é de uso pessoal – o custo fica igual ao valor pago;LC 214/2025, art. 57
+brinde;Brindes: dar um produto de graça é tratado como venda – a empresa recupera o crédito na compra, mas paga o mesmo imposto na entrega. No fim, é como se não houvesse crédito;LC 214/2025, art. 5º
+cartao_financeiro;Taxas de cartão e operações financeiras: bancos e credenciadoras têm alíquota própria, menor (de 10,85% a 12,5%), e a empresa recupera esse imposto como crédito;LC 214/2025, arts. 182 e 233
+combustivel;Diesel e combustíveis: o imposto é um valor fixo por litro, cobrado uma única vez na refinaria. Hoje o comércio não recupera nada. Na reforma, recupera o CBS/IBS do combustível usado na atividade;LC 214/2025, arts. 172 a 180
+condominio;Condomínio: em regra não cobra CBS/IBS – sem imposto, não há crédito;LC 214/2025, art. 26
+contingencia;Multas, indenizações e perdas com clientes: não são compra de bem ou serviço – sem imposto e sem crédito;—
+deprec_benfeitorias;Depreciação de reformas e instalações: na reforma, o crédito da obra é tomado de uma vez, na compra. O efeito aparece aos poucos, conforme as instalações são renovadas (cerca de 10% ao ano);LC 214/2025, arts. 47 e 380
+deprec_bens;Depreciação de máquinas, equipamentos e veículos: na reforma, o crédito do bem novo é tomado de uma vez, na compra. O efeito aparece aos poucos, conforme os bens são trocados (cerca de 10% ao ano). Os bens antigos continuam com o crédito de hoje (crédito presumido);LC 214/2025, arts. 47 e 380
+deprec_sem_efeito;Depreciação de reavaliação e de direito de uso: lançamento contábil, sem compra – sem efeito;—
+deprec_software;Amortização de software: o crédito é tomado de uma vez na compra. O efeito aparece aos poucos, conforme os sistemas são renovados;LC 214/2025, art. 47
+energia;Energia elétrica: hoje a empresa recupera 9,25% de PIS/COFINS e não recupera o ICMS. Na reforma, o CBS/IBS volta inteiro como crédito e o ICMS sai da tarifa aos poucos (2029 a 2033) – o ganho é o crédito de CBS/IBS menos o crédito de PIS/COFINS de hoje;LC 214/2025, art. 47 e EC 132/2023
+financeiro;Juros, descontos, rendimentos e atualização monetária: operações financeiras, sem CBS/IBS. Onde hoje se paga PIS/COFINS de 4,65% sobre a receita financeira (rendimentos de aplicação, descontos por antecipação), esse tributo acaba e vira ganho;LC 214/2025, art. 4º e Decreto 8.426/2015
+fora;Transferências entre contas: fora do resultado;—
+fornecedor_nao_contribuinte;Fornecedores informais ou pessoas físicas (carro de som, encartes, influenciadores): não cobram CBS/IBS – sem imposto, não há crédito e a despesa não muda;LC 214/2025, art. 47
+frete;Fretes de compras e transferências: hoje não dão crédito no comércio. Na reforma, o CBS/IBS volta inteiro como crédito;LC 214/2025, art. 47
+frete_venda;Frete na entrega ao cliente: hoje já dá crédito de PIS/COFINS. Na reforma, o CBS/IBS volta inteiro como crédito;LC 214/2025, art. 47
+gas;Gás de cozinha e empilhadeira (GLP): o imposto é um valor fixo por quilo, cobrado uma única vez. Hoje sem crédito. Na reforma, o CBS/IBS volta como crédito para uso na atividade e o ICMS sai aos poucos;LC 214/2025, art. 172
+hospedagem;Hotéis em viagens: a hotelaria tem desconto de 40% na alíquota, mas a lei não deixa a empresa recuperar esse imposto – o custo fica igual ao valor pago;LC 214/2025, arts. 277 e 283
+icms_nao_recuperavel;ICMS que a empresa não consegue recuperar (imobilizado, diferencial de alíquota): o ICMS acaba aos poucos e some em 2033;EC 132/2023
+ir_csll;IR e CSLL: recalculados sobre a variação do lucro;—
+locacao_bens_moveis;Aluguel de máquinas, veículos e equipamentos: hoje já dá crédito de PIS/COFINS. Na reforma, o CBS/IBS volta inteiro como crédito;LC 214/2025, art. 47
+material_consumo;Materiais de uso, limpeza e manutenção: hoje o comércio não recupera PIS/COFINS nem ICMS desses itens. Na reforma, o CBS/IBS volta inteiro como crédito;LC 214/2025, art. 47
+midia_imune;Propaganda em TV aberta, rádio, jornais e revistas: a Constituição protege esses veículos (imunidade) – sem CBS/IBS e sem crédito, a despesa não muda;LC 214/2025, art. 9º
+nao_recorrente;Receitas que só existem no sistema atual (recuperação de créditos antigos de PIS/COFINS e ICMS): deixam de existir depois da reforma;—
+operacao;Quebras e perdas de mercadorias: efeito calculado junto com as vendas e as compras;—
+outras_sem_efeito;Doações em dinheiro, diferenças de caixa e contribuições a associações: não há compra de bem ou serviço – sem imposto e sem crédito, a despesa não muda;LC 214/2025, art. 4º
+pessoal;Salários, encargos e benefícios pagos na folha: não são compra de bem ou serviço – ficam fora do CBS/IBS e a despesa não muda;LC 214/2025, art. 6º
+rateio_nota_debito;Despesas da holding rateadas por nota de débito: premissa de que não há CBS/IBS nem crédito. Risco: se o Fisco entender que é prestação de serviço, haverá imposto;LC 214/2025, arts. 4º e 47
+receita_aluguel;Aluguel recebido de lojistas ou locatários: o valor cobrado não muda, mas passa a ter CBS/IBS com desconto de 70% (locação) – o imposto sai de dentro do valor, por isso a receita líquida cai;LC 214/2025, art. 261
+receita_venda_imobilizado;Venda de bens do imobilizado: hoje sem PIS/COFINS. Na reforma a venda de bens usados tem CBS/IBS – o valor de venda é mantido e o imposto sai de dentro dele;LC 214/2025, art. 4º
+recuperacao_tributos;Recuperação de tributos: sem efeito;—
+refeicao_restaurante;Refeições em restaurantes (viagens, reuniões): restaurantes têm desconto de 40% na alíquota, mas a lei não deixa a empresa recuperar esse imposto – o custo fica igual ao valor pago;LC 214/2025, arts. 275 e 276
+seguro;Seguros: as seguradoras têm alíquota própria, menor (de 10,85% a 12,5%), e a empresa recupera esse imposto como crédito;LC 214/2025, arts. 182 e 233
+servico_pj;Serviços de empresas (segurança, limpeza, temporários, marketing, manutenção, assessorias): hoje o comércio não recupera PIS/COFINS desses serviços. Na reforma, o CBS/IBS volta inteiro como crédito;LC 214/2025, art. 47
+servico_profissional;Advogados, contadores, auditores, economistas e engenheiros: a lei dá a essas profissões um desconto de 30% na alíquota. O escritório cobra menos imposto e a empresa recupera tudo o que for cobrado – por isso o crédito é menor do que nos demais serviços;LC 214/2025, art. 127
+servico_ti;Software, licenças e suporte de TI: alíquota normal e o CBS/IBS volta inteiro como crédito;LC 214/2025, art. 47
+telecom;Telefone e internet: hoje o ICMS e o PIS/COFINS dessas contas não são recuperados. Na reforma, o CBS/IBS volta inteiro como crédito;LC 214/2025, art. 47
+tributo;Impostos, taxas e IPTU: não são compra de bem ou serviço – sem CBS/IBS e sem crédito. Onde hoje há crédito de PIS/COFINS, ele se perde;LC 214/2025, art. 4º
+tributo_outras_receitas;PIS, COFINS e ISS sobre receitas de serviços: o PIS/COFINS acaba em 2027 e o ISS cai aos poucos até sumir em 2033 – o CBS/IBS desses serviços está na própria receita;EC 132/2023 e LC 214/2025
+vale_transporte;Vale-transporte: ônibus e metrô urbanos ficam sem CBS/IBS na reforma (desconto de 100%) – sem imposto e sem crédito, a despesa não muda;LC 214/2025 (transporte público coletivo)
+a_identificar;Conta a identificar com o cliente: mantida pelo valor contábil até sabermos do que se trata;—
+direitos_autorais;Direitos autorais (Ecad – músicas tocadas nas lojas): a lei dá desconto de 60% no CBS/IBS para licença de obras artísticas e culturais. Hoje não há crédito. Na reforma, o CBS/IBS reduzido da fatura volta inteiro como crédito;LC 214/2025, art. 139 e Anexo X (enquadramento a confirmar)
+receita_servico;Serviços prestados (recarga de celular, vale-gás, serviços financeiros): o valor cobrado não muda – o CBS/IBS sai de dentro dele, na alíquota cheia. Hoje paga PIS/COFINS de 9,25% e ISS (linhas próprias, que somem);LC 214/2025, art. 4º
+verba_desconto;Verbas de fornecedor que são desconto ou ajuste de preço (acordo de crescimento, recomposição de margem): não têm CBS/IBS próprio, mas reduzem o crédito das compras – por isso o resultado piora um pouco;LC 214/2025, arts. 5º e 12
+receita_verbas;Verbas de fornecedor pagas por um serviço da empresa (exposição, ponto extra, encarte): o valor cobrado não muda e o CBS/IBS sai de dentro dele, na alíquota normal – a receita líquida cai;LC 214/2025, art. 4º
+receita_sucata;Venda de sucata: hoje sem PIS/COFINS na venda para empresa do lucro real. Na reforma a venda tem CBS/IBS normal, com o preço mantido – a natureza da venda deve ser revisada;Lei 11.196/2005, art. 48 e LC 214/2025
+tarifa_bancaria;Tarifas bancárias (manutenção de conta, cobrança, transferências): na reforma têm alíquota normal e o CBS/IBS cobrado pelo banco volta como crédito;LC 214/2025, art. 184
+doacao;Doação de mercadorias: a doação não tem CBS/IBS, mas o crédito da compra do bem doado é estornado. Doação em dinheiro não tem efeito;LC 214/2025, art. 6º
+combustivel_gasolina;Gasolina dos veículos da atividade: o imposto é um valor fixo por litro, cobrado uma única vez. Hoje sem crédito. Na reforma, o CBS/IBS volta como crédito (veículo de uso pessoal: sem crédito);LC 214/2025, arts. 172 a 180
+combustivel_etanol;Etanol dos veículos da atividade: o imposto é um valor fixo por litro, cobrado uma única vez. Hoje sem crédito. Na reforma, o CBS/IBS volta como crédito;LC 214/2025, arts. 172 a 180
+beneficio_alimentacao_va;Vale-alimentação: a lei deixa a empresa recuperar o CBS/IBS das compras pagas pelo vale, pelo valor informado pela emissora. Usamos a redução de 60% como aproximação e o valor exato depende de regulamentação;LC 214/2025, art. 57, §3º, IV
+beneficio_refeicao_coletiva;Refeição coletiva sob contrato (cozinha terceirizada): alíquota normal e o CBS/IBS volta inteiro como crédito (a confirmar);LC 214/2025, arts. 273 a 276
+verba_ressarcimento;Ressarcimento de marketing pago por fornecedores (propaganda cooperada), tratado como serviço: o valor recebido não muda e o CBS/IBS sai de dentro dele – a natureza deve ser confirmada pelo contrato;LC 214/2025, art. 4º

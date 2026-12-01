@@ -1,0 +1,9 @@
+passo;texto
+Validar;cadastro dos itens de maior faturamento (NCM e cClassTrib) e os itens marcados para revisão
+Completar;custo dos itens sem compra localizada
+Conciliar;CMV × créditos por regime de fornecedor
+Simular;créditos de despesas e efeito do split payment no caixa
+Planejar;preços de {ano_comparacao} por família de produtos
+Negociar;repasse dos tributos que acabam com os fornecedores
+Reprocessar;com as alíquotas de referência definitivas
+Acompanhar;regulamentação (CGIBS/RFB) e tabela oficial de cClassTrib

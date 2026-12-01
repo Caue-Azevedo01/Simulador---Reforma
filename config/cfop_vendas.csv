@@ -1,0 +1,39 @@
+cfop_final;natureza;simular;descricao
+101;Venda;1;Venda de produção do estabelecimento
+102;Venda;1;Venda de mercadoria adquirida de terceiros
+103;Venda;1;Venda de produção, efetuada fora do estabelecimento
+104;Venda;1;Venda de mercadoria de terceiros, efetuada fora do estabelecimento
+105;Venda;1;Venda de produção que não deva por ele transitar
+106;Venda;1;Venda de mercadoria de terceiros que não deva por ele transitar
+115;Venda;1;Venda de mercadoria recebida anteriormente em consignação mercantil
+117;Venda;1;Venda de mercadoria originada de encomenda para entrega futura
+120;Venda;1;Venda de mercadoria entregue ao destinatário pelo vendedor remetente (venda à ordem)
+401;Venda;1;Venda de produção em operação com ST (substituto)
+402;Venda;1;Venda de produção com ST entre contribuintes substitutos
+403;Venda;1;Venda de mercadoria com ST (substituto)
+405;Venda;1;Venda de mercadoria com ST (substituído)
+656;Venda;1;Venda de combustível ou lubrificante a consumidor
+667;Venda;1;Venda de combustível ou lubrificante a consumidor de outra UF
+929;Cupom já registrado no ECF (duplicado);0;Documento fiscal de operação também registrada em ECF – a venda já está no cupom
+151;Transferência entre lojas;0;Transferência de produção do estabelecimento
+152;Transferência entre lojas;0;Transferência de mercadoria adquirida de terceiros
+409;Transferência entre lojas;0;Transferência de mercadoria com ST
+552;Transferência entre lojas;0;Transferência de bem do ativo imobilizado
+557;Transferência entre lojas;0;Transferência de material de uso ou consumo
+201;Devolução de compra;0;Devolução de compra para industrialização
+202;Devolução de compra;0;Devolução de compra para comercialização
+410;Devolução de compra;0;Devolução de compra para industrialização com ST
+411;Devolução de compra;0;Devolução de compra para comercialização com ST
+910;Bonificação, doação ou brinde;0;Remessa em bonificação, doação ou brinde
+911;Remessa e retorno;0;Remessa de amostra grátis
+915;Remessa e retorno;0;Remessa para conserto ou reparo
+909;Remessa e retorno;0;Retorno de bem recebido em comodato
+908;Remessa e retorno;0;Remessa de bem em comodato
+920;Vasilhame ou sacaria;0;Remessa de vasilhame ou sacaria
+921;Vasilhame ou sacaria;0;Devolução de vasilhame ou sacaria
+923;Remessa e retorno;0;Remessa por conta e ordem de terceiros (venda à ordem)
+926;Ajuste ou reclassificação;0;Lançamento de reclassificação de mercadoria (formação/desagregação de kit)
+927;Ajuste ou reclassificação;0;Baixa de estoque por perda, roubo ou deterioração
+602;Ajuste ou reclassificação;0;Transferência de saldo credor de ICMS
+605;Ajuste ou reclassificação;0;Transferência de saldo devedor de ICMS
+949;Outras saídas;0;Outra saída de mercadoria não especificada

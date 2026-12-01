@@ -1,0 +1,5 @@
+tratamento;combustivel;unidade;cbs_rs_unidade;preco_medio_unidade;fonte
+combustivel;Óleo diesel e suas correntes;litro;0,3515;6,20;CBS: Portaria MF 3.074/2026 (efeitos a partir de 08/01/2027). Preço médio por litro: premissa – substituir pelo preço pago pelo cliente
+combustivel_gasolina;Gasolina e suas correntes;litro;0,7925;6,40;CBS: Portaria MF 3.074/2026. Preço médio por litro: premissa – substituir pelo preço pago pelo cliente
+combustivel_etanol;Etanol hidratado (EHC);litro;0,1922;4,30;CBS: Portaria MF 3.074/2026. Preço médio por litro: premissa – substituir pelo preço pago pelo cliente
+gas;GLP, inclusive GLGN;kg;0,1677;8,00;CBS: Portaria MF 3.074/2026 (exceto botijão doméstico até 13 kg). Preço médio por kg: premissa – substituir pelo preço pago pelo cliente

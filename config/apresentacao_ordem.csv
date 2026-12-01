@@ -1,0 +1,30 @@
+chave;incluir;slide
+capa;1;Capa
+metodologia;1;Metodologia – como a simulação foi construída
+aliquotas;1;Premissas – alíquotas de IBS e CBS ano a ano
+is_premissa;1;Premissas – Imposto Seletivo (MP 1.399/2026)
+hipoteses;1;Premissas – legislação vigente e hipóteses econômicas
+base_considerada;1;Premissas – base considerada (cobertura de custo)
+conciliacao;1;Premissas – conciliação com o realizado (notas → DRE)
+base_ano;1;Premissas – base por ano: contábil x notas x simulada
+resumo;1;Resumo executivo
+trajetoria;1;Trajetória da margem e da carga 2025–2033
+evolucao;1;Evolução da margem ano a ano – o que muda em cada ano
+dre;1;DRE 2025 x 2027 x 2033
+reconciliacao;1;Reconciliação: custo de compra, créditos e tributo a recolher
+mix;1;Mix de vendas por tratamento do cClassTrib
+disclaimer;1;Disclaimer de elasticidade e share por categoria
+margem_grupo;1;Margem por grupo de cClassTrib
+subcategoria;1;Subcategorias (grupo e subgrupo) 2027 e 2033
+preco;1;Preço para manter a margem – por categoria e ano
+uf;1;Margem por UF
+is;1;Imposto Seletivo por categoria
+riscos;1;Premissas de risco
+encerramento;1;Encerramento
+ponte;0;Ponte da margem em gráfico (2033)
+fatores;0;Fatores da variação por empresa, UF e grupo
+var_lucro_categoria;0;Variação do lucro bruto nas maiores categorias
+categoria;0;Margem por categoria – o que explica a variação
+itens;0;Top 10 itens
+enquadramento;0;Enquadramento nos Anexos da LC 214
+proximos;0;Próximos passos

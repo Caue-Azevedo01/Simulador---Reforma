@@ -1,85 +1,1841 @@
 {
-  "_comentario": "Layout PADRÃO das planilhas de análise. 'modelo' é o nome da coluna na planilha modelo (gerada pelo sistema) e é sempre aceito na importação; 'aliases' são nomes alternativos também aceitos (a busca ignora acentos, caixa, espaços e pontuação). Detalhes em docs/02_layouts_entrada.md.",
+  "_comentario": "Layout PADRÃO das planilhas de análise. 'modelo' é o nome da coluna na planilha modelo (gerada pelo sistema) e é sempre aceito na importação; 'aliases' são nomes alternativos também aceitos (a busca ignora acentos, caixa, espaços e pontuação). Detalhes em docs/02_layouts_entrada.md. 'alternativa' indica outro campo que supre a coluna obrigatória (ex.: CNPJ da Loja no lugar de Loja). Identificação das colunas: 1) nome igual ao modelo ou a um alias; 2) sugestão pelas 'palavras' do nome (grupos de partes do nome, na ordem de prioridade; 'excluir' descarta colunas), conferida pelo 'conteudo' das 100 primeiras linhas; 3) 'descobrir': procura pelo conteúdo entre as colunas restantes.",
   "entradas": {
     "aba_modelo": "Entradas",
     "descricao": "Notas fiscais de COMPRA para revenda do período analisado (uma linha por nota x item). Base do custo médio de compra.",
     "campos": {
-      "loja":        {"modelo": "Loja", "obrigatorio": true, "tipo": "texto", "exemplo": "10", "descricao": "Código da loja/filial que recebeu a mercadoria (o mesmo código usado na planilha de Saídas)",
-                      "aliases": ["NROEMPRESA", "LOJA", "EMPRESA", "FILIAL"]},
-      "item":        {"modelo": "Código do Item", "obrigatorio": true, "tipo": "texto", "exemplo": "1001", "descricao": "Código interno do produto (o mesmo das planilhas de Saídas e Cadastro)",
-                      "aliases": ["CODPRODUTO", "COD PRODUTO", "SEQPRODUTO", "COD_ITEM", "CODIGO"]},
-      "descricao":   {"modelo": "Descrição do Item", "obrigatorio": false, "tipo": "texto", "exemplo": "ARROZ TIPO 1 5KG", "descricao": "Descrição do produto",
-                      "aliases": ["DESC PRODUTO", "DESCRICAO", "DESCCOMPLETA", "PRODUTO"]},
-      "cfop":        {"modelo": "CFOP", "obrigatorio": true, "tipo": "número", "exemplo": "1102", "descricao": "CFOP da entrada. Só os CFOPs de compra para revenda (config/cfop_compras.csv) entram no custo",
-                      "aliases": ["CFOP"]},
-      "cst_cofins":  {"modelo": "CST PIS/COFINS", "obrigatorio": true, "tipo": "número", "exemplo": "50", "descricao": "CST do PIS/COFINS na entrada. CST 50 gera crédito; 70, 72, 73 e 75 não geram (o valor fica no custo)",
-                      "aliases": ["CST COFINS", "CSTCOFINS", "CST_COFINS", "CST PIS COFINS"]},
-      "quantidade":  {"modelo": "Quantidade", "obrigatorio": true, "tipo": "número", "exemplo": "120", "descricao": "Quantidade na MESMA unidade da venda (unidade, kg…). Base do custo médio ponderado",
-                      "aliases": ["QUANTIDADE", "QTD", "QTDE"]},
-      "vl_liquido":  {"modelo": "Valor Líquido", "obrigatorio": true, "tipo": "R$", "exemplo": "2160,00", "descricao": "Valor da compra SEM ICMS, IPI, PIS e COFINS (valor contábil − ICMS − IPI − PIS − COFINS)",
-                      "aliases": ["V.Liq de ICMS, IPI, PIS E COFINS", "Preço liquido", "PRECO LIQUIDO", "VALOR LIQUIDO"]},
-      "icms":        {"modelo": "Valor ICMS", "obrigatorio": true, "tipo": "R$", "exemplo": "388,80", "descricao": "ICMS destacado na nota (crédito de ICMS)",
-                      "aliases": ["Soma de VLRICMS", "VLRICMS", "ICMS"]},
-      "ipi":         {"modelo": "Valor IPI", "obrigatorio": false, "tipo": "R$", "exemplo": "0,00", "descricao": "IPI da nota (custo, não recuperável)",
-                      "aliases": ["Soma de VLRIPI", "VLRIPI", "IPI"]},
-      "pis":         {"modelo": "Valor PIS", "obrigatorio": true, "tipo": "R$", "exemplo": "35,64", "descricao": "PIS da entrada (calculado ou destacado)",
-                      "aliases": ["Soma de VLRPISCALC", "VLRPISCALC", "VLRPIS", "PIS"]},
-      "cofins":      {"modelo": "Valor COFINS", "obrigatorio": true, "tipo": "R$", "exemplo": "164,16", "descricao": "COFINS da entrada (calculada ou destacada)",
-                      "aliases": ["Soma de VLRCOFINSCALC", "VLRCOFINSCALC", "VLRCOFINS", "COFINS"]}
+      "loja": {
+        "modelo": "Loja",
+        "obrigatorio": true,
+        "tipo": "texto",
+        "exemplo": "10",
+        "descricao": "Código da loja/filial que recebeu a mercadoria (o mesmo código usado na planilha de Saídas). Pode ser substituída pela coluna \"CNPJ da Loja\" (use o mesmo identificador em Entradas e Saídas). Em relatórios com origem/destino da nota (ex.: FISC_ORG / FISC_DST), a loja nas Entradas é o DESTINO (a origem é o fornecedor)",
+        "aliases": [
+          "NROEMPRESA",
+          "LOJA",
+          "EMPRESA",
+          "FILIAL"
+        ],
+        "alternativa": "cnpj",
+        "palavras": [
+          [
+            "LOJA"
+          ],
+          [
+            "LOJ"
+          ],
+          [
+            "FILIAL"
+          ],
+          [
+            "NROEMPRESA"
+          ],
+          [
+            "EMPRESA"
+          ],
+          [
+            "ESTAB"
+          ],
+          [
+            "ESTABELECIMENTO"
+          ],
+          [
+            "DST"
+          ],
+          [
+            "DEST"
+          ],
+          [
+            "DESTINO"
+          ]
+        ],
+        "excluir": [
+          "CNPJ",
+          "NOME",
+          "DESC",
+          "DCR",
+          "ORG",
+          "ORIG",
+          "ORIGEM",
+          "UF",
+          "EST"
+        ]
+      },
+      "cnpj": {
+        "modelo": "CNPJ da Loja",
+        "obrigatorio": false,
+        "tipo": "texto (14 dígitos)",
+        "exemplo": "12.345.678/0001-90",
+        "descricao": "CNPJ do estabelecimento. Alternativa à coluna Loja – se as duas vierem, a Loja é a chave e o CNPJ fica como informação",
+        "aliases": [
+          "CNPJ",
+          "CNPJ LOJA",
+          "CNPJ ESTABELECIMENTO",
+          "CNPJ FILIAL"
+        ],
+        "palavras": [
+          [
+            "CNPJ"
+          ]
+        ],
+        "excluir": [
+          "PART",
+          "FORN",
+          "FORNECEDOR",
+          "CLIENTE",
+          "EMIT",
+          "DEST"
+        ],
+        "conteudo": "cnpj"
+      },
+      "uf": {
+        "modelo": "UF da Loja",
+        "obrigatorio": false,
+        "tipo": "sigla",
+        "exemplo": "BA",
+        "descricao": "UF do estabelecimento que comprou. Define a alíquota interna de ICMS (config/aliquota_icms_uf.csv) usada nas compras com ST. Se não vier, o sistema usa a UF da loja nas Saídas",
+        "aliases": [
+          "UF LOJA",
+          "UF DA LOJA",
+          "ESTADO",
+          "UF"
+        ],
+        "palavras": [
+          [
+            "UF"
+          ],
+          [
+            "ESTADO"
+          ],
+          [
+            "EST"
+          ]
+        ],
+        "excluir": [
+          "FORN",
+          "PART",
+          "PESSOASPED",
+          "ORIG",
+          "DEST"
+        ],
+        "conteudo": "uf"
+      },
+      "periodo": {
+        "modelo": "Data de Entrada",
+        "obrigatorio": false,
+        "tipo": "data ou AAAA-MM",
+        "exemplo": "2025-11-18",
+        "descricao": "Data de entrada (ou mês) da nota. Recomendada: permite conferir se as compras cobrem o período das vendas e limitar o custo a uma janela de meses",
+        "aliases": [
+          "DTALANCAMENTO",
+          "DTAENTRADA",
+          "DTAEMISSAO",
+          "DATA ENTRADA",
+          "DATA EMISSAO",
+          "DATA",
+          "PERIODO",
+          "MES",
+          "Mês"
+        ],
+        "palavras": [
+          [
+            "DATA"
+          ],
+          [
+            "DT"
+          ],
+          [
+            "DTA"
+          ],
+          [
+            "DTALANCAMENTO"
+          ],
+          [
+            "DTAENTRADA"
+          ],
+          [
+            "PERIODO"
+          ],
+          [
+            "COMPETENCIA"
+          ],
+          [
+            "MES"
+          ],
+          [
+            "LANCAMENTO"
+          ],
+          [
+            "EMISSAO"
+          ]
+        ],
+        "excluir": [
+          "VENC",
+          "VENCIMENTO",
+          "NASC"
+        ],
+        "conteudo": "data"
+      },
+      "item": {
+        "modelo": "Código do Item",
+        "obrigatorio": true,
+        "tipo": "texto",
+        "exemplo": "1001",
+        "descricao": "Código interno do produto (o mesmo das planilhas de Saídas e Cadastro)",
+        "aliases": [
+          "CODPRODUTO",
+          "COD PRODUTO",
+          "SEQPRODUTO",
+          "COD_ITEM",
+          "CODIGO"
+        ],
+        "palavras": [
+          [
+            "ITE"
+          ],
+          [
+            "ITEM"
+          ],
+          [
+            "CODPRODUTO"
+          ],
+          [
+            "CODPROD"
+          ],
+          [
+            "PRODUTO"
+          ],
+          [
+            "PROD"
+          ],
+          [
+            "SKU"
+          ],
+          [
+            "MERCADORIA"
+          ],
+          [
+            "MERC"
+          ]
+        ],
+        "excluir": [
+          "DCR",
+          "DESC",
+          "DESCR",
+          "DESCRICAO",
+          "NOME",
+          "QTD",
+          "VAL",
+          "VLR",
+          "VL",
+          "SEQ",
+          "NCM",
+          "EAN",
+          "TPO",
+          "EMB",
+          "CUS",
+          "PRC",
+          "UN",
+          "UNID"
+        ]
+      },
+      "descricao": {
+        "modelo": "Descrição do Item",
+        "obrigatorio": false,
+        "tipo": "texto",
+        "exemplo": "ARROZ TIPO 1 5KG",
+        "descricao": "Descrição do produto",
+        "aliases": [
+          "DESC PRODUTO",
+          "DESCRICAO",
+          "DESCCOMPLETA",
+          "PRODUTO"
+        ],
+        "palavras": [
+          [
+            "DCR"
+          ],
+          [
+            "DESCR"
+          ],
+          [
+            "DESCRICAO"
+          ],
+          [
+            "DESC"
+          ],
+          [
+            "DSC"
+          ],
+          [
+            "NOME"
+          ]
+        ],
+        "excluir": [
+          "CFOP",
+          "CFO",
+          "NCM",
+          "VL",
+          "VLR",
+          "VAL",
+          "DESCONTO"
+        ],
+        "conteudo": "texto",
+        "descobrir": true
+      },
+      "cfop": {
+        "modelo": "CFOP",
+        "obrigatorio": true,
+        "tipo": "número",
+        "exemplo": "1102",
+        "descricao": "CFOP da entrada. Só os CFOPs de compra para revenda (config/cfop_compras.csv) entram no custo",
+        "aliases": [
+          "CFOP"
+        ],
+        "palavras": [
+          [
+            "CFOP"
+          ],
+          [
+            "CFO"
+          ]
+        ],
+        "excluir": [
+          "DESC",
+          "DESCRICAO",
+          "DCR"
+        ],
+        "conteudo": "cfop"
+      },
+      "cst_cofins": {
+        "modelo": "CST PIS/COFINS",
+        "obrigatorio": true,
+        "tipo": "número",
+        "exemplo": "50",
+        "descricao": "CST do PIS/COFINS na entrada. CST 50 gera crédito; 70, 72, 73 e 75 não geram (o valor fica no custo). Se o arquivo não tiver a coluna, use o parâmetro cst_pis_cofins_padrao_entradas (config do projeto) para informar um CST único",
+        "aliases": [
+          "CST COFINS",
+          "CSTCOFINS",
+          "CST_COFINS",
+          "CST PIS COFINS"
+        ],
+        "palavras": [
+          [
+            "COF",
+            "CST"
+          ],
+          [
+            "CST",
+            "COFINS"
+          ],
+          [
+            "CSTCOFINS"
+          ],
+          [
+            "PIS",
+            "CST"
+          ],
+          [
+            "CST",
+            "PIS"
+          ]
+        ],
+        "conteudo": "codigo",
+        "padrao_parametro": "cst_pis_cofins_padrao_entradas"
+      },
+      "quantidade": {
+        "modelo": "Quantidade",
+        "obrigatorio": true,
+        "tipo": "número",
+        "exemplo": "120",
+        "descricao": "Quantidade na MESMA unidade da venda (unidade, kg…). Base do custo médio ponderado",
+        "aliases": [
+          "QUANTIDADE",
+          "QTD",
+          "QTDE"
+        ],
+        "palavras": [
+          [
+            "QTD",
+            "UNI"
+          ],
+          [
+            "QTDE"
+          ],
+          [
+            "QTD"
+          ],
+          [
+            "QUANTIDADE"
+          ],
+          [
+            "QUANT"
+          ]
+        ],
+        "excluir": [
+          "EMB",
+          "VAL",
+          "VLR"
+        ],
+        "conteudo": "numero"
+      },
+      "vl_contabil": {
+        "modelo": "Valor Contábil",
+        "obrigatorio": false,
+        "tipo": "R$",
+        "exemplo": "2748,60",
+        "descricao": "Valor total do item na nota (arquivo bruto do ERP). Com ele o sistema calcula: custo líquido = valor contábil − crédito de ICMS (próprio + ST retido) − IPI − PIS − COFINS",
+        "aliases": [
+          "Soma de VLRCONTABIL",
+          "VLRCONTABIL",
+          "VALOR CONTABIL",
+          "VL CONTABIL"
+        ],
+        "palavras": [
+          [
+            "CTB",
+            "VAL"
+          ],
+          [
+            "VLRCONTABIL"
+          ],
+          [
+            "CONTABIL"
+          ],
+          [
+            "VALOR",
+            "TOTAL"
+          ],
+          [
+            "VL",
+            "TOTAL"
+          ]
+        ],
+        "excluir": [
+          "PIS",
+          "COF",
+          "COFINS",
+          "ICMS",
+          "ICM",
+          "IPI"
+        ],
+        "conteudo": "numero"
+      },
+      "vl_liquido": {
+        "modelo": "Valor Líquido",
+        "obrigatorio": true,
+        "tipo": "R$",
+        "exemplo": "2160,00",
+        "descricao": "Valor da compra SEM ICMS, IPI, PIS e COFINS. Alternativa: informar o Valor Contábil (arquivo bruto do ERP) e o sistema calcula o custo pelas premissas (docs/03, item 5)",
+        "aliases": [
+          "V.Liq de ICMS, IPI, PIS E COFINS",
+          "Preço liquido",
+          "PRECO LIQUIDO",
+          "VALOR LIQUIDO"
+        ],
+        "alternativa": "vl_contabil",
+        "palavras": [
+          [
+            "VALOR",
+            "LIQUIDO"
+          ],
+          [
+            "VLR",
+            "LIQUIDO"
+          ],
+          [
+            "VL",
+            "LIQ"
+          ],
+          [
+            "PRECO",
+            "LIQUIDO"
+          ]
+        ],
+        "excluir": [
+          "UNIT",
+          "UNI",
+          "ICMS",
+          "IPI"
+        ],
+        "conteudo": "numero"
+      },
+      "icms": {
+        "modelo": "Valor ICMS",
+        "obrigatorio": false,
+        "tipo": "R$",
+        "exemplo": "388,80",
+        "descricao": "ICMS próprio destacado na nota (crédito). Na compra com ST sem destaque, o sistema calcula (ver Valor Contábil)",
+        "aliases": [
+          "Soma de VLRICMS",
+          "VLRICMS",
+          "ICMS"
+        ],
+        "palavras": [
+          [
+            "VLRICMS"
+          ],
+          [
+            "ICM",
+            "VAL"
+          ],
+          [
+            "VLR",
+            "ICMS"
+          ],
+          [
+            "VL",
+            "ICMS"
+          ],
+          [
+            "VALOR",
+            "ICMS"
+          ],
+          [
+            "TOTAL",
+            "ICMS"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "ST",
+          "STR",
+          "RET",
+          "ANT",
+          "ANTECIPADO",
+          "DIF",
+          "DIFAL",
+          "FCP",
+          "NTR",
+          "OUT",
+          "LIQ",
+          "LIQUIDO"
+        ],
+        "conteudo": "numero"
+      },
+      "cst_icms": {
+        "modelo": "CST ICMS",
+        "obrigatorio": false,
+        "tipo": "texto",
+        "exemplo": "060",
+        "descricao": "CST do ICMS na entrada. Final 60 = mercadoria com ST (crédito de ICMS calculado pela alíquota interna)",
+        "aliases": [
+          "CST",
+          "CST ICMS",
+          "CSTICMS",
+          "CST_ICMS"
+        ],
+        "palavras": [
+          [
+            "ICM",
+            "CST"
+          ],
+          [
+            "CST",
+            "ICMS"
+          ],
+          [
+            "CSTICMS"
+          ]
+        ],
+        "excluir": [
+          "PIS",
+          "COF",
+          "COFINS",
+          "IPI",
+          "IBS",
+          "CBS"
+        ]
+      },
+      "aliq_icms": {
+        "modelo": "Alíquota ICMS",
+        "obrigatorio": false,
+        "tipo": "% ou fração",
+        "exemplo": "20,5",
+        "descricao": "Alíquota do ICMS do item (aceita 20,5 ou 0,205). Vazia na ST: usa a alíquota interna da UF",
+        "aliases": [
+          "ALIQICMS",
+          "ALIQ ICMS",
+          "ALIQUOTA ICMS"
+        ],
+        "palavras": [
+          [
+            "ICM",
+            "ALQ"
+          ],
+          [
+            "ALIQ",
+            "ICMS"
+          ],
+          [
+            "ALQ",
+            "ICMS"
+          ],
+          [
+            "ALIQICMS"
+          ]
+        ],
+        "excluir": [
+          "ORI",
+          "ST",
+          "STR",
+          "FCP"
+        ],
+        "conteudo": "numero"
+      },
+      "icms_st": {
+        "modelo": "ICMS-ST Retido",
+        "obrigatorio": false,
+        "tipo": "R$",
+        "exemplo": "0,00",
+        "descricao": "ICMS retido por substituição tributária. Entra no crédito de ICMS (premissa do estudo)",
+        "aliases": [
+          "Soma de VLRICMSRET",
+          "VLRICMSRET",
+          "ICMS ST RETIDO",
+          "ICMS RETIDO"
+        ],
+        "palavras": [
+          [
+            "ICMS",
+            "RET"
+          ],
+          [
+            "ICM",
+            "RET"
+          ],
+          [
+            "VLRICMSRET"
+          ],
+          [
+            "ICMS",
+            "ST"
+          ],
+          [
+            "ICMSST"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ"
+        ],
+        "conteudo": "numero"
+      },
+      "ipi": {
+        "modelo": "Valor IPI",
+        "obrigatorio": false,
+        "tipo": "R$",
+        "exemplo": "0,00",
+        "descricao": "IPI da nota (custo, não recuperável)",
+        "aliases": [
+          "Soma de VLRIPI",
+          "VLRIPI",
+          "IPI"
+        ],
+        "palavras": [
+          [
+            "VLRIPI"
+          ],
+          [
+            "IPI",
+            "VAL"
+          ],
+          [
+            "VLR",
+            "IPI"
+          ],
+          [
+            "VL",
+            "IPI"
+          ],
+          [
+            "VALOR",
+            "IPI"
+          ],
+          [
+            "TOTAL",
+            "IPI"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "LIQ",
+          "LIQUIDO"
+        ],
+        "conteudo": "numero"
+      },
+      "pis": {
+        "modelo": "Valor PIS",
+        "obrigatorio": true,
+        "tipo": "R$",
+        "exemplo": "35,64",
+        "descricao": "PIS da entrada (calculado ou destacado)",
+        "aliases": [
+          "Soma de VLRPISCALC",
+          "VLRPISCALC",
+          "VLRPIS",
+          "PIS"
+        ],
+        "palavras": [
+          [
+            "VLRPIS"
+          ],
+          [
+            "VLRPISCALC"
+          ],
+          [
+            "PIS",
+            "VAL"
+          ],
+          [
+            "VLR",
+            "PIS"
+          ],
+          [
+            "VL",
+            "PIS"
+          ],
+          [
+            "VALOR",
+            "PIS"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "CTB",
+          "COF",
+          "COFINS",
+          "TOTAL"
+        ],
+        "conteudo": "numero",
+        "alternativa": "pis_cofins"
+      },
+      "cofins": {
+        "modelo": "Valor COFINS",
+        "obrigatorio": true,
+        "tipo": "R$",
+        "exemplo": "164,16",
+        "descricao": "COFINS da entrada (calculada ou destacada)",
+        "aliases": [
+          "Soma de VLRCOFINSCALC",
+          "VLRCOFINSCALC",
+          "VLRCOFINS",
+          "COFINS"
+        ],
+        "palavras": [
+          [
+            "VLRCOFINS"
+          ],
+          [
+            "VLRCOFINSCALC"
+          ],
+          [
+            "COF",
+            "VAL"
+          ],
+          [
+            "VLR",
+            "COFINS"
+          ],
+          [
+            "VL",
+            "COFINS"
+          ],
+          [
+            "VALOR",
+            "COFINS"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "CTB",
+          "PIS",
+          "TOTAL"
+        ],
+        "conteudo": "numero",
+        "alternativa": "pis_cofins"
+      },
+      "pis_cofins": {
+        "modelo": "PIS + COFINS (total)",
+        "obrigatorio": false,
+        "tipo": "R$",
+        "exemplo": "11,10",
+        "descricao": "PIS e COFINS da entrada somados, numa coluna só (reconhecida pelo nome exato ou indicada na conferência). Usada quando o arquivo não tem as colunas PIS e COFINS separadas",
+        "aliases": [
+          "Total PIS e COFINS",
+          "TOTAL PIS COFINS",
+          "PIS E COFINS",
+          "PIS/COFINS"
+        ],
+        "conteudo": "numero"
+      }
     }
   },
   "saidas": {
     "aba_modelo": "Saídas",
     "descricao": "VENDAS do período analisado (por exemplo, o registro de itens do SPED consolidado por loja x item x CFOP).",
     "campos": {
-      "loja":          {"modelo": "Loja", "obrigatorio": true, "tipo": "texto", "exemplo": "10", "descricao": "Código da loja/filial que vendeu (o mesmo da planilha de Entradas)",
-                        "aliases": ["NFCC_LOJ", "LOJA", "NROEMPRESA", "FILIAL"]},
-      "uf":            {"modelo": "UF", "obrigatorio": true, "tipo": "texto", "exemplo": "BA", "descricao": "Estado da loja (visão por estado)",
-                        "aliases": ["Estado", "UF"]},
-      "item":          {"modelo": "Código do Item", "obrigatorio": true, "tipo": "texto", "exemplo": "1001", "descricao": "Código interno do produto",
-                        "aliases": ["cod_item", "CODPRODUTO", "SEQPRODUTO", "CODIGO"]},
-      "descricao":     {"modelo": "Descrição do Item", "obrigatorio": false, "tipo": "texto", "exemplo": "ARROZ TIPO 1 5KG", "descricao": "Descrição do produto",
-                        "aliases": ["descr_item", "DESCRICAO", "PRODUTO"]},
-      "ncm":           {"modelo": "NCM", "obrigatorio": false, "tipo": "texto (8 dígitos)", "exemplo": "10063021", "descricao": "NCM do produto (usada se o item não tiver NCM no Cadastro)",
-                        "aliases": ["cod_ncm"]},
-      "cfop":          {"modelo": "CFOP", "obrigatorio": false, "tipo": "número", "exemplo": "5102", "descricao": "CFOP da venda (informativo)",
-                        "aliases": ["cfop"]},
-      "quantidade":    {"modelo": "Quantidade", "obrigatorio": true, "tipo": "número", "exemplo": "150", "descricao": "Quantidade vendida (mesma unidade da compra)",
-                        "aliases": ["qtd_c", "QUANTIDADE", "QTD"]},
-      "vl_item":       {"modelo": "Valor do Item", "obrigatorio": true, "tipo": "R$", "exemplo": "3750,00", "descricao": "Valor da venda ao consumidor (receita bruta, com tributos)",
-                        "aliases": ["vl_item", "VALOR ITEM", "RECEITA BRUTA"]},
-      "valor_liquido": {"modelo": "Valor Líquido", "obrigatorio": false, "tipo": "R$", "exemplo": "3487,50", "descricao": "Receita SEM ICMS, IPI, PIS e COFINS. Se vazio, o sistema calcula: Valor do Item − tributos",
-                        "aliases": ["VALOR LIQUIDO"]},
-      "icms":          {"modelo": "Valor ICMS", "obrigatorio": true, "tipo": "R$", "exemplo": "262,50", "descricao": "ICMS da venda (débito)",
-                        "aliases": ["Total ICMS", "vl_icms", "ICMS"]},
-      "ipi":           {"modelo": "Valor IPI", "obrigatorio": false, "tipo": "R$", "exemplo": "0,00", "descricao": "IPI da venda (normalmente zero no varejo)",
-                        "aliases": ["Total IPI", "vl_ipi", "IPI"]},
-      "pis":           {"modelo": "Valor PIS", "obrigatorio": true, "tipo": "R$", "exemplo": "0,00", "descricao": "PIS da venda (débito)",
-                        "aliases": ["vl_pis", "PIS"]},
-      "cofins":        {"modelo": "Valor COFINS", "obrigatorio": true, "tipo": "R$", "exemplo": "0,00", "descricao": "COFINS da venda (débito)",
-                        "aliases": ["vl_cofins", "COFINS"]}
+      "loja": {
+        "modelo": "Loja",
+        "obrigatorio": true,
+        "tipo": "texto",
+        "exemplo": "10",
+        "descricao": "Código da loja/filial que vendeu (o mesmo da planilha de Entradas). Pode ser substituída pela coluna \"CNPJ da Loja\" (use o mesmo identificador em Entradas e Saídas). Em relatórios com origem/destino da nota (ex.: FISC_ORG / FISC_DST), a loja nas Saídas é a ORIGEM (o destino é o cliente)",
+        "aliases": [
+          "NFCC_LOJ",
+          "LOJA",
+          "NROEMPRESA",
+          "FILIAL"
+        ],
+        "alternativa": "cnpj",
+        "palavras": [
+          [
+            "LOJA"
+          ],
+          [
+            "LOJ"
+          ],
+          [
+            "FILIAL"
+          ],
+          [
+            "NROEMPRESA"
+          ],
+          [
+            "EMPRESA"
+          ],
+          [
+            "ESTAB"
+          ],
+          [
+            "ESTABELECIMENTO"
+          ],
+          [
+            "ORG"
+          ],
+          [
+            "ORIG"
+          ],
+          [
+            "ORIGEM"
+          ]
+        ],
+        "excluir": [
+          "CNPJ",
+          "NOME",
+          "DESC",
+          "DCR",
+          "DST",
+          "DEST",
+          "DESTINO",
+          "UF",
+          "EST"
+        ]
+      },
+      "cnpj": {
+        "modelo": "CNPJ da Loja",
+        "obrigatorio": false,
+        "tipo": "texto (14 dígitos)",
+        "exemplo": "12.345.678/0001-90",
+        "descricao": "CNPJ do estabelecimento. Alternativa à coluna Loja – se as duas vierem, a Loja é a chave e o CNPJ fica como informação",
+        "aliases": [
+          "CNPJ",
+          "CNPJ LOJA",
+          "CNPJ ESTABELECIMENTO",
+          "CNPJ FILIAL"
+        ],
+        "palavras": [
+          [
+            "CNPJ"
+          ]
+        ],
+        "excluir": [
+          "PART",
+          "FORN",
+          "FORNECEDOR",
+          "CLIENTE",
+          "EMIT",
+          "DEST"
+        ],
+        "conteudo": "cnpj"
+      },
+      "periodo": {
+        "modelo": "Período",
+        "obrigatorio": true,
+        "tipo": "AAAA-MM (ou data)",
+        "exemplo": "2025-12",
+        "descricao": "Mês da venda (competência). Define quantos meses a base cobre, a anualização da DRE e a visão por mês",
+        "aliases": [
+          "dt_ini",
+          "PERIODO",
+          "COMPETENCIA",
+          "MES",
+          "MES REFERENCIA",
+          "DATA"
+        ],
+        "palavras": [
+          [
+            "DATA"
+          ],
+          [
+            "DT"
+          ],
+          [
+            "DTA"
+          ],
+          [
+            "DTALANCAMENTO"
+          ],
+          [
+            "DTAENTRADA"
+          ],
+          [
+            "PERIODO"
+          ],
+          [
+            "COMPETENCIA"
+          ],
+          [
+            "MES"
+          ],
+          [
+            "LANCAMENTO"
+          ],
+          [
+            "EMISSAO"
+          ]
+        ],
+        "excluir": [
+          "VENC",
+          "VENCIMENTO",
+          "NASC"
+        ],
+        "conteudo": "data"
+      },
+      "uf": {
+        "modelo": "UF",
+        "obrigatorio": false,
+        "tipo": "texto",
+        "exemplo": "BA",
+        "descricao": "UF do participante no arquivo. No processamento, a UF de cada venda passa a ser a da LOJA: calculada pelas operações internas (compras CFOP 1xxx, vendas CFOP 5xxx) ou informada no painel (UF das lojas), senão o parâmetro uf_padrao",
+        "aliases": [
+          "Estado",
+          "UF"
+        ],
+        "palavras": [
+          [
+            "UF"
+          ],
+          [
+            "ESTADO"
+          ],
+          [
+            "EST"
+          ]
+        ],
+        "excluir": [
+          "FORN",
+          "PART",
+          "PESSOASPED",
+          "ORIG",
+          "DEST"
+        ],
+        "conteudo": "uf"
+      },
+      "item": {
+        "modelo": "Código do Item",
+        "obrigatorio": true,
+        "tipo": "texto",
+        "exemplo": "1001",
+        "descricao": "Código interno do produto",
+        "aliases": [
+          "cod_item",
+          "CODPRODUTO",
+          "SEQPRODUTO",
+          "CODIGO"
+        ],
+        "palavras": [
+          [
+            "ITE"
+          ],
+          [
+            "ITEM"
+          ],
+          [
+            "CODPRODUTO"
+          ],
+          [
+            "CODPROD"
+          ],
+          [
+            "PRODUTO"
+          ],
+          [
+            "PROD"
+          ],
+          [
+            "SKU"
+          ],
+          [
+            "MERCADORIA"
+          ],
+          [
+            "MERC"
+          ]
+        ],
+        "excluir": [
+          "DCR",
+          "DESC",
+          "DESCR",
+          "DESCRICAO",
+          "NOME",
+          "QTD",
+          "VAL",
+          "VLR",
+          "VL",
+          "SEQ",
+          "NCM",
+          "EAN",
+          "TPO",
+          "EMB",
+          "CUS",
+          "PRC",
+          "UN",
+          "UNID"
+        ]
+      },
+      "descricao": {
+        "modelo": "Descrição do Item",
+        "obrigatorio": false,
+        "tipo": "texto",
+        "exemplo": "ARROZ TIPO 1 5KG",
+        "descricao": "Descrição do produto",
+        "aliases": [
+          "descr_item",
+          "DESCRICAO",
+          "PRODUTO"
+        ],
+        "palavras": [
+          [
+            "DCR"
+          ],
+          [
+            "DESCR"
+          ],
+          [
+            "DESCRICAO"
+          ],
+          [
+            "DESC"
+          ],
+          [
+            "DSC"
+          ],
+          [
+            "NOME"
+          ]
+        ],
+        "excluir": [
+          "CFOP",
+          "CFO",
+          "NCM",
+          "VL",
+          "VLR",
+          "VAL",
+          "DESCONTO"
+        ],
+        "conteudo": "texto",
+        "descobrir": true
+      },
+      "ncm": {
+        "modelo": "NCM",
+        "obrigatorio": true,
+        "tipo": "texto (8 dígitos)",
+        "exemplo": "10063021",
+        "descricao": "NCM do produto (8 dígitos) – base do enquadramento automático do IBS/CBS (cClassTrib) e do Imposto Seletivo",
+        "aliases": [
+          "cod_ncm"
+        ],
+        "palavras": [
+          [
+            "NCM"
+          ],
+          [
+            "CODNCM"
+          ],
+          [
+            "CLASS",
+            "FIS"
+          ],
+          [
+            "CLASSIF",
+            "FISCAL"
+          ],
+          [
+            "CLASSIFICACAO",
+            "FISCAL"
+          ]
+        ],
+        "conteudo": "ncm",
+        "descobrir": true,
+        "excluir": [
+          "DATA",
+          "DT",
+          "DTA",
+          "EMI",
+          "EMISSAO"
+        ]
+      },
+      "cfop": {
+        "modelo": "CFOP",
+        "obrigatorio": false,
+        "tipo": "número",
+        "exemplo": "5102",
+        "descricao": "CFOP da venda (informativo)",
+        "aliases": [
+          "cfop"
+        ],
+        "palavras": [
+          [
+            "CFOP"
+          ],
+          [
+            "CFO"
+          ]
+        ],
+        "excluir": [
+          "DESC",
+          "DESCRICAO",
+          "DCR"
+        ],
+        "conteudo": "cfop"
+      },
+      "quantidade": {
+        "modelo": "Quantidade",
+        "obrigatorio": true,
+        "tipo": "número",
+        "exemplo": "150",
+        "descricao": "Quantidade vendida (mesma unidade da compra)",
+        "aliases": [
+          "qtd_c",
+          "QUANTIDADE",
+          "QTD"
+        ],
+        "palavras": [
+          [
+            "QTD",
+            "UNI"
+          ],
+          [
+            "QTDE"
+          ],
+          [
+            "QTD"
+          ],
+          [
+            "QUANTIDADE"
+          ],
+          [
+            "QUANT"
+          ]
+        ],
+        "excluir": [
+          "EMB",
+          "VAL",
+          "VLR"
+        ],
+        "conteudo": "numero"
+      },
+      "vl_item": {
+        "modelo": "Valor do Item",
+        "obrigatorio": true,
+        "tipo": "R$",
+        "exemplo": "3750,00",
+        "descricao": "Valor da venda ao consumidor (receita bruta, com tributos)",
+        "aliases": [
+          "vl_item",
+          "VALOR ITEM",
+          "RECEITA BRUTA"
+        ],
+        "palavras": [
+          [
+            "VL",
+            "ITEM"
+          ],
+          [
+            "VALOR",
+            "ITEM"
+          ],
+          [
+            "VLR",
+            "ITEM"
+          ],
+          [
+            "VALOR",
+            "VENDA"
+          ],
+          [
+            "VLR",
+            "VENDA"
+          ],
+          [
+            "RECEITA"
+          ],
+          [
+            "FATURAMENTO"
+          ],
+          [
+            "CTB",
+            "VAL"
+          ],
+          [
+            "VALOR",
+            "TOTAL"
+          ],
+          [
+            "VLRCONTABIL"
+          ],
+          [
+            "CONTABIL"
+          ]
+        ],
+        "excluir": [
+          "UNIT",
+          "UNI",
+          "DESC",
+          "LIQ",
+          "LIQUIDO"
+        ],
+        "conteudo": "numero"
+      },
+      "valor_liquido": {
+        "modelo": "Valor Líquido",
+        "obrigatorio": false,
+        "tipo": "R$",
+        "exemplo": "3487,50",
+        "descricao": "Receita SEM ICMS, IPI, PIS e COFINS. Se vazio, o sistema calcula: Valor do Item − tributos",
+        "aliases": [
+          "VALOR LIQUIDO"
+        ],
+        "palavras": [
+          [
+            "VALOR",
+            "LIQUIDO"
+          ],
+          [
+            "VLR",
+            "LIQUIDO"
+          ],
+          [
+            "VL",
+            "LIQ"
+          ]
+        ],
+        "excluir": [
+          "UNIT",
+          "UNI"
+        ],
+        "conteudo": "numero"
+      },
+      "icms": {
+        "modelo": "Valor ICMS",
+        "obrigatorio": true,
+        "tipo": "R$",
+        "exemplo": "262,50",
+        "descricao": "ICMS da venda (débito)",
+        "aliases": [
+          "Total ICMS",
+          "vl_icms",
+          "ICMS"
+        ],
+        "palavras": [
+          [
+            "VLRICMS"
+          ],
+          [
+            "ICM",
+            "VAL"
+          ],
+          [
+            "VLR",
+            "ICMS"
+          ],
+          [
+            "VL",
+            "ICMS"
+          ],
+          [
+            "VALOR",
+            "ICMS"
+          ],
+          [
+            "TOTAL",
+            "ICMS"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "ST",
+          "STR",
+          "RET",
+          "ANT",
+          "ANTECIPADO",
+          "DIF",
+          "DIFAL",
+          "FCP",
+          "NTR",
+          "OUT",
+          "LIQ",
+          "LIQUIDO"
+        ],
+        "conteudo": "numero"
+      },
+      "ipi": {
+        "modelo": "Valor IPI",
+        "obrigatorio": false,
+        "tipo": "R$",
+        "exemplo": "0,00",
+        "descricao": "IPI da venda (normalmente zero no varejo)",
+        "aliases": [
+          "Total IPI",
+          "vl_ipi",
+          "IPI"
+        ],
+        "palavras": [
+          [
+            "VLRIPI"
+          ],
+          [
+            "IPI",
+            "VAL"
+          ],
+          [
+            "VLR",
+            "IPI"
+          ],
+          [
+            "VL",
+            "IPI"
+          ],
+          [
+            "VALOR",
+            "IPI"
+          ],
+          [
+            "TOTAL",
+            "IPI"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "LIQ",
+          "LIQUIDO"
+        ],
+        "conteudo": "numero"
+      },
+      "pis": {
+        "modelo": "Valor PIS",
+        "obrigatorio": true,
+        "tipo": "R$",
+        "exemplo": "0,00",
+        "descricao": "PIS da venda (débito)",
+        "aliases": [
+          "vl_pis",
+          "PIS"
+        ],
+        "alternativa": "pis_cofins",
+        "palavras": [
+          [
+            "VLRPIS"
+          ],
+          [
+            "VLRPISCALC"
+          ],
+          [
+            "PIS",
+            "VAL"
+          ],
+          [
+            "VLR",
+            "PIS"
+          ],
+          [
+            "VL",
+            "PIS"
+          ],
+          [
+            "VALOR",
+            "PIS"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "CTB",
+          "COF",
+          "COFINS",
+          "TOTAL"
+        ],
+        "conteudo": "numero"
+      },
+      "cofins": {
+        "modelo": "Valor COFINS",
+        "obrigatorio": true,
+        "tipo": "R$",
+        "exemplo": "0,00",
+        "descricao": "COFINS da venda (débito)",
+        "aliases": [
+          "vl_cofins",
+          "COFINS"
+        ],
+        "alternativa": "pis_cofins",
+        "palavras": [
+          [
+            "VLRCOFINS"
+          ],
+          [
+            "VLRCOFINSCALC"
+          ],
+          [
+            "COF",
+            "VAL"
+          ],
+          [
+            "VLR",
+            "COFINS"
+          ],
+          [
+            "VL",
+            "COFINS"
+          ],
+          [
+            "VALOR",
+            "COFINS"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "CTB",
+          "PIS",
+          "TOTAL"
+        ],
+        "conteudo": "numero"
+      },
+      "pis_cofins": {
+        "modelo": "PIS + COFINS (total)",
+        "obrigatorio": false,
+        "tipo": "R$",
+        "exemplo": "0,00",
+        "descricao": "Débito de PIS e COFINS somados (ex.: coluna \"Total PIS e COFINS\" apurada pelo cliente/BMS). Se vier, tem prioridade sobre as colunas PIS e COFINS separadas",
+        "aliases": [
+          "Total PIS e COFINS",
+          "TOTAL PIS COFINS",
+          "PIS E COFINS",
+          "PIS/COFINS"
+        ],
+        "palavras": [
+          [
+            "TOTAL",
+            "PIS",
+            "COFINS"
+          ],
+          [
+            "PIS",
+            "COFINS"
+          ]
+        ],
+        "excluir": [
+          "BAS",
+          "BASE",
+          "ALQ",
+          "ALIQ",
+          "CST",
+          "UNIT",
+          "UNI",
+          "RED",
+          "ISE",
+          "ORI",
+          "CST"
+        ],
+        "conteudo": "numero"
+      },
+      "situacao_doc": {
+        "modelo": "Situação do documento",
+        "obrigatorio": false,
+        "tipo": "código (SPED COD_SIT)",
+        "exemplo": "00",
+        "descricao": "Situação da nota (SPED COD_SIT / CODSITDOC): 00 regular; 02 cancelada, 03 cancelada extemporânea, 04 denegada e 05 inutilizada ficam FORA da análise",
+        "aliases": [
+          "CODSITDOC",
+          "COD_SIT",
+          "COD SIT",
+          "SITUACAO DOCUMENTO",
+          "SITUAÇÃO DO DOCUMENTO"
+        ],
+        "palavras": [
+          [
+            "CODSITDOC"
+          ],
+          [
+            "COD",
+            "SIT"
+          ],
+          [
+            "SITUACAO",
+            "DOC"
+          ],
+          [
+            "SIT",
+            "DOC"
+          ]
+        ],
+        "excluir": [
+          "NF",
+          "IPI",
+          "PIS",
+          "COFINS",
+          "ICMS",
+          "TRIB"
+        ]
+      }
     }
   },
   "cadastro": {
     "aba_modelo": "Cadastro",
-    "descricao": "CADASTRO dos produtos com a classificação do IBS/CBS (NCM revisada, CST e cClassTrib). Um item por linha.",
+    "descricao": "OPCIONAL – cClassTrib que o cliente informa para cada item. Sem ele, o sistema monta o cadastro a partir das Saídas e enquadra pela NCM; com ele, o informado é comparado com o enquadramento do sistema.",
     "campos": {
-      "item":          {"modelo": "Código do Item", "obrigatorio": true, "tipo": "texto", "exemplo": "1001", "descricao": "Código interno do produto (o mesmo das Entradas e Saídas)",
-                        "aliases": ["SEQPRODUTO", "COD_ITEM", "CODPRODUTO", "CODIGO"]},
-      "descricao":     {"modelo": "Descrição do Item", "obrigatorio": true, "tipo": "texto", "exemplo": "ARROZ TIPO 1 5KG", "descricao": "Descrição do produto",
-                        "aliases": ["DESCCOMPLETA", "DESCRICAO", "PRODUTO"]},
-      "ean":           {"modelo": "EAN", "obrigatorio": false, "tipo": "texto", "exemplo": "7891234567890", "descricao": "Código de barras",
-                        "aliases": ["CODACESSO", "cod_barra"]},
-      "ncm":           {"modelo": "NCM", "obrigatorio": true, "tipo": "texto (8 dígitos)", "exemplo": "10063021", "descricao": "NCM revisada do produto (usada no enquadramento, no capítulo e no Imposto Seletivo)",
-                        "aliases": ["NCM BMS", "NCM REVISADA"]},
-      "cst":           {"modelo": "CST IBS/CBS", "obrigatorio": false, "tipo": "texto (3 dígitos)", "exemplo": "200", "descricao": "CST do IBS/CBS (000 = tributação integral; 200 = alíquota reduzida/zero)",
-                        "aliases": ["CST", "CST IBS CBS"]},
-      "cclasstrib":    {"modelo": "cClassTrib", "obrigatorio": true, "tipo": "texto (6 dígitos)", "exemplo": "200003", "descricao": "Classificação tributária do IBS/CBS (ver config/grupos_cclasstrib.csv)",
-                        "aliases": ["CCLASSTRIB"]},
-      "reducao":       {"modelo": "Percentual de Redução", "obrigatorio": false, "tipo": "número (0 a 1)", "exemplo": "1", "descricao": "Redução da alíquota: 0 = sem redução, 0,6 = 60%, 1 = alíquota zero",
-                        "aliases": ["Redução de Alíquota", "REDUCAO", "PERCENTUAL REDUCAO"]},
-      "base_legal":    {"modelo": "Base Legal", "obrigatorio": false, "tipo": "texto", "exemplo": "Art. 125 e Anexo I - LC 214/2025", "descricao": "Fundamento do enquadramento",
-                        "aliases": ["FUNDAMENTO"]}
+      "item": {
+        "modelo": "Código do Item",
+        "obrigatorio": true,
+        "tipo": "texto",
+        "exemplo": "1001",
+        "descricao": "Código interno do produto (o mesmo das Entradas e Saídas)",
+        "aliases": [
+          "SEQPRODUTO",
+          "COD_ITEM",
+          "CODPRODUTO",
+          "CODIGO"
+        ],
+        "palavras": [
+          [
+            "ITE"
+          ],
+          [
+            "ITEM"
+          ],
+          [
+            "CODPRODUTO"
+          ],
+          [
+            "CODPROD"
+          ],
+          [
+            "PRODUTO"
+          ],
+          [
+            "PROD"
+          ],
+          [
+            "SKU"
+          ],
+          [
+            "MERCADORIA"
+          ],
+          [
+            "MERC"
+          ]
+        ],
+        "excluir": [
+          "DCR",
+          "DESC",
+          "DESCR",
+          "DESCRICAO",
+          "NOME",
+          "QTD",
+          "VAL",
+          "VLR",
+          "VL",
+          "SEQ",
+          "NCM",
+          "EAN",
+          "TPO",
+          "EMB",
+          "CUS",
+          "PRC",
+          "UN",
+          "UNID"
+        ]
+      },
+      "descricao": {
+        "modelo": "Descrição do Item",
+        "obrigatorio": true,
+        "tipo": "texto",
+        "exemplo": "ARROZ TIPO 1 5KG",
+        "descricao": "Descrição do produto",
+        "aliases": [
+          "DESCCOMPLETA",
+          "DESCRICAO",
+          "PRODUTO"
+        ],
+        "palavras": [
+          [
+            "DCR"
+          ],
+          [
+            "DESCR"
+          ],
+          [
+            "DESCRICAO"
+          ],
+          [
+            "DESC"
+          ],
+          [
+            "DSC"
+          ],
+          [
+            "NOME"
+          ]
+        ],
+        "excluir": [
+          "CFOP",
+          "CFO",
+          "NCM",
+          "VL",
+          "VLR",
+          "VAL",
+          "DESCONTO"
+        ],
+        "conteudo": "texto",
+        "descobrir": true
+      },
+      "ean": {
+        "modelo": "EAN",
+        "obrigatorio": false,
+        "tipo": "texto",
+        "exemplo": "7891234567890",
+        "descricao": "Código de barras",
+        "aliases": [
+          "CODACESSO",
+          "cod_barra"
+        ],
+        "palavras": [
+          [
+            "EAN"
+          ],
+          [
+            "GTIN"
+          ],
+          [
+            "BARRA"
+          ],
+          [
+            "BARRAS"
+          ]
+        ]
+      },
+      "ncm": {
+        "modelo": "NCM",
+        "obrigatorio": true,
+        "tipo": "texto (8 dígitos)",
+        "exemplo": "10063021",
+        "descricao": "NCM revisada do produto (usada no enquadramento, no capítulo e no Imposto Seletivo)",
+        "aliases": [
+          "NCM BMS",
+          "NCM REVISADA"
+        ],
+        "palavras": [
+          [
+            "NCM"
+          ],
+          [
+            "CODNCM"
+          ],
+          [
+            "CLASS",
+            "FIS"
+          ],
+          [
+            "CLASSIF",
+            "FISCAL"
+          ],
+          [
+            "CLASSIFICACAO",
+            "FISCAL"
+          ]
+        ],
+        "conteudo": "ncm",
+        "descobrir": true,
+        "excluir": [
+          "DATA",
+          "DT",
+          "DTA",
+          "EMI",
+          "EMISSAO"
+        ]
+      },
+      "cst": {
+        "modelo": "CST IBS/CBS",
+        "obrigatorio": false,
+        "tipo": "texto (3 dígitos)",
+        "exemplo": "200",
+        "descricao": "CST do IBS/CBS (000 = tributação integral; 200 = alíquota reduzida/zero)",
+        "aliases": [
+          "CST",
+          "CST IBS CBS"
+        ],
+        "palavras": [
+          [
+            "CST",
+            "IBS"
+          ],
+          [
+            "CST",
+            "CBS"
+          ],
+          [
+            "CSTIBS"
+          ]
+        ]
+      },
+      "cclasstrib": {
+        "modelo": "cClassTrib",
+        "obrigatorio": false,
+        "tipo": "texto (6 dígitos)",
+        "exemplo": "200003",
+        "descricao": "OPCIONAL – cClassTrib que o cliente pratica ou pretende praticar. Sem ele, o sistema enquadra pela NCM (Anexos da LC 214/2025); com ele, compara o informado com o enquadramento do sistema",
+        "aliases": [
+          "CCLASSTRIB"
+        ],
+        "palavras": [
+          [
+            "CCLASSTRIB"
+          ],
+          [
+            "CLASSTRIB"
+          ],
+          [
+            "CLASS",
+            "TRIB"
+          ]
+        ]
+      },
+      "reducao": {
+        "modelo": "Percentual de Redução",
+        "obrigatorio": false,
+        "tipo": "número (0 a 1)",
+        "exemplo": "1",
+        "descricao": "Redução da alíquota: 0 = sem redução, 0,6 = 60%, 1 = alíquota zero",
+        "aliases": [
+          "Redução de Alíquota",
+          "REDUCAO",
+          "PERCENTUAL REDUCAO"
+        ],
+        "palavras": [
+          [
+            "REDUCAO"
+          ],
+          [
+            "PERC",
+            "RED"
+          ]
+        ]
+      },
+      "base_legal": {
+        "modelo": "Base Legal",
+        "obrigatorio": false,
+        "tipo": "texto",
+        "exemplo": "Art. 125 e Anexo I - LC 214/2025",
+        "descricao": "Fundamento do enquadramento",
+        "aliases": [
+          "FUNDAMENTO"
+        ],
+        "palavras": [
+          [
+            "BASE",
+            "LEGAL"
+          ],
+          [
+            "FUNDAMENTO"
+          ],
+          [
+            "DISPOSITIVO"
+          ]
+        ]
+      }
     }
   }
 }

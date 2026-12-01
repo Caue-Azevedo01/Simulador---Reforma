@@ -1,0 +1,36 @@
+tratamento;ano;aliquota;liga;fonte
+cartao_financeiro;2027;0,1085;servicos_financeiros_aliquota;LC 214/2025, art. 233 – alíquota conjunta IBS + CBS dos serviços financeiros (2030–2032 pela redação divulgada: conferir)
+cartao_financeiro;2028;0,1085;servicos_financeiros_aliquota;LC 214/2025, art. 233 – alíquota conjunta IBS + CBS dos serviços financeiros (2030–2032 pela redação divulgada: conferir)
+cartao_financeiro;2029;0,11;servicos_financeiros_aliquota;LC 214/2025, art. 233 – alíquota conjunta IBS + CBS dos serviços financeiros (2030–2032 pela redação divulgada: conferir)
+cartao_financeiro;2030;0,1115;servicos_financeiros_aliquota;LC 214/2025, art. 233 – alíquota conjunta IBS + CBS dos serviços financeiros (2030–2032 pela redação divulgada: conferir)
+cartao_financeiro;2031;0,113;servicos_financeiros_aliquota;LC 214/2025, art. 233 – alíquota conjunta IBS + CBS dos serviços financeiros (2030–2032 pela redação divulgada: conferir)
+cartao_financeiro;2032;0,115;servicos_financeiros_aliquota;LC 214/2025, art. 233 – alíquota conjunta IBS + CBS dos serviços financeiros (2030–2032 pela redação divulgada: conferir)
+cartao_financeiro;2033;0,125;servicos_financeiros_aliquota;LC 214/2025, art. 233 – alíquota conjunta IBS + CBS dos serviços financeiros (2030–2032 pela redação divulgada: conferir)
+seguro;2027;0,1085;servicos_financeiros_aliquota;LC 214/2025, art. 233 – alíquota conjunta IBS + CBS dos serviços financeiros (2030–2032 pela redação divulgada: conferir)
+seguro;2028;0,1085;servicos_financeiros_aliquota;LC 214/2025, art. 233 – alíquota conjunta IBS + CBS dos serviços financeiros (2030–2032 pela redação divulgada: conferir)
+seguro;2029;0,11;servicos_financeiros_aliquota;LC 214/2025, art. 233 – alíquota conjunta IBS + CBS dos serviços financeiros (2030–2032 pela redação divulgada: conferir)
+seguro;2030;0,1115;servicos_financeiros_aliquota;LC 214/2025, art. 233 – alíquota conjunta IBS + CBS dos serviços financeiros (2030–2032 pela redação divulgada: conferir)
+seguro;2031;0,113;servicos_financeiros_aliquota;LC 214/2025, art. 233 – alíquota conjunta IBS + CBS dos serviços financeiros (2030–2032 pela redação divulgada: conferir)
+seguro;2032;0,115;servicos_financeiros_aliquota;LC 214/2025, art. 233 – alíquota conjunta IBS + CBS dos serviços financeiros (2030–2032 pela redação divulgada: conferir)
+seguro;2033;0,125;servicos_financeiros_aliquota;LC 214/2025, art. 233 – alíquota conjunta IBS + CBS dos serviços financeiros (2030–2032 pela redação divulgada: conferir)
+midia_imune;2027;0;imunidade_midia;LC 214/2025, art. 9º – imunidade
+midia_imune;2028;0;imunidade_midia;LC 214/2025, art. 9º – imunidade
+midia_imune;2029;0;imunidade_midia;LC 214/2025, art. 9º – imunidade
+midia_imune;2030;0;imunidade_midia;LC 214/2025, art. 9º – imunidade
+midia_imune;2031;0;imunidade_midia;LC 214/2025, art. 9º – imunidade
+midia_imune;2032;0;imunidade_midia;LC 214/2025, art. 9º – imunidade
+midia_imune;2033;0;imunidade_midia;LC 214/2025, art. 9º – imunidade
+doacao;2027;0;estorno_credito_doacoes;LC 214/2025, art. 6º, VIII – não incidência (só o estorno do crédito)
+doacao;2028;0;estorno_credito_doacoes;LC 214/2025, art. 6º, VIII – não incidência (só o estorno do crédito)
+doacao;2029;0;estorno_credito_doacoes;LC 214/2025, art. 6º, VIII – não incidência (só o estorno do crédito)
+doacao;2030;0;estorno_credito_doacoes;LC 214/2025, art. 6º, VIII – não incidência (só o estorno do crédito)
+doacao;2031;0;estorno_credito_doacoes;LC 214/2025, art. 6º, VIII – não incidência (só o estorno do crédito)
+doacao;2032;0;estorno_credito_doacoes;LC 214/2025, art. 6º, VIII – não incidência (só o estorno do crédito)
+doacao;2033;0;estorno_credito_doacoes;LC 214/2025, art. 6º, VIII – não incidência (só o estorno do crédito)
+verba_desconto;2027;0;verbas_por_natureza;LC 214/2025, art. 12 – desconto não é operação tributada
+verba_desconto;2028;0;verbas_por_natureza;LC 214/2025, art. 12 – desconto não é operação tributada
+verba_desconto;2029;0;verbas_por_natureza;LC 214/2025, art. 12 – desconto não é operação tributada
+verba_desconto;2030;0;verbas_por_natureza;LC 214/2025, art. 12 – desconto não é operação tributada
+verba_desconto;2031;0;verbas_por_natureza;LC 214/2025, art. 12 – desconto não é operação tributada
+verba_desconto;2032;0;verbas_por_natureza;LC 214/2025, art. 12 – desconto não é operação tributada
+verba_desconto;2033;0;verbas_por_natureza;LC 214/2025, art. 12 – desconto não é operação tributada
