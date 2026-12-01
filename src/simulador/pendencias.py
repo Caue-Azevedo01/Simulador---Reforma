@@ -66,6 +66,28 @@ def _motivo_sem_custo(con, cfg: Configuracao, itens: pd.DataFrame) -> pd.DataFra
     return itens.assign(motivo=mot, detalhe=det)
 
 
+def _ncm_invalida(con, v: pd.DataFrame) -> pd.DataFrame:
+    """Itens vendidos com NCM inválida (vazia, fora de 8 dígitos ou 00000000), com a NCM de item de mesma descrição, se houver."""
+    if not banco.existe(con, "beneficios"):
+        return pd.DataFrame()
+    b = banco.ler(con, "SELECT item, descricao, ncm, faturamento, linhas, cclasstrib_final, situacao, descricao_situacao FROM beneficios")
+    ncm = b["ncm"].fillna("").astype(str)
+    ok = ncm.str.fullmatch(r"\d{8}") & (ncm != "00000000")
+    inv = b[~ok & (b["linhas"].fillna(0) > 0)].copy()
+    if inv.empty:
+        return inv
+    chave = b["descricao"].fillna("").astype(str).str.strip().str.upper()
+    sug = (b[ok].assign(chave=chave[ok]).groupby(["chave", "ncm"])["faturamento"].sum().reset_index()
+           .sort_values("faturamento", ascending=False).drop_duplicates("chave").set_index("chave")["ncm"])
+    inv["ncm_mesma_descricao"] = inv["descricao"].fillna("").astype(str).str.strip().str.upper().map(sug).fillna("")
+    inv["como"] = np.where(inv["situacao"] == "SISTEMA_POR_DESCRICAO", "Pela descrição (itens iguais com NCM)",
+                           np.where(inv["situacao"] == "REVISADO", "Revisão do usuário", "Alíquota padrão (sem NCM)"))
+    extra = [c for c in ("item", "lojas", "primeiro_mes", "ultimo_mes") if c in v.columns]
+    if len(extra) > 1:
+        inv = inv.merge(v[extra].drop_duplicates("item"), on="item", how="left")
+    return inv.sort_values("faturamento", ascending=False)
+
+
 def gerar_pendencias(con, destino: str | Path, cfg: Configuracao | None = None, cliente: str = "") -> dict:
     cfg = cfg or Configuracao(); destino = Path(destino)
     if not banco.existe(con, "custos_saidas"):
@@ -82,6 +104,7 @@ def gerar_pendencias(con, destino: str | Path, cfg: Configuracao | None = None, 
     sem = v[v["receita_sem_custo"] > 0].copy().sort_values("receita_sem_custo", ascending=False)
     sem["pct_sem_custo"] = sem["receita_sem_custo"] / sem["receita"].where(sem["receita"] != 0)
     sem = _motivo_sem_custo(con, cfg, sem)
+    inv = _ncm_invalida(con, v)
 
     destino.parent.mkdir(parents=True, exist_ok=True)
     wb = xlsxwriter.Workbook(str(destino), {"nan_inf_to_errors": True})
@@ -113,16 +136,17 @@ def gerar_pendencias(con, destino: str | Path, cfg: Configuracao | None = None, 
     tot = float(v["receita"].sum() or 0)
     lin = [("Itens com custo e sem classificação pelo código na árvore", len(sc), float(sc["receita_com_custo"].sum()))
            if tem_arv else ("Árvore do cliente não importada – importe em “Árvore de produtos…” e processe", 0, 0.0),
-           ("Itens sem custo localizado (toda ou parte da receita)", len(sem), float(sem["receita_sem_custo"].sum()))]
+           ("Itens sem custo localizado (toda ou parte da receita)", len(sem), float(sem["receita_sem_custo"].sum())),
+           ("Itens com NCM inválida (vazia, fora de 8 dígitos ou 00000000)", len(inv), float(inv["faturamento"].sum()) if len(inv) else 0.0)]
     for j, c in enumerate(("Lista", "Itens", "Receita bruta", "% da receita")):
         ws.write(2, j, c, hd)
     for i, (n, q, r) in enumerate(lin, 3):
         ws.write(i, 0, n); ws.write(i, 1, q); ws.write(i, 2, r, rs); ws.write(i, 3, r / tot if tot else 0, pct)
     ws.set_column(0, 0, 70); ws.set_column(1, 3, 16)
     if len(sem):
-        ws.write(7, 0, "Sem custo por motivo", hd); ws.write(7, 1, "Itens", hd); ws.write(7, 2, "Receita sem custo", hd)
+        ws.write(8, 0, "Sem custo por motivo", hd); ws.write(8, 1, "Itens", hd); ws.write(8, 2, "Receita sem custo", hd)
         g = sem.groupby("motivo").agg(itens=("item", "size"), receita=("receita_sem_custo", "sum")).sort_values("receita", ascending=False)
-        for i, (m, r) in enumerate(g.iterrows(), 8):
+        for i, (m, r) in enumerate(g.iterrows(), 9):
             ws.write(i, 0, m); ws.write(i, 1, int(r["itens"])); ws.write(i, 2, float(r["receita"]), rs)
 
     base = [("item", "Código do item", None, 12), ("descricao", "Descrição", None, 40), ("ncm", "NCM", None, 11)]
@@ -145,6 +169,15 @@ def gerar_pendencias(con, destino: str | Path, cfg: Configuracao | None = None, 
         + ([("grupo", "Grupo (árvore)", None, 24), ("vinculo", "Ligação com a árvore", None, 22)] if tem_arv else [])
         + [("codigo_compra", "Código de compra correspondente (cliente)", None, 22), ("custo_ok", "Custo unitário (cliente)", None, 16)],
         entrada=("codigo_compra", "custo_ok"))
+    if len(inv):
+        aba("NCM inválida", "Itens vendidos com NCM inválida no cadastro fiscal (vazia, fora de 8 dígitos ou 00000000)",
+            "Sem NCM não há como enquadrar redução da LC 214/2025: o item é simulado pela descrição (quando outros itens iguais têm NCM) "
+            "ou na alíquota padrão. Informe a NCM correta nas colunas amarelas e reprocesse.",
+            inv, base[:2] + [("ncm", "NCM informada", None, 13), ("faturamento", "Receita", rs, 15), ("linhas", "Linhas de venda", None, 10),
+                             ("lojas", "Lojas", None, 7), ("primeiro_mes", "Primeiro mês", None, 10), ("ultimo_mes", "Último mês", None, 10),
+                             ("cclasstrib_final", "cClassTrib usado", None, 12), ("como", "Como foi simulado", None, 40),
+                             ("ncm_mesma_descricao", "NCM de outro item com a mesma descrição", None, 22),
+                             ("ncm_ok", "NCM correta (cliente)", None, 16)], entrada=("ncm_ok",))
     # 3. enquadramento sem lastro na tabela oficial da Receita (NCM fora do anexo do cClassTrib usado – erro REG-011 da calculadora)
     lei = pd.DataFrame()
     if "critica_oficial" in [r[1] for r in con.execute("PRAGMA table_info(beneficios)")]:
@@ -172,4 +205,5 @@ def gerar_pendencias(con, destino: str | Path, cfg: Configuracao | None = None, 
     return dict(ncm_a_confirmar=len(sus), receita_ncm_a_confirmar=float(sus["faturamento"].sum()) if len(sus) else 0.0,
                 sem_classificacao=len(sc) if tem_arv else None, receita_sem_classificacao=float(sc["receita_com_custo"].sum()) if tem_arv else 0.0,
                 sem_custo=len(sem), receita_sem_custo=float(sem["receita_sem_custo"].sum()),
+                ncm_invalida=len(inv), receita_ncm_invalida=float(inv["faturamento"].sum()) if len(inv) else 0.0,
                 sem_lastro_oficial=len(lei), receita_sem_lastro_oficial=float(lei["faturamento"].sum()) if len(lei) else 0.0)

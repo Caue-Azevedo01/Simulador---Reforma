@@ -594,6 +594,8 @@ def pendencias(pasta: Path, destino: Path) -> int:
     if r["sem_classificacao"] is not None:
         print(f"   {r['sem_classificacao']:,} itens com custo e sem classificação pelo código na árvore".replace(",", "."))
     print(f"   {r['sem_custo']:,} itens sem custo localizado".replace(",", "."))
+    if r.get("ncm_invalida"):
+        print(f"   {r['ncm_invalida']:,} itens com NCM inválida".replace(",", "."))
     print(f"   {destino}")
     passo(100, "Pendências exportadas")
     return 0
