@@ -201,7 +201,8 @@ def _processar_beneficios(con, cfg: Configuracao, politica: str | None) -> pd.Da
     rev = ler_revisoes(con).drop_duplicates("item").set_index("item")
     ct_rev = df["item"].astype(str).map(rev["cclasstrib"])
     avisos = []
-    desc_inf = df.loc[(inf != "") & ~inf.isin(gi.index), ["item", "faturamento"]].assign(cc=inf)
+    m_desc = (inf != "") & ~inf.isin(gi.index)
+    desc_inf = df.loc[m_desc, ["item", "faturamento"]].assign(cc=inf[m_desc])   # assign com a Series toda reconstrói o frame vazio (pandas 3)
     if len(desc_inf):
         top = desc_inf.groupby("cc")["faturamento"].sum().sort_values(ascending=False)
         avisos.append(f"{len(desc_inf)} item(ns) com cClassTrib informado fora da tabela de grupos e da tabela oficial (alíquota padrão com "
